@@ -1,8 +1,11 @@
 import uuid
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
+from django.db.models.functions import Lower
 from django.utils.translation import gettext_lazy as _
 from django_tenants.utils import get_tenant_model
+
+from .phone import normalize_login_phone
 
 
 class UserManager(BaseUserManager):
@@ -12,6 +15,19 @@ class UserManager(BaseUserManager):
     - In PUBLIC schema: Creates platform administrators (superusers only)
     - In TENANT schemas: Creates school-specific users (NO superusers allowed)
     """
+
+    @classmethod
+    def normalize_email(cls, email):
+        """
+        Lowercase the whole address, not just the domain as Django does.
+
+        Sign-in compares emails case-insensitively; storing them lowercase
+        keeps that true everywhere else too (lookups, uniqueness, display).
+        """
+        return (email or '').strip().lower()
+
+    def get_by_natural_key(self, username):
+        return self.get(**{f'{self.model.USERNAME_FIELD}__iexact': username})
 
     def create_user(self, email, password=None, **extra_fields):
         """Base method for creating a generic user."""
@@ -143,6 +159,19 @@ class User(AbstractUser):
         help_text=_('Parent/Guardian')
     )
 
+    # --- SIGN-IN ---
+    phone = models.CharField(
+        _('phone number'),
+        max_length=16,
+        unique=True,
+        null=True,
+        blank=True,
+        help_text=_(
+            'Phone number the user can sign in with, stored as +233XXXXXXXXX. '
+            'Kept in sync from the teacher or guardian profile.'
+        ),
+    )
+
     # --- PASSWORD MANAGEMENT ---
     must_change_password = models.BooleanField(
         default=False,
@@ -164,6 +193,9 @@ class User(AbstractUser):
         verbose_name = _('user')
         verbose_name_plural = _('users')
         ordering = ['-date_joined']
+        constraints = [
+            models.UniqueConstraint(Lower('email'), name='accounts_user_email_ci_unique'),
+        ]
 
     def __str__(self):
         return self.email
@@ -280,7 +312,11 @@ class User(AbstractUser):
         Override save to enforce schema-specific rules.
         """
         from django.db import connection
-        
+
+        if self.email:
+            self.email = UserManager.normalize_email(self.email)
+        self.phone = normalize_login_phone(self.phone)
+
         # Prevent superusers from being created in tenant schemas
         if connection.schema_name != 'public' and self.is_superuser:
             raise ValueError(_(

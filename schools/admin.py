@@ -229,7 +229,7 @@ class SchoolAdmin(admin.ModelAdmin):
                 if admin_email and admin_password and obj.auto_create_schema:
                     try:
                         with schema_context(obj.schema_name):
-                            if not User.objects.filter(email=admin_email).exists():
+                            if not User.objects.filter(email__iexact=admin_email).exists():
                                 User.objects.create_school_admin(
                                     email=admin_email,
                                     password=admin_password

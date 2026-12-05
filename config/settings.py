@@ -450,6 +450,11 @@ PASSWORD_RESET_TIMEOUT = 3600
 # Authentication backends (axes must be first for rate limiting to work)
 AUTHENTICATION_BACKENDS = [
     'axes.backends.AxesStandaloneBackend',
+    # Sign in with email, phone number, or student admission number.
+    'accounts.backends.IdentifierBackend',
+    # Only here so sessions created before IdentifierBackend existed stay
+    # valid (Django signs out sessions whose backend isn't listed). Safe to
+    # remove once those sessions have expired, a few weeks after deploy.
     'django.contrib.auth.backends.ModelBackend',
 ]
 

@@ -402,7 +402,7 @@ def accept_invitation(request, token):
             })
 
         # Auto-login and redirect to profile setup
-        login(request, user, backend='django.contrib.auth.backends.ModelBackend')
+        login(request, user, backend='accounts.backends.IdentifierBackend')
         messages.success(
             request,
             "Your account has been created successfully! Let's complete your profile."
@@ -470,7 +470,7 @@ def reset_password(request, pk):
         'post_url': reverse('students:guardian_reset_password', args=[guardian.pk]),
         'target': '#modal-container',
         'modal_id': 'modal_form',
-        'can_email': bool(user.email),
+        'email': user.email,
     }
     if user == request.user:
         context['error'] = "This is your own account. Use Change Password from your profile instead."

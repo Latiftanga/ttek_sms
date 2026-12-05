@@ -9,7 +9,6 @@ password, a WhatsApp share link, and a QR code to scan in person. Emailing
 is offered on top of that, never instead of it.
 """
 import logging
-import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -23,7 +22,6 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
 
-from communications.utils import normalize_phone_number
 from core.email_backend import get_from_email
 from core.utils import generate_qr_code_base64
 
@@ -32,6 +30,7 @@ from .constants import (
     TEMP_PASSWORD_ALPHABET,
     TEMP_PASSWORD_LENGTH,
 )
+from .phone import format_local_phone, normalize_login_phone
 
 logger = logging.getLogger(__name__)
 
@@ -82,8 +81,8 @@ def whatsapp_share_url(message, phone=None):
     With a recognisable phone number the chat opens directly; otherwise
     WhatsApp asks the admin to pick a contact.
     """
-    digits = re.sub(r'\D', '', normalize_phone_number(phone) or '') if phone else ''
-    base = f'https://wa.me/{digits}' if digits else 'https://wa.me/'
+    e164 = normalize_login_phone(phone)
+    base = f'https://wa.me/{e164[1:]}' if e164 else 'https://wa.me/'
     return f'{base}?text={quote(message)}'
 
 
@@ -109,6 +108,7 @@ class Handover:
     phone: str = ''
     temp_password: str = ''
     expires_at: datetime | None = None
+    also_login: str = ''  # another way to sign in, e.g. "your phone number 024 123 4567"
 
     @property
     def is_invitation(self):
@@ -128,10 +128,14 @@ class Handover:
         return (
             f"Hello {self.name}, here are your {self.school_name} login details.\n"
             f"Sign in at: {self.link}\n"
-            f"Login: {self.login_id}\n"
+            f"Login: {self.login_id}{self._also_login_suffix}\n"
             f"Temporary password: {self.temp_password}\n"
             f"You will be asked to choose your own password after you sign in."
         )
+
+    @property
+    def _also_login_suffix(self):
+        return f" (or {self.also_login})" if self.also_login else ''
 
     @property
     def whatsapp_url(self):
@@ -179,13 +183,20 @@ def invitation_handover(request, invitation, *, name, phone, accept_url_name):
     )
 
 
-def password_handover(request, user, password, *, name, phone):
-    """Build the hand-over for a freshly set temporary password."""
+def password_handover(request, user, password, *, name, phone, login_id=None):
+    """
+    Build the hand-over for a freshly set temporary password.
+
+    ``login_id`` defaults to the user's email; pass something easier where
+    one exists (a student's admission number). If the user can also sign in
+    with their phone, the message says so.
+    """
     return Handover(
         name=name,
-        login_id=user.email,
+        login_id=login_id or user.email,
         link=request.build_absolute_uri(reverse('accounts:login')),
         school_name=_school_name(),
         phone=phone or '',
         temp_password=password,
+        also_login=f"your phone number {format_local_phone(user.phone)}" if user.phone else '',
     )

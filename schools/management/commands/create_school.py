@@ -147,7 +147,7 @@ class Command(BaseCommand):
         connection.set_tenant(school)
 
         User = get_user_model()
-        if not User.objects.filter(email=admin_email).exists():
+        if not User.objects.filter(email__iexact=admin_email).exists():
             User.objects.create_school_admin(
                 email=admin_email,
                 password=admin_password,

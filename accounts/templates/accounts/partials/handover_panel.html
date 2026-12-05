@@ -44,7 +44,7 @@ Context:
     <div class="alert alert-info py-2 text-sm mb-4">
         <i class="fa-solid fa-envelope"></i>
         <span>
-            Email handed to the mail server for <strong>{{ handover.login_id }}</strong>.
+            Email handed to the mail server.
             Emails can land in spam or never arrive. If it hasn't arrived within a few minutes, use an option below.
         </span>
     </div>
@@ -84,6 +84,9 @@ Context:
         <div>
             <span class="text-xs font-medium text-base-content/60">Login</span>
             <p class="font-medium break-all">{{ handover.login_id }}</p>
+            {% if handover.also_login %}
+            <p class="text-xs text-base-content/60">or {{ handover.also_login }}</p>
+            {% endif %}
         </div>
         <div>
             <label class="text-xs font-medium text-base-content/60" for="handover-password">Temporary password</label>

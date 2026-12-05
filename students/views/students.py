@@ -776,6 +776,8 @@ def _handover_phone(student):
 def _password_handover_response(request, student, user, password, title, email_status=None):
     handover = password_handover(
         request, user, password, name=student.full_name, phone=_handover_phone(student),
+        # Easier for a child to type than an email; IdentifierBackend accepts it.
+        login_id=student.admission_number,
     )
     return render(request, 'accounts/partials/handover_panel.html', {
         'handover': handover,
@@ -807,11 +809,11 @@ def student_reset_password(request, pk):
     if request.method == 'GET':
         return render(request, 'accounts/partials/reset_password_confirm.html', {
             'name': student.full_name,
-            'login_id': user.email,
+            'login_id': student.admission_number,
             'post_url': reverse('students:student_reset_password', args=[student.pk]),
             'target': '#create-account-container',
             'modal_id': 'modal_create_account',
-            'can_email': bool(user.email),
+            'email': user.email,
         })
 
     temp_password = set_temporary_password(user)

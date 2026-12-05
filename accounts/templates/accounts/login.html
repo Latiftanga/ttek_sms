@@ -574,9 +574,9 @@
                     <input type="hidden" name="next" value="{{ next }}">
                     {% endif %}
 
-                    <!-- Email with Floating Label -->
+                    <!-- Login identifier with Floating Label -->
                     <div style="margin-bottom: 2rem;">
-                        {% email_input "username" value=form.username.value label="Email Address" placeholder="Enter your email" required=True icon="fa-solid fa-envelope" input_class="w-full" %}
+                        {% text_input "username" value=form.username.value label="Email, phone or admission number" placeholder="e.g. 024 123 4567 or you@email.com" required=True icon="fa-solid fa-user" input_class="w-full" %}
                     </div>
 
                     <!-- Password with Floating Label -->

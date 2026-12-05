@@ -8,11 +8,11 @@ from .models import User
 class UserAdmin(BaseUserAdmin):
     list_display = ('email', 'first_name', 'last_name', 'is_active', 'is_staff')
     list_filter = ('is_active', 'is_staff', 'is_superuser')
-    search_fields = ('email', 'first_name', 'last_name')
+    search_fields = ('email', 'phone', 'first_name', 'last_name')
     ordering = ('-date_joined',)
 
     fieldsets = (
-        (None, {'fields': ('email', 'password')}),
+        (None, {'fields': ('email', 'phone', 'password')}),
         ('Personal info', {'fields': ('first_name', 'last_name')}),
         ('Permissions', {'fields': ('is_active', 'is_staff', 'is_superuser', 'groups', 'user_permissions')}),
         ('Roles', {'fields': ('is_school_admin', 'is_teacher', 'is_student', 'is_parent')}),

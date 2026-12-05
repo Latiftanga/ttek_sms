@@ -5,13 +5,18 @@ from django.contrib.auth.forms import AuthenticationForm
 
 
 class LoginForm(AuthenticationForm):
-    """Custom login form with email as username field."""
+    """
+    Sign-in form. The login can be an email, a phone number, or a student's
+    admission number; accounts.backends.IdentifierBackend resolves it.
+    """
 
-    username = forms.EmailField(
-        label="Email",
-        widget=forms.EmailInput(attrs={
+    username = forms.CharField(
+        label="Email, phone or admission number",
+        max_length=254,
+        widget=forms.TextInput(attrs={
             'autofocus': True,
-            'autocomplete': 'email',
+            'autocomplete': 'username',
+            'autocapitalize': 'none',
         })
     )
     password = forms.CharField(
@@ -23,13 +28,15 @@ class LoginForm(AuthenticationForm):
     )
 
     error_messages = {
-        'invalid_login': "Invalid email or password. Please try again.",
+        'invalid_login': "That login or password is incorrect. Please try again.",
         'inactive': "This account is inactive. Contact your administrator.",
     }
 
     def clean_username(self):
-        """Normalize email to lowercase for case-insensitive login."""
-        return self.cleaned_data.get('username', '').lower()
+        username = self.cleaned_data.get('username', '').strip()
+        if '@' in username:
+            return username.lower()
+        return username
 
 
 PHONE_RE = re.compile(r'^\+?[\d\s\-()]{7,17}$')
