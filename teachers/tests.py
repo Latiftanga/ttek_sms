@@ -248,3 +248,181 @@ class QualificationModelTests(TenantTestCase):
             institution='UEW',
         )
         self.assertEqual(qual.status, Qualification.Status.COMPLETED)
+
+
+class TeacherAccountHandoverViewTests(TenantTestCase):
+    """
+    Account flows must always give the admin a way to hand access over
+    directly, whether or not email is used or delivered.
+    """
+
+    def setUp(self):
+        from django_tenants.test.client import TenantClient
+
+        self.client = TenantClient(self.tenant)
+        self.admin = User.objects.create_user(
+            email='admin@school.com', password='adminpass123', is_school_admin=True,
+        )
+        self.client.login(email='admin@school.com', password='adminpass123')
+        self.teacher = Teacher.objects.create(
+            first_name='Ama', last_name='Mensah', date_of_birth=date(1990, 6, 15),
+            gender='F', staff_id='TCH-010', email='ama@school.com', phone_number='0241234567',
+        )
+
+    def _url(self, name):
+        from django.urls import reverse
+        return reverse(f'teachers:{name}', args=[self.teacher.pk])
+
+    # --- Instant account (temporary password) ---------------------------
+
+    def test_create_account_shows_working_password_without_emailing(self):
+        from django.core import mail
+
+        response = self.client.post(self._url('create_account'), {'email': 'ama@school.com'})
+
+        self.assertEqual(response.status_code, 200)
+        handover = response.context['handover']
+        self.teacher.refresh_from_db()
+        self.assertTrue(self.teacher.user.check_password(handover.temp_password))
+        self.assertTrue(self.teacher.user.must_change_password)
+        self.assertContains(response, handover.temp_password)
+        self.assertIsNone(response.context['email_status'])
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_create_account_can_also_email(self):
+        from django.core import mail
+
+        response = self.client.post(
+            self._url('create_account'), {'email': 'ama@school.com', 'send_email': 'on'},
+        )
+
+        self.assertEqual(response.context['email_status'], 'sent')
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn(response.context['handover'].temp_password, mail.outbox[0].body)
+
+    def test_create_account_email_failure_still_shows_password(self):
+        from smtplib import SMTPException
+        from unittest.mock import patch
+
+        with patch('accounts.services.send_mail', side_effect=SMTPException('down')):
+            response = self.client.post(
+                self._url('create_account'), {'email': 'ama@school.com', 'send_email': 'on'},
+            )
+
+        self.assertEqual(response.context['email_status'], 'failed')
+        self.assertContains(response, response.context['handover'].temp_password)
+
+    # --- Invitations ------------------------------------------------------
+
+    def test_invite_shows_shareable_link_without_emailing(self):
+        from django.core import mail
+
+        response = self.client.post(self._url('send_invitation'), {'email': 'ama@school.com'})
+
+        invitation = TeacherInvitation.objects.get(teacher=self.teacher)
+        handover = response.context['handover']
+        self.assertTrue(handover.is_invitation)
+        self.assertIn(invitation.token, handover.link)
+        self.assertContains(response, 'wa.me/233241234567')
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_shared_invite_link_opens_the_accept_page(self):
+        response = self.client.post(self._url('send_invitation'), {'email': 'ama@school.com'})
+        link = response.context['handover'].link
+
+        self.client.logout()
+        accept = self.client.get(link)
+        self.assertEqual(accept.status_code, 200)
+        self.assertTemplateUsed(accept, 'teachers/accept_invitation.html')
+
+    def test_inviting_again_keeps_the_already_shared_link_working(self):
+        self.client.post(self._url('send_invitation'), {'email': 'ama@school.com'})
+        first = TeacherInvitation.objects.get(teacher=self.teacher)
+        TeacherInvitation.objects.filter(pk=first.pk).update(
+            expires_at=timezone.now() + timedelta(hours=1),
+        )
+
+        self.client.post(self._url('send_invitation'), {'email': 'ama@school.com'})
+
+        self.assertEqual(TeacherInvitation.objects.filter(teacher=self.teacher).count(), 1)
+        first.refresh_from_db()
+        self.assertTrue(first.is_valid)
+        self.assertGreater(first.expires_at, timezone.now() + timedelta(days=6))
+
+    def test_email_again_reuses_link_and_reports_status(self):
+        from django.core import mail
+
+        self.client.post(self._url('send_invitation'), {'email': 'ama@school.com'})
+        token = TeacherInvitation.objects.get(teacher=self.teacher).token
+
+        response = self.client.post(self._url('resend_invitation'))
+
+        self.assertEqual(response.context['email_status'], 'sent')
+        self.assertIn(token, response.context['handover'].link)
+        self.assertIn(token, mail.outbox[-1].body)
+
+    def test_share_invitation_shows_pending_link(self):
+        self.client.post(self._url('send_invitation'), {'email': 'ama@school.com'})
+        token = TeacherInvitation.objects.get(teacher=self.teacher).token
+
+        response = self.client.get(self._url('share_invitation'))
+
+        self.assertIn(token, response.context['handover'].link)
+
+    def test_share_invitation_refuses_expired_invite(self):
+        TeacherInvitation.objects.create(
+            teacher=self.teacher, email='ama@school.com',
+            expires_at=timezone.now() - timedelta(minutes=1),
+        )
+
+        response = self.client.get(self._url('share_invitation'))
+
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response['HX-Refresh'], 'true')
+
+    # --- Password reset ----------------------------------------------------
+
+    def _give_teacher_account(self):
+        self.teacher.user = User.objects.create_user(
+            email='ama@school.com', password='original-pass-1', is_teacher=True,
+        )
+        self.teacher.save(update_fields=['user'])
+        return self.teacher.user
+
+    def test_reset_get_only_confirms(self):
+        user = self._give_teacher_account()
+
+        response = self.client.get(self._url('reset_password'))
+
+        self.assertTemplateUsed(response, 'accounts/partials/reset_password_confirm.html')
+        user.refresh_from_db()
+        self.assertTrue(user.check_password('original-pass-1'))
+
+    def test_reset_post_shows_new_working_password(self):
+        user = self._give_teacher_account()
+
+        response = self.client.post(self._url('reset_password'))
+
+        user.refresh_from_db()
+        self.assertTrue(user.check_password(response.context['handover'].temp_password))
+        self.assertFalse(user.check_password('original-pass-1'))
+        self.assertTrue(user.must_change_password)
+
+    def test_admin_cannot_reset_own_password_here(self):
+        self.teacher.user = self.admin
+        self.teacher.save(update_fields=['user'])
+
+        response = self.client.post(self._url('reset_password'))
+
+        self.assertIn('error', response.context)
+        self.admin.refresh_from_db()
+        self.assertTrue(self.admin.check_password('adminpass123'))
+
+    def test_non_admin_cannot_use_handover_views(self):
+        User.objects.create_user(email='t@school.com', password='teacherpass1', is_teacher=True)
+        self.client.logout()
+        self.client.login(email='t@school.com', password='teacherpass1')
+
+        for name in ('create_account', 'send_invitation', 'share_invitation', 'reset_password'):
+            response = self.client.get(self._url(name))
+            self.assertEqual(response.status_code, 302, name)

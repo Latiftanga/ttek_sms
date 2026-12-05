@@ -1,7 +1,5 @@
 import json
 import io
-import secrets
-import string
 from datetime import datetime
 
 from django.core.cache import cache
@@ -26,12 +24,6 @@ EXPECTED_COLUMNS = [
     'licence_number', 'date_posted_to_current_school',
     'send_invitation'  # Optional - if 'yes', sends invitation email to create account
 ]
-
-
-def generate_temp_password(length=10):
-    """Generate a random temporary password."""
-    chars = string.ascii_letters + string.digits
-    return ''.join(secrets.choice(chars) for _ in range(length))
 
 
 @admin_required

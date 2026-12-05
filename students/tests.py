@@ -1924,3 +1924,93 @@ class StudentAdditionalFieldsTests(PromotionTestCase):
             'q': '', 'sibling_q': 'STU-002', 'exclude': str(student1.pk)
         })
         self.assertIn(student2, list(response.context['students']))
+
+
+class AccountHandoverViewTests(TenantTestCase):
+    """Student and guardian account flows always end in a hand-over the admin can use."""
+
+    def setUp(self):
+        super().setUp()
+        self.client = TenantClient(self.tenant)
+        User.objects.create_user(email='admin@school.com', password='adminpass123', is_school_admin=True)
+        self.client.login(email='admin@school.com', password='adminpass123')
+
+        self.guardian = Guardian.objects.create(
+            full_name='Yaw Owusu', phone_number='0201234567', email='yaw@example.com',
+        )
+        self.student = Student.objects.create(
+            first_name='Esi', last_name='Owusu', date_of_birth=date(2010, 1, 1), gender='F',
+            admission_number='STU-2024-100', admission_date=date(2024, 1, 1),
+        )
+        self.student.add_guardian(self.guardian, Guardian.Relationship.FATHER, is_primary=True)
+
+    # --- Students ---------------------------------------------------------
+
+    def test_student_create_account_shows_password_and_whatsapps_guardian(self):
+        from django.core import mail
+
+        response = self.client.post(
+            reverse('students:student_create_account', args=[self.student.pk]),
+            {'email': 'esi@school.com'},
+        )
+
+        handover = response.context['handover']
+        self.student.refresh_from_db()
+        self.assertTrue(self.student.user.check_password(handover.temp_password))
+        # Student has no phone of their own, so WhatsApp goes to the primary guardian.
+        self.assertTrue(handover.whatsapp_url.startswith('https://wa.me/233201234567'))
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_student_reset_password(self):
+        user = User.objects.create_user(email='esi@school.com', password='original-pass-1', is_student=True)
+        self.student.user = user
+        self.student.save(update_fields=['user'])
+        url = reverse('students:student_reset_password', args=[self.student.pk])
+
+        self.assertTemplateUsed(self.client.get(url), 'accounts/partials/reset_password_confirm.html')
+        response = self.client.post(url)
+
+        user.refresh_from_db()
+        self.assertTrue(user.check_password(response.context['handover'].temp_password))
+        self.assertTrue(user.must_change_password)
+
+    # --- Guardians ----------------------------------------------------------
+
+    def test_guardian_invite_shows_link_and_optionally_emails(self):
+        from django.core import mail
+
+        from students.models import GuardianInvitation
+
+        response = self.client.post(
+            reverse('students:guardian_send_invitation', args=[self.guardian.pk]),
+            {'email': 'yaw@example.com', 'send_email': 'on'},
+        )
+
+        token = GuardianInvitation.objects.get(guardian=self.guardian).token
+        self.assertIn(token, response.context['handover'].link)
+        self.assertEqual(response.context['email_status'], 'sent')
+        self.assertIn(token, mail.outbox[0].body)
+
+    def test_guardian_share_invitation(self):
+        from students.models import GuardianInvitation
+
+        invitation = GuardianInvitation.create_for_guardian(self.guardian, 'yaw@example.com')
+
+        response = self.client.get(
+            reverse('students:guardian_share_invitation', args=[self.guardian.pk]),
+        )
+
+        self.assertIn(invitation.token, response.context['handover'].link)
+
+    def test_guardian_reset_password(self):
+        user = User.objects.create_user(email='yaw@example.com', password='original-pass-1', is_parent=True)
+        self.guardian.user = user
+        self.guardian.save(update_fields=['user'])
+
+        response = self.client.post(
+            reverse('students:guardian_reset_password', args=[self.guardian.pk]),
+        )
+
+        user.refresh_from_db()
+        self.assertTrue(user.check_password(response.context['handover'].temp_password))
+        self.assertTrue(user.must_change_password)

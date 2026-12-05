@@ -13,11 +13,12 @@ from django.template.loader import render_to_string
 from django.core.paginator import Paginator
 
 from accounts.models import User
+from accounts.services import generate_temp_password, password_handover, set_temporary_password
 from core.email_backend import get_from_email
 from academics.models import Class, StudentSubjectEnrollment
 from students.models import Student, Guardian, StudentGuardian, Enrollment
 from students.forms import StudentForm, GuardianForm
-from .utils import admin_required, htmx_render, create_enrollment_for_student, generate_temp_password
+from .utils import admin_required, htmx_render, create_enrollment_for_student
 
 VALID_RELATIONSHIPS = {c[0] for c in Guardian.Relationship.choices}
 
@@ -750,24 +751,79 @@ def student_create_account(request, pk):
                 'error': f"An account with email '{email}' already exists.",
             })
 
-        # Send credentials via email
-        email_sent = send_student_credentials(user, temp_password, student)
+        email_status = None
+        if request.POST.get('send_email'):
+            sent = send_student_credentials(user, temp_password, student)
+            email_status = 'sent' if sent else 'failed'
 
-        if email_sent:
-            messages.success(
-                request,
-                f"Account created for {student.full_name}. Credentials sent to {email}."
-            )
-            response = HttpResponse(status=204)
-            response['HX-Refresh'] = 'true'
-            return response
-        else:
-            # Show password in a one-time modal (not in flash messages)
-            return render(request, 'students/partials/modal_create_account.html', {
-                'student': student,
-                'account_created': True,
-                'temp_password': temp_password,
-                'email': email,
-            })
+        return _password_handover_response(
+            request, student, user, temp_password,
+            title=f"Account created for {student.full_name}",
+            email_status=email_status,
+        )
 
     return HttpResponse(status=405)
+
+
+def _handover_phone(student):
+    """Best number to WhatsApp a student's login to: theirs, else the primary guardian's."""
+    if student.phone:
+        return student.phone
+    guardian = student.get_primary_guardian()
+    return guardian.phone_number if guardian else ''
+
+
+def _password_handover_response(request, student, user, password, title, email_status=None):
+    handover = password_handover(
+        request, user, password, name=student.full_name, phone=_handover_phone(student),
+    )
+    return render(request, 'accounts/partials/handover_panel.html', {
+        'handover': handover,
+        'title': title,
+        'email_status': email_status,
+        'account_inactive': not user.is_active,
+    })
+
+
+@admin_required
+def student_reset_password(request, pk):
+    """
+    Reset a student's password to a temporary one the admin hands over.
+
+    GET shows a confirm step; POST performs the reset and shows the new
+    password. Emailing it (to the student, or their primary guardian) is
+    optional.
+    """
+    if request.method not in ('GET', 'POST'):
+        return HttpResponse(status=405)
+
+    student = get_object_or_404(Student.objects.select_related('user'), pk=pk)
+    user = student.user
+    if not user:
+        response = HttpResponse(status=204)
+        response['HX-Refresh'] = 'true'
+        return response
+
+    if request.method == 'GET':
+        return render(request, 'accounts/partials/reset_password_confirm.html', {
+            'name': student.full_name,
+            'login_id': user.email,
+            'post_url': reverse('students:student_reset_password', args=[student.pk]),
+            'target': '#create-account-container',
+            'modal_id': 'modal_create_account',
+            'can_email': bool(user.email),
+        })
+
+    temp_password = set_temporary_password(user)
+    logger.info("Admin %s reset password for student %s", request.user.pk, student.pk)
+
+    email_status = None
+    if request.POST.get('send_email'):
+        sent = send_student_credentials(user, temp_password, student)
+        email_status = 'sent' if sent else 'failed'
+
+    return _password_handover_response(
+        request, student, user, temp_password,
+        title=f"Password reset for {student.full_name}",
+        email_status=email_status,
+    )

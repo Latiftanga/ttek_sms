@@ -109,6 +109,13 @@
                         </div>
                     </div>
                     <div class="space-y-2">
+                        <button type="button" class="btn btn-sm btn-outline btn-warning w-full"
+                                hx-get="{% url 'students:guardian_reset_password' guardian.pk %}"
+                                hx-target="#modal-container"
+                                onclick="document.getElementById('modal_form').showModal()">
+                            <i class="fa-solid fa-key"></i>
+                            Reset Password
+                        </button>
                         {% if guardian.user.is_active %}
                         <form hx-post="{% url 'students:guardian_deactivate_account' guardian.pk %}"
                               hx-confirm="Deactivate account for {{ guardian.full_name|escapejs }}? They will no longer be able to log in.">
@@ -143,27 +150,35 @@
                             </div>
                         </div>
 
-                        {% if pending_invitation %}
+                        {% if pending_invitation and not pending_invitation.is_expired %}
                         <div class="alert alert-info py-3">
                             <i class="fa-solid fa-clock"></i>
-                            <div class="flex-1">
-                                <p class="text-sm font-medium">Invitation pending</p>
-                                <p class="text-xs opacity-80">Sent to {{ pending_invitation.email }}</p>
-                                <p class="text-xs opacity-60">Expires {{ pending_invitation.expires_at|date:"M d, Y g:i A" }}</p>
+                            <div class="flex-1 min-w-0">
+                                <p class="text-sm font-medium">Invitation waiting</p>
+                                <p class="text-xs opacity-80 truncate">Login: {{ pending_invitation.email }}</p>
+                                <p class="text-xs opacity-60">Expires {{ pending_invitation.expires_at|date:"M d, Y" }}</p>
                             </div>
                         </div>
+                        <button type="button" class="btn btn-sm btn-success w-full"
+                                hx-get="{% url 'students:guardian_share_invitation' guardian.pk %}"
+                                hx-target="#modal-container"
+                                onclick="document.getElementById('modal_form').showModal()">
+                            <i class="fa-solid fa-share-nodes"></i>
+                            Share invite
+                        </button>
                         <div class="flex gap-2">
-                            <form hx-post="{% url 'students:guardian_resend_invitation' guardian.pk %}"
-                                  hx-confirm="Resend invitation to {{ guardian.full_name|escapejs }}?"
-                                  class="flex-1">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-xs btn-ghost w-full">
-                                    <i class="fa-solid fa-rotate-right"></i>
-                                    Resend
-                                </button>
-                            </form>
+                            {% if guardian.email %}
+                            <button type="button" class="btn btn-xs btn-ghost flex-1"
+                                    hx-post="{% url 'students:guardian_resend_invitation' guardian.pk %}"
+                                    hx-target="#modal-container"
+                                    hx-confirm="Email the invite to {{ guardian.email|escapejs }} again?"
+                                    hx-on::before-request="document.getElementById('modal_form').showModal()">
+                                <i class="fa-solid fa-envelope"></i>
+                                Email again
+                            </button>
+                            {% endif %}
                             <form hx-post="{% url 'students:guardian_cancel_invitation' guardian.pk %}"
-                                  hx-confirm="Cancel invitation for {{ guardian.full_name|escapejs }}?"
+                                  hx-confirm="Cancel the invitation for {{ guardian.full_name|escapejs }}? The link will stop working."
                                   class="flex-1">
                                 {% csrf_token %}
                                 <button type="submit" class="btn btn-xs btn-ghost text-error w-full">
@@ -177,11 +192,11 @@
                                 hx-get="{% url 'students:guardian_send_invitation' guardian.pk %}"
                                 hx-target="#modal-container"
                                 onclick="document.getElementById('modal_form').showModal()">
-                            <i class="fa-solid fa-envelope"></i>
-                            Send Portal Invite
+                            <i class="fa-solid fa-paper-plane"></i>
+                            {% if pending_invitation %}Send a new invite{% else %}Invite to portal{% endif %}
                         </button>
                         <p class="text-xs text-base-content/50 text-center">
-                            Guardian will set their own password
+                            {% if pending_invitation %}The last invite expired. {% endif %}You share a link and the guardian sets their own password
                         </p>
                         {% endif %}
                     </div>

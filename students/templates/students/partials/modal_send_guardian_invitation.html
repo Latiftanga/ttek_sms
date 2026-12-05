@@ -1,14 +1,14 @@
 <h3 class="font-bold text-lg mb-4 flex items-center gap-2">
-    <i class="fa-solid fa-envelope text-success"></i>
-    Send Guardian Invitation
+    <i class="fa-solid fa-paper-plane text-success"></i>
+    Invite {{ guardian.full_name }} to the guardian portal
 </h3>
 
-{% if pending_invitation %}
+{% if pending_invitation and not pending_invitation.is_expired %}
 <div class="alert alert-info mb-4 py-2 text-sm">
     <i class="fa-solid fa-clock"></i>
     <div>
-        <p class="font-medium">Pending invitation exists</p>
-        <p class="text-xs opacity-80">Sent to {{ pending_invitation.email }} on {{ pending_invitation.created_at|date:"M d, Y" }}</p>
+        <p class="font-medium">An invite is already waiting</p>
+        <p class="text-xs opacity-80">Continuing keeps the same link working and extends it by {{ expiry_days }} days.</p>
     </div>
 </div>
 {% endif %}
@@ -20,30 +20,31 @@
     {% csrf_token %}
 
     <p class="text-sm text-base-content/70">
-        Send an invitation email to <strong>{{ guardian.full_name }}</strong>.
-        They will receive a secure link to create their guardian portal account and set their own password.
+        {{ guardian.full_name }} gets a secure link to choose their own password.
+        You'll get the link on the next screen to share by WhatsApp, QR code, or copy and paste.
     </p>
 
     <div class="form-control">
         <label class="label">
-            <span class="label-text">Email Address</span>
+            <span class="label-text">Login email</span>
         </label>
         <input type="email"
                name="email"
-               value="{{ guardian.email }}"
+               value="{{ guardian.email|default:'' }}"
                placeholder="Enter email address"
                class="input input-sm input-bordered w-full"
                {% if not guardian.email %}required{% endif %}>
         <label class="label">
             <span class="label-text-alt text-base-content/50">
-                {% if guardian.email %}
-                Leave empty to use existing email
-                {% else %}
-                Required - no email on file
-                {% endif %}
+                {{ guardian.full_name }} will sign in with this email.
             </span>
         </label>
     </div>
+
+    <label class="label cursor-pointer justify-start gap-3">
+        <input type="checkbox" name="send_email" class="checkbox checkbox-sm" checked>
+        <span class="label-text">Also email the invite link</span>
+    </label>
 
     {% if error %}
     <div class="alert alert-error py-2 text-sm">
@@ -52,52 +53,16 @@
     </div>
     {% endif %}
 
-    {% if share_link %}
-    <div class="alert alert-warning py-2 text-sm">
-        <i class="fa-solid fa-triangle-exclamation"></i>
-        <div class="flex-1 min-w-0">
-            <p class="font-medium">Invitation created, but the email failed to send.</p>
-            <p class="text-xs opacity-80 mb-1">Share this link with {{ guardian.full_name }} directly:</p>
-            <input type="text" readonly value="{{ share_link }}"
-                   onclick="this.select()"
-                   class="input input-xs input-bordered w-full font-mono text-xs">
-        </div>
-    </div>
-    {% endif %}
-
-    <div class="bg-base-200/50 rounded-lg p-3 text-sm space-y-2">
-        <p class="font-medium flex items-center gap-2">
-            <i class="fa-solid fa-info-circle text-info"></i>
-            What happens next:
-        </p>
-        <ul class="text-base-content/70 space-y-1 pl-6">
-            <li class="flex items-start gap-2">
-                <i class="fa-solid fa-check text-success text-xs mt-1"></i>
-                Guardian receives email with secure link
-            </li>
-            <li class="flex items-start gap-2">
-                <i class="fa-solid fa-check text-success text-xs mt-1"></i>
-                They click link and choose their password
-            </li>
-            <li class="flex items-start gap-2">
-                <i class="fa-solid fa-check text-success text-xs mt-1"></i>
-                Link expires after 72 hours
-            </li>
-        </ul>
-    </div>
+    <p class="text-xs text-base-content/50">
+        <i class="fa-solid fa-info-circle"></i>
+        The link works for {{ expiry_days }} days.
+    </p>
 
     <div class="modal-action">
         <button type="button" class="btn btn-sm btn-ghost" onclick="document.getElementById('modal_form').close()">Cancel</button>
-        {% if pending_invitation %}
-        <button type="submit" class="btn btn-sm btn-warning">
-            <i class="fa-solid fa-rotate-right"></i>
-            Resend Invitation
-        </button>
-        {% else %}
         <button type="submit" class="btn btn-sm btn-success">
-            <i class="fa-solid fa-paper-plane"></i>
-            Send Invitation
+            <i class="fa-solid fa-arrow-right"></i>
+            Continue
         </button>
-        {% endif %}
     </div>
 </form>

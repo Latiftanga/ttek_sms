@@ -469,8 +469,9 @@
                             <div class="w-10 h-10 rounded-full bg-success/10 flex items-center justify-center text-success">
                                 <i class="fa-solid fa-check"></i>
                             </div>
-                            <div>
+                            <div class="min-w-0">
                                 <p class="font-bold text-sm">Account Linked</p>
+                                <p class="text-xs text-base-content/60 truncate">Login: {{ student.user.email }}</p>
                                 <p class="text-xs text-base-content/60">
                                     {% if student.user.last_login %}
                                     Last login: {{ student.user.last_login|date:"M j, Y g:i A" }}
@@ -480,6 +481,12 @@
                                 </p>
                             </div>
                         </div>
+                        <button type="button" class="btn btn-sm btn-outline btn-warning mt-3"
+                                hx-get="{% url 'students:student_reset_password' student.pk %}"
+                                hx-target="#create-account-container"
+                                onclick="document.getElementById('modal_create_account').showModal()">
+                            <i class="fa-solid fa-key"></i> Reset Password
+                        </button>
                         {% else %}
                         <div class="flex items-center justify-between">
                             <div>

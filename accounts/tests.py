@@ -185,3 +185,107 @@ class TenantUserModelTests(TenantTestCase):
             password='parentpass123'
         )
         self.assertEqual(user.role_label, 'Parent')
+
+
+class TempPasswordTests(TestCase):
+    """Temporary passwords must be easy to read aloud and hard to guess."""
+
+    def test_uses_only_unambiguous_characters(self):
+        from accounts.constants import TEMP_PASSWORD_ALPHABET, TEMP_PASSWORD_LENGTH
+        from accounts.services import generate_temp_password
+
+        for _ in range(50):
+            password = generate_temp_password()
+            self.assertEqual(len(password), TEMP_PASSWORD_LENGTH)
+            self.assertTrue(set(password) <= set(TEMP_PASSWORD_ALPHABET))
+        for confusable in '0o1liI':
+            self.assertNotIn(confusable, TEMP_PASSWORD_ALPHABET)
+
+    def test_passwords_differ(self):
+        from accounts.services import generate_temp_password
+
+        self.assertEqual(len({generate_temp_password() for _ in range(20)}), 20)
+
+
+class WhatsAppShareUrlTests(TestCase):
+
+    def test_local_number_opens_chat_directly(self):
+        from accounts.services import whatsapp_share_url
+
+        url = whatsapp_share_url('Hi there', '024 123 4567')
+        self.assertEqual(url, 'https://wa.me/233241234567?text=Hi%20there')
+
+    def test_missing_or_unrecognised_number_lets_admin_pick_contact(self):
+        from accounts.services import whatsapp_share_url
+
+        self.assertEqual(whatsapp_share_url('Hi', ''), 'https://wa.me/?text=Hi')
+        self.assertEqual(whatsapp_share_url('Hi', 'not a number'), 'https://wa.me/?text=Hi')
+
+    def test_message_is_url_encoded(self):
+        from accounts.services import whatsapp_share_url
+
+        url = whatsapp_share_url('Link: https://x.test/a?b=1&c=2\nBye', None)
+        self.assertNotIn('\n', url)
+        self.assertIn('%26c%3D2%0ABye', url)
+
+
+class HandoverTests(TenantTestCase):
+
+    def _request(self):
+        from django.test import RequestFactory
+        return RequestFactory().get('/', HTTP_HOST=self.get_test_tenant_domain())
+
+    def test_password_handover_message_has_everything_needed_to_sign_in(self):
+        from accounts.services import password_handover
+
+        user = User.objects.create_teacher(email='kofi@school.com', password='x')
+        handover = password_handover(
+            self._request(), user, 'abc234defg', name='Kofi Boateng', phone='0241234567',
+        )
+
+        self.assertFalse(handover.is_invitation)
+        self.assertIn('kofi@school.com', handover.message)
+        self.assertIn('abc234defg', handover.message)
+        self.assertIn(handover.link, handover.message)
+        self.assertTrue(handover.link.endswith('/login/'))
+        self.assertTrue(handover.whatsapp_url.startswith('https://wa.me/233241234567?text='))
+
+    def test_password_qr_code_never_contains_the_password(self):
+        from unittest.mock import patch
+
+        from accounts.services import password_handover
+
+        user = User.objects.create_teacher(email='kofi@school.com', password='x')
+        handover = password_handover(self._request(), user, 'abc234defg', name='Kofi', phone='')
+
+        with patch('accounts.services.generate_qr_code_base64', return_value='data:x') as qr:
+            self.assertEqual(handover.qr_code, 'data:x')
+        qr.assert_called_once()
+        self.assertEqual(qr.call_args.args[0], handover.link)
+        self.assertNotIn('abc234defg', qr.call_args.args[0])
+
+    def test_send_handover_email_reports_server_failure(self):
+        from smtplib import SMTPException
+        from unittest.mock import patch
+
+        from accounts.services import password_handover, send_handover_email
+
+        user = User.objects.create_teacher(email='kofi@school.com', password='x')
+        handover = password_handover(self._request(), user, 'abc234defg', name='Kofi', phone='')
+
+        with patch('accounts.services.send_mail', side_effect=SMTPException('boom')):
+            self.assertFalse(send_handover_email(handover, user.email))
+
+
+class SetTemporaryPasswordTests(TenantTestCase):
+
+    def test_replaces_password_and_forces_change(self):
+        from accounts.services import set_temporary_password
+
+        user = User.objects.create_teacher(email='kofi@school.com', password='old-password-1')
+        password = set_temporary_password(user)
+
+        user.refresh_from_db()
+        self.assertTrue(user.check_password(password))
+        self.assertFalse(user.check_password('old-password-1'))
+        self.assertTrue(user.must_change_password)

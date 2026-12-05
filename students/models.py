@@ -13,6 +13,8 @@ from django.utils import timezone
 
 from PIL import Image, UnidentifiedImageError
 
+from accounts.constants import INVITATION_EXPIRY_HOURS
+
 logger = logging.getLogger(__name__)
 
 
@@ -623,7 +625,7 @@ class GuardianInvitation(models.Model):
         if not self.token:
             self.token = self.generate_token()
         if not self.expires_at:
-            self.expires_at = timezone.now() + timedelta(hours=72)  # 3 days default
+            self.expires_at = timezone.now() + timedelta(hours=INVITATION_EXPIRY_HOURS)
         super().save(*args, **kwargs)
 
     @staticmethod
@@ -661,7 +663,7 @@ class GuardianInvitation(models.Model):
         self.save(update_fields=['status'])
 
     @classmethod
-    def create_for_guardian(cls, guardian, email, created_by=None, expires_hours=72):
+    def create_for_guardian(cls, guardian, email, created_by=None, expires_hours=INVITATION_EXPIRY_HOURS):
         """
         Create a new invitation for a guardian.
         Cancels any existing pending invitations.

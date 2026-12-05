@@ -8,9 +8,15 @@ from django.contrib import messages
 from django.contrib.auth import login
 from django.core.mail import send_mail
 from django.template.loader import render_to_string
+from django.urls import reverse
 from django.utils.html import strip_tags
 
+from accounts.constants import INVITATION_EXPIRY_DAYS
 from accounts.models import User
+from accounts.services import (
+    invitation_handover, password_handover, renew_or_create_invitation,
+    send_handover_email, set_temporary_password,
+)
 from core.email_backend import get_from_email
 from gradebook.utils import get_school_context
 from students.models import Guardian, GuardianInvitation
@@ -18,13 +24,35 @@ from .utils import admin_required
 
 logger = logging.getLogger(__name__)
 
+HANDOVER_TEMPLATE = 'accounts/partials/handover_panel.html'
+ACCEPT_URL_NAME = 'students:guardian_accept_invitation'
+
+
+def _pending_invitation(guardian):
+    """The guardian's current pending invitation (possibly expired), if any."""
+    return guardian.invitations.filter(
+        status=GuardianInvitation.Status.PENDING,
+    ).order_by('-created_at').first()
+
+
+def _render_invitation_handover(request, guardian, invitation, title, email_status=None):
+    handover = invitation_handover(
+        request, invitation,
+        name=guardian.full_name, phone=guardian.phone_number,
+        accept_url_name=ACCEPT_URL_NAME,
+    )
+    return render(request, HANDOVER_TEMPLATE, {
+        'handover': handover,
+        'title': title,
+        'email_status': email_status,
+    })
+
 
 def send_invitation_email(invitation, request):
     """Send invitation email to guardian."""
     guardian = invitation.guardian
 
-    # Build the accept URL
-    accept_url = request.build_absolute_uri(f'/students/guardians/invite/{invitation.token}/')
+    accept_url = request.build_absolute_uri(reverse(ACCEPT_URL_NAME, args=[invitation.token]))
 
     # Get school context for branding
     school_ctx = get_school_context()
@@ -36,7 +64,7 @@ def send_invitation_email(invitation, request):
         'guardian': guardian,
         'invitation': invitation,
         'accept_url': accept_url,
-        'expires_hours': 72,
+        'expires_days': INVITATION_EXPIRY_DAYS,
         **school_ctx,
     }
 
@@ -72,14 +100,10 @@ def _guardian_detail_context(guardian):
         'student__current_class'
     ).order_by('-is_primary', 'student__last_name')
 
-    pending_invitation = guardian.invitations.filter(
-        status=GuardianInvitation.Status.PENDING
-    ).first()
-
     return {
         'guardian': guardian,
         'wards': wards,
-        'pending_invitation': pending_invitation,
+        'pending_invitation': _pending_invitation(guardian),
         'breadcrumbs': [
             {'label': 'Home', 'url': '/', 'icon': 'fa-solid fa-home'},
             {'label': 'Guardians', 'url': '/students/guardians/'},
@@ -143,10 +167,14 @@ def guardian_detail(request, pk):
 
 @admin_required
 def send_invitation(request, pk):
-    """Send an invitation to a guardian to create their account."""
+    """
+    Invite a guardian to set their own portal password.
+
+    The invite link is always shown to the admin to share directly
+    (WhatsApp, QR code, copy). Emailing it is optional.
+    """
     guardian = get_object_or_404(Guardian, pk=pk)
 
-    # If guardian already has an account, redirect
     if guardian.user:
         return _render_guardian_detail(
             request, guardian,
@@ -155,74 +183,76 @@ def send_invitation(request, pk):
         )
 
     if request.method == 'GET':
-        # Check for existing pending invitation
-        pending_invitation = GuardianInvitation.objects.filter(
-            guardian=guardian,
-            status=GuardianInvitation.Status.PENDING
-        ).first()
-
         return render(request, 'students/partials/modal_send_guardian_invitation.html', {
             'guardian': guardian,
-            'pending_invitation': pending_invitation,
+            'pending_invitation': _pending_invitation(guardian),
+            'expiry_days': INVITATION_EXPIRY_DAYS,
         })
 
-    if request.method == 'POST':
-        email = request.POST.get('email', '').strip()
+    if request.method != 'POST':
+        return HttpResponse(status=405)
 
-        # Use guardian's email if not provided
-        if not email:
-            email = guardian.email
-
-        if not email:
-            return render(request, 'students/partials/modal_send_guardian_invitation.html', {
-                'guardian': guardian,
-                'error': 'Email address is required. Please provide an email.',
-            })
-
-        # Check if email already exists as a user
-        if User.objects.filter(email=email).exists():
-            return render(request, 'students/partials/modal_send_guardian_invitation.html', {
-                'guardian': guardian,
-                'error': f"An account with email '{email}' already exists.",
-            })
-
-        # Create invitation
-        invitation = GuardianInvitation.create_for_guardian(
-            guardian=guardian,
-            email=email,
-            created_by=request.user
-        )
-
-        # Update guardian's email if it was empty
-        if not guardian.email:
-            guardian.email = email
-            guardian.save(update_fields=['email'])
-
-        # Send invitation email
-        email_sent = send_invitation_email(invitation, request)
-
-        if email_sent:
-            return _render_guardian_detail(
-                request, guardian,
-                f"Invitation sent to {guardian.full_name} at {email}.", 'success',
-                close_modal=True
-            )
-
-        # Email failed - keep the modal open so the admin can copy the
-        # link directly, rather than closing it and losing the URL in a
-        # transient toast.
-        accept_url = request.build_absolute_uri(f'/students/guardians/invite/{invitation.token}/')
+    email = request.POST.get('email', '').strip() or guardian.email
+    if not email:
         return render(request, 'students/partials/modal_send_guardian_invitation.html', {
             'guardian': guardian,
-            'share_link': accept_url,
+            'expiry_days': INVITATION_EXPIRY_DAYS,
+            'error': 'An email address is required. It is the login the guardian will use.',
         })
 
-    return HttpResponse(status=405)
+    if User.objects.filter(email__iexact=email).exists():
+        return render(request, 'students/partials/modal_send_guardian_invitation.html', {
+            'guardian': guardian,
+            'expiry_days': INVITATION_EXPIRY_DAYS,
+            'error': f"An account with email '{email}' already exists.",
+        })
+
+    invitation = renew_or_create_invitation(
+        guardian.invitations.filter(email__iexact=email),
+        lambda: GuardianInvitation.create_for_guardian(
+            guardian=guardian, email=email, created_by=request.user,
+        ),
+    )
+
+    if not guardian.email:
+        guardian.email = email
+        guardian.save(update_fields=['email'])
+
+    email_status = None
+    if request.POST.get('send_email'):
+        email_status = 'sent' if send_invitation_email(invitation, request) else 'failed'
+
+    return _render_invitation_handover(
+        request, guardian, invitation,
+        title=f"Invite ready for {guardian.full_name}",
+        email_status=email_status,
+    )
+
+
+@admin_required
+def share_invitation(request, pk):
+    """Show the pending invite link again so the admin can share it directly."""
+    if request.method != 'GET':
+        return HttpResponse(status=405)
+
+    guardian = get_object_or_404(Guardian, pk=pk)
+    invitation = _pending_invitation(guardian)
+    if guardian.user or invitation is None or invitation.is_expired:
+        return _render_guardian_detail(request, guardian, close_modal=True)
+
+    return _render_invitation_handover(
+        request, guardian, invitation, title=f"Invite for {guardian.full_name}",
+    )
 
 
 @admin_required
 def resend_invitation(request, pk):
-    """Resend invitation to a guardian."""
+    """
+    Email the invitation again.
+
+    Reuses the current invite (pushing its expiry out) so a link already
+    shared by hand keeps working; only an expired invite gets a new link.
+    """
     if request.method != 'POST':
         return HttpResponse(status=405)
 
@@ -230,35 +260,27 @@ def resend_invitation(request, pk):
 
     if guardian.user:
         return _render_guardian_detail(
-            request, guardian, f"{guardian.full_name} already has an account.", 'warning'
+            request, guardian, f"{guardian.full_name} already has an account.", 'warning',
+            close_modal=True,
         )
-
-    # Get or create new invitation
-    email = guardian.email
-    if not email:
+    if not guardian.email:
         return _render_guardian_detail(
-            request, guardian, f"No email address for {guardian.full_name}.", 'error'
+            request, guardian, f"No email address for {guardian.full_name}.", 'error',
+            close_modal=True,
         )
 
-    # Create new invitation (cancels existing pending ones)
-    invitation = GuardianInvitation.create_for_guardian(
-        guardian=guardian,
-        email=email,
-        created_by=request.user
+    invitation = renew_or_create_invitation(
+        guardian.invitations.filter(email__iexact=guardian.email),
+        lambda: GuardianInvitation.create_for_guardian(
+            guardian=guardian, email=guardian.email, created_by=request.user,
+        ),
     )
+    sent = send_invitation_email(invitation, request)
 
-    # Send invitation email
-    email_sent = send_invitation_email(invitation, request)
-
-    if email_sent:
-        return _render_guardian_detail(
-            request, guardian, f"Invitation resent to {guardian.full_name}.", 'success'
-        )
-
-    accept_url = request.build_absolute_uri(f'/students/guardians/invite/{invitation.token}/')
-    return _render_guardian_detail(
-        request, guardian,
-        f"Invitation created but email failed. Share this link: {accept_url}", 'warning'
+    return _render_invitation_handover(
+        request, guardian, invitation,
+        title=f"Invite for {guardian.full_name}",
+        email_status='sent' if sent else 'failed',
     )
 
 
@@ -424,3 +446,52 @@ def activate_account(request, pk):
             request, guardian, f"Account for {guardian.full_name} has been reactivated.", 'success'
         )
     return _render_guardian_detail(request, guardian)
+
+
+@admin_required
+def reset_password(request, pk):
+    """
+    Reset a guardian's password to a temporary one the admin hands over.
+
+    GET shows a confirm step; POST performs the reset and shows the new
+    password. Emailing it is optional.
+    """
+    if request.method not in ('GET', 'POST'):
+        return HttpResponse(status=405)
+
+    guardian = get_object_or_404(Guardian.objects.select_related('user'), pk=pk)
+    user = guardian.user
+    if not user:
+        return _render_guardian_detail(request, guardian, close_modal=True)
+
+    context = {
+        'name': guardian.full_name,
+        'login_id': user.email,
+        'post_url': reverse('students:guardian_reset_password', args=[guardian.pk]),
+        'target': '#modal-container',
+        'modal_id': 'modal_form',
+        'can_email': bool(user.email),
+    }
+    if user == request.user:
+        context['error'] = "This is your own account. Use Change Password from your profile instead."
+        return render(request, 'accounts/partials/reset_password_confirm.html', context)
+
+    if request.method == 'GET':
+        return render(request, 'accounts/partials/reset_password_confirm.html', context)
+
+    temp_password = set_temporary_password(user)
+    logger.info("Admin %s reset password for guardian %s", request.user.pk, guardian.pk)
+
+    handover = password_handover(
+        request, user, temp_password, name=guardian.full_name, phone=guardian.phone_number,
+    )
+    email_status = None
+    if request.POST.get('send_email') and user.email:
+        email_status = 'sent' if send_handover_email(handover, user.email) else 'failed'
+
+    return render(request, HANDOVER_TEMPLATE, {
+        'handover': handover,
+        'title': f"Password reset for {guardian.full_name}",
+        'email_status': email_status,
+        'account_inactive': not user.is_active,
+    })

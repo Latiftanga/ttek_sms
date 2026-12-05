@@ -14,6 +14,7 @@ urlpatterns = [
     path('<int:pk>/delete/', views.student_delete, name='student_delete'),
     path('<int:pk>/pdf/', views.student_detail_pdf, name='student_detail_pdf'),
     path('<int:pk>/create-account/', views.student_create_account, name='student_create_account'),
+    path('<int:pk>/reset-password/', views.student_reset_password, name='student_reset_password'),
 
     # Student Guardian Management
     path('<int:pk>/guardians/add/', views.student_add_guardian, name='student_add_guardian'),
@@ -36,10 +37,12 @@ urlpatterns = [
 
     # Guardian Portal Invitations
     path('guardians/<int:pk>/send-invitation/', views.guardian_send_invitation, name='guardian_send_invitation'),
+    path('guardians/<int:pk>/share-invitation/', views.guardian_share_invitation, name='guardian_share_invitation'),
     path('guardians/<int:pk>/resend-invitation/', views.guardian_resend_invitation, name='guardian_resend_invitation'),
     path('guardians/<int:pk>/cancel-invitation/', views.guardian_cancel_invitation, name='guardian_cancel_invitation'),
     path('guardians/<int:pk>/deactivate-account/', views.guardian_deactivate_account, name='guardian_deactivate_account'),
     path('guardians/<int:pk>/activate-account/', views.guardian_activate_account, name='guardian_activate_account'),
+    path('guardians/<int:pk>/reset-password/', views.guardian_reset_password, name='guardian_reset_password'),
     path('guardians/invite/<str:token>/', views.guardian_accept_invitation, name='guardian_accept_invitation'),
 
     # Bulk import/export

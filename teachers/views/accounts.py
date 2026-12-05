@@ -1,6 +1,4 @@
 import logging
-import secrets
-import string
 
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponse
@@ -9,9 +7,15 @@ from django.contrib import messages
 from django.contrib.auth import login
 from django.core.mail import send_mail
 from django.template.loader import render_to_string
+from django.urls import reverse
 from django.utils.html import strip_tags
 
+from accounts.constants import INVITATION_EXPIRY_DAYS
 from accounts.models import User
+from accounts.services import (
+    generate_temp_password, invitation_handover, password_handover,
+    renew_or_create_invitation, send_handover_email, set_temporary_password,
+)
 from core.email_backend import get_from_email
 from gradebook.utils import get_school_context
 from teachers.models import Teacher, TeacherInvitation
@@ -19,59 +23,65 @@ from .utils import admin_required
 
 logger = logging.getLogger(__name__)
 
-
-def generate_temp_password(length=10):
-    """Generate a random temporary password."""
-    chars = string.ascii_letters + string.digits
-    return ''.join(secrets.choice(chars) for _ in range(length))
+HANDOVER_TEMPLATE = 'accounts/partials/handover_panel.html'
+ACCEPT_URL_NAME = 'teachers:accept_invitation'
 
 
-def send_account_credentials(user, password, teacher):
-    """Send account credentials via email."""
-    subject = "Your Teacher Account Has Been Created"
-    message = f"""
-Dear {teacher.get_title_display()} {teacher.full_name},
+def _refresh_page():
+    response = HttpResponse(status=204)
+    response['HX-Refresh'] = 'true'
+    return response
 
-Your account for the school management system has been created.
 
-Login Details:
-Email: {user.email}
-Temporary Password: {password}
+def _pending_invitation(teacher):
+    """The teacher's current pending invitation (possibly expired), if any."""
+    return teacher.invitations.filter(
+        status=TeacherInvitation.Status.PENDING,
+    ).order_by('-created_at').first()
 
-Please log in and change your password immediately.
 
-This is an automated message. Please do not reply.
-"""
-    from smtplib import SMTPException
+def _invitation_handover(request, teacher, invitation):
+    return invitation_handover(
+        request, invitation,
+        name=teacher.full_name, phone=teacher.phone_number,
+        accept_url_name=ACCEPT_URL_NAME,
+    )
 
-    try:
-        send_mail(
-            subject,
-            message,
-            get_from_email(),
-            [user.email],
-            fail_silently=False,
-        )
-        return True
-    except SMTPException as e:
-        logger.error(f"Failed to send teacher credentials email: {e}")
-        return False
-    except OSError as e:
-        logger.error(f"Network error sending teacher credentials: {e}")
-        return False
+
+def _render_handover(request, handover, title, email_status=None, account_inactive=False):
+    return render(request, HANDOVER_TEMPLATE, {
+        'handover': handover,
+        'title': title,
+        'email_status': email_status,
+        'account_inactive': account_inactive,
+    })
+
+
+def _password_handover_response(request, teacher, user, password, title):
+    """Show a new temporary password, emailing it too if the admin asked."""
+    handover = password_handover(
+        request, user, password, name=teacher.full_name, phone=teacher.phone_number,
+    )
+    email_status = None
+    if request.POST.get('send_email') and user.email:
+        email_status = 'sent' if send_handover_email(handover, user.email) else 'failed'
+    return _render_handover(
+        request, handover, title, email_status, account_inactive=not user.is_active,
+    )
 
 
 @admin_required
 def create_account(request, pk):
-    """Create a user account for a teacher."""
+    """
+    Create a teacher account with a temporary password.
+
+    The password is always shown to the admin to hand over; emailing it is
+    optional because delivery can't be relied on.
+    """
     teacher = get_object_or_404(Teacher, pk=pk)
 
-    # If teacher already has an account, redirect
     if teacher.user:
-        messages.warning(request, f"{teacher.full_name} already has an account.")
-        response = HttpResponse(status=204)
-        response['HX-Refresh'] = 'true'
-        return response
+        return _refresh_page()
 
     if request.method == 'GET':
         return render(request, 'teachers/partials/modal_create_account.html', {
@@ -100,10 +110,7 @@ def create_account(request, pk):
                 # Re-fetch with lock to prevent race condition
                 teacher = Teacher.objects.select_for_update().get(pk=pk)
                 if teacher.user:
-                    messages.warning(request, f"{teacher.full_name} already has an account.")
-                    response = HttpResponse(status=204)
-                    response['HX-Refresh'] = 'true'
-                    return response
+                    return _refresh_page()
 
                 user = User.objects.create_user(
                     email=email,
@@ -115,39 +122,22 @@ def create_account(request, pk):
                     profile_setup_completed=False,
                 )
 
-                # Link to teacher
                 teacher.user = user
-                teacher.save(update_fields=['user'])
-
-                # Also update teacher email if it was empty
+                update_fields = ['user']
                 if not teacher.email:
                     teacher.email = email
-                    teacher.save(update_fields=['email'])
+                    update_fields.append('email')
+                teacher.save(update_fields=update_fields)
         except IntegrityError:
             return render(request, 'teachers/partials/modal_create_account.html', {
                 'teacher': teacher,
                 'error': f"An account with email '{email}' already exists.",
             })
 
-        # Send credentials via email
-        email_sent = send_account_credentials(user, temp_password, teacher)
-
-        if email_sent:
-            messages.success(
-                request,
-                f"Account created for {teacher.full_name}. Credentials sent to {email}."
-            )
-            response = HttpResponse(status=204)
-            response['HX-Refresh'] = 'true'
-            return response
-        else:
-            # Show password in a one-time modal (not in flash message which persists in session)
-            return render(request, 'teachers/partials/modal_create_account.html', {
-                'teacher': teacher,
-                'account_created': True,
-                'temp_password': temp_password,
-                'email': email,
-            })
+        return _password_handover_response(
+            request, teacher, user, temp_password,
+            title=f"Account created for {teacher.full_name}",
+        )
 
     return HttpResponse(status=405)
 
@@ -211,46 +201,43 @@ def toggle_school_admin(request, pk):
 
 @admin_required
 def reset_password(request, pk):
-    """Reset a teacher's password and send new credentials."""
-    if request.method != 'POST':
+    """
+    Reset a teacher's password to a temporary one the admin hands over.
+
+    GET shows a confirm step; POST performs the reset and shows the new
+    password. Emailing it is optional.
+    """
+    if request.method not in ('GET', 'POST'):
         return HttpResponse(status=405)
 
-    teacher = get_object_or_404(Teacher, pk=pk)
-
-    if not teacher.user:
-        messages.error(request, f"{teacher.full_name} does not have an account.")
-        response = HttpResponse(status=204)
-        response['HX-Refresh'] = 'true'
-        return response
-
-    # Generate new temporary password
-    temp_password = generate_temp_password()
-
+    teacher = get_object_or_404(Teacher.objects.select_related('user'), pk=pk)
     user = teacher.user
-    user.set_password(temp_password)
-    user.must_change_password = True
-    user.save(update_fields=['password', 'must_change_password'])
+    if not user:
+        return _refresh_page()
 
-    # Send new credentials
-    email_sent = send_account_credentials(user, temp_password, teacher)
+    context = {
+        'name': teacher.full_name,
+        'login_id': user.email,
+        'post_url': reverse('teachers:reset_password', args=[teacher.pk]),
+        'target': '#modal-container',
+        'modal_id': 'modal_form',
+        'can_email': bool(user.email),
+    }
+    if user == request.user:
+        # Resetting your own password here would sign you out mid-request.
+        context['error'] = "This is your own account. Use Change Password from your profile instead."
+        return render(request, 'accounts/partials/reset_password_confirm.html', context)
 
-    if email_sent:
-        messages.success(
-            request,
-            f"Password reset for {teacher.full_name}. New credentials sent to {user.email}."
-        )
-        response = HttpResponse(status=204)
-        response['HX-Refresh'] = 'true'
-        return response
-    else:
-        # Show password in a one-time modal (not in flash message which persists in session)
-        return render(request, 'teachers/partials/modal_create_account.html', {
-            'teacher': teacher,
-            'account_created': True,
-            'temp_password': temp_password,
-            'email': user.email,
-            'is_reset': True,
-        })
+    if request.method == 'GET':
+        return render(request, 'accounts/partials/reset_password_confirm.html', context)
+
+    temp_password = set_temporary_password(user)
+    logger.info("Admin %s reset password for teacher %s", request.user.pk, teacher.pk)
+
+    return _password_handover_response(
+        request, teacher, user, temp_password,
+        title=f"Password reset for {teacher.full_name}",
+    )
 
 
 # =============================================================================
@@ -261,8 +248,7 @@ def send_invitation_email(invitation, request):
     """Send invitation email to teacher."""
     teacher = invitation.teacher
 
-    # Build the accept URL
-    accept_url = request.build_absolute_uri(f'/teachers/invite/{invitation.token}/')
+    accept_url = request.build_absolute_uri(reverse(ACCEPT_URL_NAME, args=[invitation.token]))
 
     # Get school context for branding
     school_ctx = get_school_context()
@@ -274,7 +260,7 @@ def send_invitation_email(invitation, request):
         'teacher': teacher,
         'invitation': invitation,
         'accept_url': accept_url,
-        'expires_hours': 72,
+        'expires_days': INVITATION_EXPIRY_DAYS,
         **school_ctx,
     }
 
@@ -305,127 +291,109 @@ def send_invitation_email(invitation, request):
 
 @admin_required
 def send_invitation(request, pk):
-    """Send an invitation to a teacher to create their account."""
+    """
+    Invite a teacher to set their own password.
+
+    The invite link is always shown to the admin to share directly
+    (WhatsApp, QR code, copy). Emailing it is optional.
+    """
     teacher = get_object_or_404(Teacher, pk=pk)
 
-    # If teacher already has an account, redirect
     if teacher.user:
-        messages.warning(request, f"{teacher.full_name} already has an account.")
-        response = HttpResponse(status=204)
-        response['HX-Refresh'] = 'true'
-        return response
+        return _refresh_page()
 
     if request.method == 'GET':
-        # Check for existing pending invitation
-        pending_invitation = TeacherInvitation.objects.filter(
-            teacher=teacher,
-            status=TeacherInvitation.Status.PENDING
-        ).first()
-
         return render(request, 'teachers/partials/modal_send_invitation.html', {
             'teacher': teacher,
-            'pending_invitation': pending_invitation,
+            'pending_invitation': _pending_invitation(teacher),
+            'expiry_days': INVITATION_EXPIRY_DAYS,
         })
 
-    if request.method == 'POST':
-        email = request.POST.get('email', '').strip()
+    if request.method != 'POST':
+        return HttpResponse(status=405)
 
-        # Use teacher's email if not provided
-        if not email:
-            email = teacher.email
+    email = request.POST.get('email', '').strip() or teacher.email
+    if not email:
+        return render(request, 'teachers/partials/modal_send_invitation.html', {
+            'teacher': teacher,
+            'expiry_days': INVITATION_EXPIRY_DAYS,
+            'error': 'An email address is required. It is the login the teacher will use.',
+        })
 
-        if not email:
-            return render(request, 'teachers/partials/modal_send_invitation.html', {
-                'teacher': teacher,
-                'error': 'Email address is required. Please provide an email.',
-            })
+    if User.objects.filter(email__iexact=email).exists():
+        return render(request, 'teachers/partials/modal_send_invitation.html', {
+            'teacher': teacher,
+            'expiry_days': INVITATION_EXPIRY_DAYS,
+            'error': f"An account with email '{email}' already exists.",
+        })
 
-        # Check if email already exists as a user
-        if User.objects.filter(email=email).exists():
-            return render(request, 'teachers/partials/modal_send_invitation.html', {
-                'teacher': teacher,
-                'error': f"An account with email '{email}' already exists.",
-            })
+    invitation = renew_or_create_invitation(
+        teacher.invitations.filter(email__iexact=email),
+        lambda: TeacherInvitation.create_for_teacher(
+            teacher=teacher, email=email, created_by=request.user,
+        ),
+    )
 
-        # Create invitation
-        invitation = TeacherInvitation.create_for_teacher(
-            teacher=teacher,
-            email=email,
-            created_by=request.user
-        )
+    if not teacher.email:
+        teacher.email = email
+        teacher.save(update_fields=['email'])
 
-        # Update teacher's email if it was empty
-        if not teacher.email:
-            teacher.email = email
-            teacher.save(update_fields=['email'])
+    email_status = None
+    if request.POST.get('send_email'):
+        email_status = 'sent' if send_invitation_email(invitation, request) else 'failed'
 
-        # Send invitation email
-        email_sent = send_invitation_email(invitation, request)
+    return _render_handover(
+        request, _invitation_handover(request, teacher, invitation),
+        title=f"Invite ready for {teacher.full_name}",
+        email_status=email_status,
+    )
 
-        if email_sent:
-            messages.success(
-                request,
-                f"Invitation sent to {teacher.full_name} at {email}."
-            )
-        else:
-            # Show the link if email failed
-            accept_url = request.build_absolute_uri(f'/teachers/invite/{invitation.token}/')
-            messages.warning(
-                request,
-                f"Invitation created but email failed. Share this link: {accept_url}"
-            )
 
-        response = HttpResponse(status=204)
-        response['HX-Refresh'] = 'true'
-        return response
+@admin_required
+def share_invitation(request, pk):
+    """Show the pending invite link again so the admin can share it directly."""
+    if request.method != 'GET':
+        return HttpResponse(status=405)
 
-    return HttpResponse(status=405)
+    teacher = get_object_or_404(Teacher, pk=pk)
+    invitation = _pending_invitation(teacher)
+    if teacher.user or invitation is None or invitation.is_expired:
+        return _refresh_page()
+
+    return _render_handover(
+        request, _invitation_handover(request, teacher, invitation),
+        title=f"Invite for {teacher.full_name}",
+    )
 
 
 @admin_required
 def resend_invitation(request, pk):
-    """Resend invitation to a teacher."""
+    """
+    Email the invitation again.
+
+    Reuses the current invite (pushing its expiry out) so a link already
+    shared by hand keeps working; only an expired invite gets a new link.
+    """
     if request.method != 'POST':
         return HttpResponse(status=405)
 
     teacher = get_object_or_404(Teacher, pk=pk)
+    if teacher.user or not teacher.email:
+        return _refresh_page()
 
-    if teacher.user:
-        messages.warning(request, f"{teacher.full_name} already has an account.")
-        response = HttpResponse(status=204)
-        response['HX-Refresh'] = 'true'
-        return response
-
-    # Get or create new invitation
-    email = teacher.email
-    if not email:
-        messages.error(request, f"No email address for {teacher.full_name}.")
-        response = HttpResponse(status=204)
-        response['HX-Refresh'] = 'true'
-        return response
-
-    # Create new invitation (cancels existing pending ones)
-    invitation = TeacherInvitation.create_for_teacher(
-        teacher=teacher,
-        email=email,
-        created_by=request.user
+    invitation = renew_or_create_invitation(
+        teacher.invitations.filter(email__iexact=teacher.email),
+        lambda: TeacherInvitation.create_for_teacher(
+            teacher=teacher, email=teacher.email, created_by=request.user,
+        ),
     )
+    sent = send_invitation_email(invitation, request)
 
-    # Send invitation email
-    email_sent = send_invitation_email(invitation, request)
-
-    if email_sent:
-        messages.success(request, f"Invitation resent to {teacher.full_name}.")
-    else:
-        accept_url = request.build_absolute_uri(f'/teachers/invite/{invitation.token}/')
-        messages.warning(
-            request,
-            f"Invitation created but email failed. Share this link: {accept_url}"
-        )
-
-    response = HttpResponse(status=204)
-    response['HX-Refresh'] = 'true'
-    return response
+    return _render_handover(
+        request, _invitation_handover(request, teacher, invitation),
+        title=f"Invite for {teacher.full_name}",
+        email_status='sent' if sent else 'failed',
+    )
 
 
 @admin_required

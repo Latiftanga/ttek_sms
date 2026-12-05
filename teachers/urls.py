@@ -23,6 +23,7 @@ urlpatterns = [
 
     # Invitation routes
     path('<uuid:pk>/send-invitation/', views.send_invitation, name='send_invitation'),
+    path('<uuid:pk>/share-invitation/', views.share_invitation, name='share_invitation'),
     path('<uuid:pk>/resend-invitation/', views.resend_invitation, name='resend_invitation'),
     path('<uuid:pk>/cancel-invitation/', views.cancel_invitation, name='cancel_invitation'),
     path('invite/<str:token>/', views.accept_invitation, name='accept_invitation'),

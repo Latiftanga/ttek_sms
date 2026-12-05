@@ -375,15 +375,12 @@
                     {% endif %}
                 </p>
                 <div class="flex flex-wrap gap-2">
-                    <form hx-post="{% url 'teachers:reset_password' teacher.pk %}"
-                          hx-confirm="Reset password for {{ teacher.full_name }}? A new temporary password will be sent to their email."
-                          hx-indicator="#reset-spinner">
-                        {% csrf_token %}
-                        <button type="submit" class="btn btn-sm btn-outline btn-warning">
-                            <i class="fa-solid fa-key"></i> Reset Password
-                            <span id="reset-spinner" class="loading loading-spinner loading-xs htmx-indicator"></span>
-                        </button>
-                    </form>
+                    <button type="button" class="btn btn-sm btn-outline btn-warning"
+                            hx-get="{% url 'teachers:reset_password' teacher.pk %}"
+                            hx-target="#modal-container"
+                            onclick="document.getElementById('modal_form').showModal()">
+                        <i class="fa-solid fa-key"></i> Reset Password
+                    </button>
                     {% if teacher.user.is_active %}
                     <form hx-post="{% url 'teachers:deactivate_account' teacher.pk %}"
                           hx-confirm="Deactivate account for {{ teacher.full_name }}? They will no longer be able to log in."
@@ -444,29 +441,50 @@
                 </div>
 
                 {% if pending_invitation %}
-                <div class="alert alert-info py-3 mb-4">
-                    <i class="fa-solid fa-clock"></i>
+                {% if pending_invitation.is_expired %}
+                <div class="alert alert-warning py-3 mb-4">
+                    <i class="fa-solid fa-hourglass-end"></i>
                     <div class="flex-1">
-                        <p class="text-sm font-medium">Invitation pending</p>
-                        <p class="text-xs opacity-80">Sent to {{ pending_invitation.email }} on {{ pending_invitation.created_at|date:"M d, Y" }}</p>
+                        <p class="text-sm font-medium">Invitation expired</p>
+                        <p class="text-xs opacity-80">Expired {{ pending_invitation.expires_at|date:"M d, Y" }}. Send a new invite below.</p>
                     </div>
-                    <div class="flex gap-1">
-                        <form hx-post="{% url 'teachers:resend_invitation' teacher.pk %}"
-                              hx-confirm="Resend invitation to {{ teacher.full_name }}?">
-                            {% csrf_token %}
-                            <button type="submit" class="btn btn-sm btn-ghost min-w-[44px] min-h-[44px]" title="Resend">
-                                <i class="fa-solid fa-rotate-right"></i>
-                            </button>
-                        </form>
+                </div>
+                {% else %}
+                <div class="alert alert-info py-3 mb-4 flex-col sm:flex-row items-start sm:items-center">
+                    <i class="fa-solid fa-clock hidden sm:inline"></i>
+                    <div class="flex-1">
+                        <p class="text-sm font-medium">Invitation waiting for {{ teacher.first_name }}</p>
+                        <p class="text-xs opacity-80">
+                            Login: {{ pending_invitation.email }} &middot; expires {{ pending_invitation.expires_at|date:"M d, Y" }}
+                        </p>
+                    </div>
+                    <div class="flex flex-wrap gap-1">
+                        <button type="button" class="btn btn-sm btn-primary min-h-[44px]"
+                                hx-get="{% url 'teachers:share_invitation' teacher.pk %}"
+                                hx-target="#modal-container"
+                                onclick="document.getElementById('modal_form').showModal()">
+                            <i class="fa-solid fa-share-nodes"></i> Share invite
+                        </button>
+                        {% if teacher.email %}
+                        <button type="button" class="btn btn-sm btn-ghost min-h-[44px]"
+                                hx-post="{% url 'teachers:resend_invitation' teacher.pk %}"
+                                hx-target="#modal-container"
+                                hx-confirm="Email the invite to {{ teacher.email }} again?"
+                                hx-on::before-request="document.getElementById('modal_form').showModal()"
+                                title="Email the same invite again">
+                            <i class="fa-solid fa-envelope"></i> Email again
+                        </button>
+                        {% endif %}
                         <form hx-post="{% url 'teachers:cancel_invitation' teacher.pk %}"
-                              hx-confirm="Cancel invitation for {{ teacher.full_name }}?">
+                              hx-confirm="Cancel the invitation for {{ teacher.full_name }}? The link will stop working.">
                             {% csrf_token %}
-                            <button type="submit" class="btn btn-sm btn-ghost text-error min-w-[44px] min-h-[44px]" title="Cancel">
+                            <button type="submit" class="btn btn-sm btn-ghost text-error min-w-[44px] min-h-[44px]" title="Cancel invitation">
                                 <i class="fa-solid fa-xmark"></i>
                             </button>
                         </form>
                     </div>
                 </div>
+                {% endif %}
                 {% endif %}
 
                 <div class="flex flex-wrap gap-2">
@@ -474,7 +492,7 @@
                             hx-get="{% url 'teachers:send_invitation' teacher.pk %}"
                             hx-target="#modal-container"
                             onclick="document.getElementById('modal_form').showModal()">
-                        <i class="fa-solid fa-envelope"></i> Send Invite
+                        <i class="fa-solid fa-paper-plane"></i> Invite
                     </button>
                     <button class="btn btn-sm btn-outline"
                             hx-get="{% url 'teachers:create_account' teacher.pk %}"
@@ -484,8 +502,8 @@
                     </button>
                 </div>
                 <p class="text-xs text-base-content/50 mt-3">
-                    <strong>Send Invite:</strong> Teacher sets their own password<br>
-                    <strong>Create Instant:</strong> System generates temporary password
+                    <strong>Invite:</strong> you share a link and the teacher sets their own password<br>
+                    <strong>Create Instant:</strong> you hand over a temporary password
                 </p>
             </div>
             {% endif %}

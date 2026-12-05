@@ -7,6 +7,7 @@ from .students import (
     student_detail,
     student_detail_pdf,
     student_create_account,
+    student_reset_password,
     student_add_guardian,
     student_remove_guardian,
     student_set_primary_guardian,
@@ -29,11 +30,13 @@ from .guardians import (
 from .accounts import (
     guardian_detail,
     send_invitation as guardian_send_invitation,
+    share_invitation as guardian_share_invitation,
     resend_invitation as guardian_resend_invitation,
     cancel_invitation as guardian_cancel_invitation,
     accept_invitation as guardian_accept_invitation,
     deactivate_account as guardian_deactivate_account,
     activate_account as guardian_activate_account,
+    reset_password as guardian_reset_password,
 )
 
 # Bulk import/export views
@@ -96,6 +99,7 @@ __all__ = [
     'student_detail',
     'student_detail_pdf',
     'student_create_account',
+    'student_reset_password',
     'student_add_guardian',
     'student_remove_guardian',
     'student_set_primary_guardian',
@@ -116,6 +120,8 @@ __all__ = [
     'guardian_accept_invitation',
     'guardian_deactivate_account',
     'guardian_activate_account',
+    'guardian_share_invitation',
+    'guardian_reset_password',
     # Bulk import/export
     'bulk_import',
     'bulk_import_confirm',

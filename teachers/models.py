@@ -6,6 +6,7 @@ from django.conf import settings
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from django.utils import timezone
+from accounts.constants import INVITATION_EXPIRY_HOURS
 from core.models import Person  # Importing your abstract model
 from core.choices import PersonTitle as Title
 
@@ -156,7 +157,7 @@ class TeacherInvitation(models.Model):
         if not self.token:
             self.token = self.generate_token()
         if not self.expires_at:
-            self.expires_at = timezone.now() + timedelta(hours=72)  # 3 days default
+            self.expires_at = timezone.now() + timedelta(hours=INVITATION_EXPIRY_HOURS)
         super().save(*args, **kwargs)
 
     @staticmethod
@@ -194,7 +195,7 @@ class TeacherInvitation(models.Model):
         self.save(update_fields=['status'])
 
     @classmethod
-    def create_for_teacher(cls, teacher, email, created_by=None, expires_hours=72):
+    def create_for_teacher(cls, teacher, email, created_by=None, expires_hours=INVITATION_EXPIRY_HOURS):
         """
         Create a new invitation for a teacher.
         Cancels any existing pending invitations.

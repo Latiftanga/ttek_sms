@@ -1,5 +1,3 @@
-import secrets
-import string
 from datetime import datetime
 
 import pandas as pd
@@ -11,12 +9,6 @@ from core.utils import (  # noqa: F401
     is_school_admin, admin_required, htmx_render,
 )
 from students.models import Enrollment
-
-
-def generate_temp_password(length=10):
-    """Generate a random temporary password."""
-    chars = string.ascii_letters + string.digits
-    return ''.join(secrets.choice(chars) for _ in range(length))
 
 
 def normalize_phone_number(phone):

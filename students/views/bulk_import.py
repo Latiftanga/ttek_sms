@@ -11,12 +11,12 @@ import pandas as pd
 
 from accounts.models import User
 from academics.models import Class, ClassSubject, StudentSubjectEnrollment
+from accounts.services import generate_temp_password
 from core.models import AcademicYear
 from gradebook.utils import get_school_context
 from students.models import Student, Enrollment, Guardian, StudentGuardian, House
 from .utils import (
-    admin_required, parse_date, clean_value, generate_temp_password,
-    normalize_phone_number,
+    admin_required, parse_date, clean_value, normalize_phone_number,
 )
 
 
