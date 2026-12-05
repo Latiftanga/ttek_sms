@@ -5,7 +5,6 @@ from django.http import HttpResponse
 from django.db import IntegrityError, transaction
 from django.contrib import messages
 from django.contrib.auth import login
-from django.core.mail import send_mail
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.html import strip_tags
@@ -14,9 +13,9 @@ from accounts.constants import INVITATION_EXPIRY_DAYS
 from accounts.models import User
 from accounts.services import (
     generate_temp_password, invitation_handover, password_handover,
-    renew_or_create_invitation, send_handover_email, set_temporary_password,
+    queue_account_email, queue_handover_email, renew_or_create_invitation,
+    set_temporary_password,
 )
-from core.email_backend import get_from_email
 from gradebook.utils import get_school_context
 from teachers.models import Teacher, TeacherInvitation
 from .utils import admin_required
@@ -64,7 +63,8 @@ def _password_handover_response(request, teacher, user, password, title):
     )
     email_status = None
     if request.POST.get('send_email') and user.email:
-        email_status = 'sent' if send_handover_email(handover, user.email) else 'failed'
+        queue_handover_email(handover, user.email, created_by=request.user)
+        email_status = 'queued'
     return _render_handover(
         request, handover, title, email_status, account_inactive=not user.is_active,
     )
@@ -244,49 +244,30 @@ def reset_password(request, pk):
 # Invitation-based Account Creation
 # =============================================================================
 
-def send_invitation_email(invitation, request):
-    """Send invitation email to teacher."""
+def queue_invitation_email(invitation, request):
+    """Queue the branded invitation email; returns the email log record."""
     teacher = invitation.teacher
-
     accept_url = request.build_absolute_uri(reverse(ACCEPT_URL_NAME, args=[invitation.token]))
 
-    # Get school context for branding
     school_ctx = get_school_context()
     school = school_ctx.get('school')
     school_name = school.display_name or school.name if school else 'School'
 
-    # Email context
-    context = {
+    html_message = render_to_string('teachers/emails/invitation_email.html', {
         'teacher': teacher,
         'invitation': invitation,
         'accept_url': accept_url,
         'expires_days': INVITATION_EXPIRY_DAYS,
         **school_ctx,
-    }
-
-    # Render email content
-    html_message = render_to_string('teachers/emails/invitation_email.html', context)
-    plain_message = strip_tags(html_message)
-
-    subject = f"You're Invited to Join {school_name}"
-
-    from smtplib import SMTPException
-    try:
-        send_mail(
-            subject,
-            plain_message,
-            get_from_email(),
-            [invitation.email],
-            html_message=html_message,
-            fail_silently=False,
-        )
-        return True
-    except SMTPException as e:
-        logger.error(f"Failed to send teacher invitation email: {e}")
-        return False
-    except OSError as e:
-        logger.error(f"Network error sending teacher invitation: {e}")
-        return False
+    })
+    return queue_account_email(
+        recipient=invitation.email,
+        recipient_name=teacher.full_name,
+        subject=f"You're Invited to Join {school_name}",
+        body=strip_tags(html_message),
+        html_body=html_message,
+        created_by=request.user,
+    )
 
 
 @admin_required
@@ -340,7 +321,8 @@ def send_invitation(request, pk):
 
     email_status = None
     if request.POST.get('send_email'):
-        email_status = 'sent' if send_invitation_email(invitation, request) else 'failed'
+        queue_invitation_email(invitation, request)
+        email_status = 'queued'
 
     return _render_handover(
         request, _invitation_handover(request, teacher, invitation),
@@ -387,12 +369,12 @@ def resend_invitation(request, pk):
             teacher=teacher, email=teacher.email, created_by=request.user,
         ),
     )
-    sent = send_invitation_email(invitation, request)
+    queue_invitation_email(invitation, request)
 
     return _render_handover(
         request, _invitation_handover(request, teacher, invitation),
         title=f"Invite for {teacher.full_name}",
-        email_status='sent' if sent else 'failed',
+        email_status='queued',
     )
 
 

@@ -615,6 +615,29 @@ class SchoolSettings(models.Model):
         return self.sms_webhook_secret
 
     @property
+    def email_sender_mismatch(self):
+        """
+        Warning text when this school's emails are likely to be marked as spam
+        because the From address is on a different domain from the SMTP login
+        (e.g. sending as info@school.edu.gh through a Gmail account), else ''.
+        Receiving servers check the sender's domain (SPF/DKIM/DMARC) and often
+        reject or junk mail that doesn't match.
+        """
+        from core.email_backend import sender_domain_mismatch
+
+        if not (self.email_enabled and self.email_backend == 'smtp'):
+            return ''
+        mismatch = sender_domain_mismatch(self.email_host_user, self.email_from_address)
+        if not mismatch:
+            return ''
+        sender_domain, login_domain = mismatch
+        return (
+            f"Emails are sent from {self.email_from_address} through an account at {login_domain}. "
+            f"Many providers send these to spam or rewrite the sender. Use a From "
+            f"address at {login_domain}, or an SMTP account for {sender_domain}."
+        )
+
+    @property
     def period_label(self):
         """Return 'Term' or 'Semester' based on setting."""
         return 'Semester' if self.academic_period_type == 'semester' else 'Term'

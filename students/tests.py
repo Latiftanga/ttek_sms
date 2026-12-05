@@ -1979,16 +1979,18 @@ class AccountHandoverViewTests(TenantTestCase):
     def test_guardian_invite_shows_link_and_optionally_emails(self):
         from django.core import mail
 
+        from accounts.testing import sending_account_emails
         from students.models import GuardianInvitation
 
-        response = self.client.post(
-            reverse('students:guardian_send_invitation', args=[self.guardian.pk]),
-            {'email': 'yaw@example.com', 'send_email': 'on'},
-        )
+        with sending_account_emails(self):
+            response = self.client.post(
+                reverse('students:guardian_send_invitation', args=[self.guardian.pk]),
+                {'email': 'yaw@example.com', 'send_email': 'on'},
+            )
 
         token = GuardianInvitation.objects.get(guardian=self.guardian).token
         self.assertIn(token, response.context['handover'].link)
-        self.assertEqual(response.context['email_status'], 'sent')
+        self.assertEqual(response.context['email_status'], 'queued')
         self.assertIn(token, mail.outbox[0].body)
 
     def test_guardian_share_invitation(self):

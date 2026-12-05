@@ -289,28 +289,45 @@ class TeacherAccountHandoverViewTests(TenantTestCase):
         self.assertIsNone(response.context['email_status'])
         self.assertEqual(len(mail.outbox), 0)
 
-    def test_create_account_can_also_email(self):
+    def test_create_account_can_also_email_without_storing_the_password(self):
         from django.core import mail
 
-        response = self.client.post(
-            self._url('create_account'), {'email': 'ama@school.com', 'send_email': 'on'},
-        )
+        from accounts.testing import sending_account_emails
+        from communications.models import EmailMessage
 
-        self.assertEqual(response.context['email_status'], 'sent')
-        self.assertEqual(len(mail.outbox), 1)
-        self.assertIn(response.context['handover'].temp_password, mail.outbox[0].body)
-
-    def test_create_account_email_failure_still_shows_password(self):
-        from smtplib import SMTPException
-        from unittest.mock import patch
-
-        with patch('accounts.services.send_mail', side_effect=SMTPException('down')):
+        with sending_account_emails(self):
             response = self.client.post(
                 self._url('create_account'), {'email': 'ama@school.com', 'send_email': 'on'},
             )
 
-        self.assertEqual(response.context['email_status'], 'failed')
+        password = response.context['handover'].temp_password
+        self.assertEqual(response.context['email_status'], 'queued')
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn(password, mail.outbox[0].body)
+        record = EmailMessage.objects.get(recipient_email='ama@school.com')
+        self.assertEqual(record.status, EmailMessage.Status.SENT)
+        self.assertNotIn(password, record.message)
+        self.assertIn('[hidden]', record.message)
+
+    def test_failed_email_is_shown_on_the_account_tab(self):
+        from smtplib import SMTPRecipientsRefused
+        from unittest.mock import patch
+
+        from django.urls import reverse
+
+        from accounts.testing import sending_account_emails
+
+        refused = SMTPRecipientsRefused({'ama@school.com': (550, b'No such user')})
+        with patch('django.core.mail.EmailMultiAlternatives.send', side_effect=refused), \
+                sending_account_emails(self):
+            response = self.client.post(
+                self._url('create_account'), {'email': 'ama@school.com', 'send_email': 'on'},
+            )
+        # The hand-over still gives the admin a working password.
         self.assertContains(response, response.context['handover'].temp_password)
+
+        detail = self.client.get(reverse('teachers:teacher_detail', args=[self.teacher.pk]))
+        self.assertContains(detail, 'The mail server refused this address')
 
     # --- Invitations ------------------------------------------------------
 
@@ -355,11 +372,15 @@ class TeacherAccountHandoverViewTests(TenantTestCase):
         self.client.post(self._url('send_invitation'), {'email': 'ama@school.com'})
         token = TeacherInvitation.objects.get(teacher=self.teacher).token
 
-        response = self.client.post(self._url('resend_invitation'))
+        from accounts.testing import sending_account_emails
 
-        self.assertEqual(response.context['email_status'], 'sent')
+        with sending_account_emails(self):
+            response = self.client.post(self._url('resend_invitation'))
+
+        self.assertEqual(response.context['email_status'], 'queued')
         self.assertIn(token, response.context['handover'].link)
         self.assertIn(token, mail.outbox[-1].body)
+        self.assertTrue(mail.outbox[-1].alternatives, 'branded HTML version should be attached')
 
     def test_share_invitation_shows_pending_link(self):
         self.client.post(self._url('send_invitation'), {'email': 'ama@school.com'})

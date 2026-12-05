@@ -11,6 +11,8 @@ from teachers.models import Teacher, TeacherInvitation, Promotion, Qualification
 from teachers.forms import TeacherForm
 from academics.models import Class, ClassSubject, TimetableEntry
 from students.models import Student
+from accounts.services import latest_account_email
+
 from .utils import admin_required, htmx_render
 
 logger = logging.getLogger(__name__)
@@ -169,7 +171,12 @@ def teacher_detail(request, pk):
         pending_invitation = TeacherInvitation.objects.filter(
             teacher=teacher,
             status=TeacherInvitation.Status.PENDING
-        ).first()
+        ).order_by('-created_at').first()
+    last_account_email = latest_account_email(
+        teacher.email,
+        teacher.user.email if teacher.user else None,
+        pending_invitation.email if pending_invitation else None,
+    )
 
     classes_list = assignments_ctx['classes_list']
 
@@ -186,6 +193,7 @@ def teacher_detail(request, pk):
             'promotions': promotions,
             'qualifications': qualifications,
             'pending_invitation': pending_invitation,
+            'last_account_email': last_account_email,
             # Navigation
             'breadcrumbs': [
                 {'label': 'Home', 'url': '/', 'icon': 'fa-solid fa-home'},

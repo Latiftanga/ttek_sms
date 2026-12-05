@@ -92,6 +92,30 @@ docker compose exec web python manage.py shell -c \
 
 ---
 
+## Email delivery
+
+Account emails (invitations, login details) are sent in the background by
+Celery, with retries for temporary failures. Each teacher, student and guardian
+page shows whether the last account email was queued, handed to the mail
+server, or failed and why. Admins can always share access directly (WhatsApp,
+QR code, copy) without email.
+
+For mail to actually arrive rather than land in spam:
+
+1. **Use a transactional email service** (Brevo, Mailgun, Amazon SES,
+   Postmark) instead of a personal Gmail account. Gmail limits daily sends and
+   rewrites the sender address.
+2. **Send from your own domain** and add the service's **SPF** and **DKIM**
+   DNS records for it (each provider has a step-by-step guide). Add a DMARC
+   record (`v=DMARC1; p=none;` to start).
+3. **Keep the From address on the domain the SMTP account sends for.**
+   `manage.py check` warns about a mismatch in the platform settings, and the
+   school email settings card warns about one in a school's own SMTP settings.
+4. Make sure the **Celery worker** is running; emails stuck in the queue are
+   flagged on the account pages after 20 minutes.
+
+---
+
 ## Useful Commands
 
 ```bash

@@ -1,0 +1,33 @@
+{% comment %}
+One line describing the latest account email (invitation or login details)
+for a person, so the admin can see whether it went out.
+
+Context:
+  email   communications.EmailMessage (account type), or None to render nothing
+{% endcomment %}
+{% if email %}
+<div class="flex items-start gap-2 text-xs mt-3 {% if email.status == 'failed' or email.is_stuck %}text-error{% else %}text-base-content/60{% endif %}">
+    {% if email.status == 'sent' %}
+    <i class="fa-solid fa-envelope-circle-check mt-0.5"></i>
+    <span>
+        Last email to {{ email.recipient_email }} was handed to the mail server
+        {{ email.sent_at|date:"M j, g:i A" }}. If it never arrived, check spam or share directly.
+    </span>
+    {% elif email.status == 'failed' %}
+    <i class="fa-solid fa-triangle-exclamation mt-0.5"></i>
+    <span>
+        Email to {{ email.recipient_email }} failed {{ email.created_at|date:"M j, g:i A" }}:
+        {{ email.error_message|default:"unknown error" }} Share access directly instead.
+    </span>
+    {% elif email.is_stuck %}
+    <i class="fa-solid fa-hourglass-half mt-0.5"></i>
+    <span>
+        Email to {{ email.recipient_email }} has been waiting since {{ email.created_at|date:"M j, g:i A" }}.
+        The background worker may be down. Share access directly instead.
+    </span>
+    {% else %}
+    <i class="fa-solid fa-paper-plane mt-0.5"></i>
+    <span>Email to {{ email.recipient_email }} is being sent (queued {{ email.created_at|timesince }} ago).</span>
+    {% endif %}
+</div>
+{% endif %}

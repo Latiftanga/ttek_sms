@@ -12,7 +12,7 @@ import pandas as pd
 from accounts.models import User
 from teachers.models import Teacher, TeacherInvitation
 from .utils import admin_required, clean_value, parse_date
-from .accounts import send_invitation_email
+from .accounts import queue_invitation_email
 from students.views.utils import normalize_phone_number
 
 
@@ -210,7 +210,7 @@ def bulk_import_confirm(request):
         return redirect('teachers:index')
 
     created_count = 0
-    invitations_sent = 0
+    invitations_queued = 0
     errors = []
 
     # Prepare teachers for bulk create
@@ -273,9 +273,8 @@ def bulk_import_confirm(request):
                                 email=email,
                                 created_by=request.user
                             )
-                            # Send invitation email
-                            if send_invitation_email(invitation, request):
-                                invitations_sent += 1
+                            queue_invitation_email(invitation, request)
+                            invitations_queued += 1
 
         except Exception as e:
             errors.append(f"Error during bulk creation: {str(e)}")
@@ -289,8 +288,11 @@ def bulk_import_confirm(request):
         messages.warning(request, f"Some errors occurred: {'; '.join(errors)}")
     else:
         msg = f"{created_count} teacher(s) imported successfully."
-        if invitations_sent:
-            msg += f" {invitations_sent} invitation(s) sent."
+        if invitations_queued:
+            msg += (
+                f" {invitations_queued} invitation email(s) queued. Each teacher's "
+                "Account tab shows whether it went out, and lets you share the link directly."
+            )
         messages.success(request, msg)
 
     if request.htmx:

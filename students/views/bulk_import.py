@@ -554,10 +554,10 @@ def bulk_import_confirm(request):
             errors.append(f"Error during bulk creation: {str(e)}")
             pending_credentials = []  # nothing committed - don't email credentials for a rolled-back batch
 
-    # Email login credentials now that the transaction has committed, mirroring
-    # the single-student create-account flow (students.py: send_student_credentials).
-    # Anything that fails to send is surfaced with its temp password so an admin
-    # can share it manually instead of the account being silently unusable.
+    # Email login credentials synchronously so that anything which fails to send
+    # can be surfaced here with its temp password, letting the admin share it
+    # manually instead of the account being silently unusable. (Single-account
+    # flows queue their email instead, because they always show the password.)
     undelivered_credentials = []
     if pending_credentials:
         from .students import send_student_credentials

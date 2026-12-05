@@ -14,6 +14,26 @@ from django.core.mail.backends.console import EmailBackend as ConsoleBackend
 logger = logging.getLogger(__name__)
 
 
+def sender_domain_mismatch(login, from_address):
+    """
+    Return (sender_domain, login_domain) when mail sent as ``from_address``
+    through the SMTP account ``login`` comes from a different domain - which
+    receiving servers often treat as spam - otherwise None.
+
+    ``from_address`` may include a display name ("School <info@x.com>").
+    """
+    from email.utils import parseaddr
+
+    sender = parseaddr(from_address or '')[1]
+    if '@' not in (login or '') or '@' not in sender:
+        return None
+    login_domain = login.rsplit('@', 1)[1].lower()
+    sender_domain = sender.rsplit('@', 1)[1].lower()
+    if login_domain == sender_domain:
+        return None
+    return sender_domain, login_domain
+
+
 def get_from_email():
     """
     Get the appropriate 'from' email address for the current tenant.

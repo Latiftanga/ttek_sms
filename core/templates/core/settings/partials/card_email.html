@@ -84,5 +84,14 @@
             </p>
         </div>
         {% endif %}
+
+        {% if school_settings.email_sender_mismatch %}
+        <div class="mt-3 p-2 bg-warning/10 rounded-lg border border-warning/30">
+            <p class="text-xs text-warning flex items-start gap-1">
+                <i class="fa-solid fa-triangle-exclamation mt-0.5"></i>
+                <span>{{ school_settings.email_sender_mismatch }}</span>
+            </p>
+        </div>
+        {% endif %}
     </div>
 </div>

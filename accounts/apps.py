@@ -6,5 +6,9 @@ class AccountsConfig(AppConfig):
     name = 'accounts'
 
     def ready(self):
-        from . import signals
+        from . import (
+            checks,  # noqa: F401  (registers system checks on import)
+            signals,
+        )
+
         signals.connect()

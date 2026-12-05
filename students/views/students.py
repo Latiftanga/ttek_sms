@@ -13,7 +13,10 @@ from django.template.loader import render_to_string
 from django.core.paginator import Paginator
 
 from accounts.models import User
-from accounts.services import generate_temp_password, password_handover, set_temporary_password
+from accounts.services import (
+    generate_temp_password, latest_account_email, password_handover,
+    queue_handover_email, set_temporary_password,
+)
 from core.email_backend import get_from_email
 from academics.models import Class, StudentSubjectEnrollment
 from students.models import Student, Guardian, StudentGuardian, Enrollment
@@ -361,6 +364,7 @@ def student_detail(request, pk):
             'enrollments': enrollments,
             'student_guardians': student_guardians,
             'student_siblings': student.siblings.all(),
+            'last_account_email': latest_account_email(student.user.email) if student.user else None,
             'breadcrumbs': breadcrumbs,
             'back_url': '/students/',
         }
@@ -751,15 +755,9 @@ def student_create_account(request, pk):
                 'error': f"An account with email '{email}' already exists.",
             })
 
-        email_status = None
-        if request.POST.get('send_email'):
-            sent = send_student_credentials(user, temp_password, student)
-            email_status = 'sent' if sent else 'failed'
-
         return _password_handover_response(
             request, student, user, temp_password,
             title=f"Account created for {student.full_name}",
-            email_status=email_status,
         )
 
     return HttpResponse(status=405)
@@ -773,12 +771,17 @@ def _handover_phone(student):
     return guardian.phone_number if guardian else ''
 
 
-def _password_handover_response(request, student, user, password, title, email_status=None):
+def _password_handover_response(request, student, user, password, title):
+    """Show a new temporary password, queueing an email too if the admin asked."""
     handover = password_handover(
         request, user, password, name=student.full_name, phone=_handover_phone(student),
         # Easier for a child to type than an email; IdentifierBackend accepts it.
         login_id=student.admission_number,
     )
+    email_status = None
+    if request.POST.get('send_email') and user.email:
+        queue_handover_email(handover, user.email, created_by=request.user)
+        email_status = 'queued'
     return render(request, 'accounts/partials/handover_panel.html', {
         'handover': handover,
         'title': title,
@@ -819,13 +822,7 @@ def student_reset_password(request, pk):
     temp_password = set_temporary_password(user)
     logger.info("Admin %s reset password for student %s", request.user.pk, student.pk)
 
-    email_status = None
-    if request.POST.get('send_email'):
-        sent = send_student_credentials(user, temp_password, student)
-        email_status = 'sent' if sent else 'failed'
-
     return _password_handover_response(
         request, student, user, temp_password,
         title=f"Password reset for {student.full_name}",
-        email_status=email_status,
     )

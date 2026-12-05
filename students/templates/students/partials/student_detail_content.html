@@ -487,6 +487,7 @@
                                 onclick="document.getElementById('modal_create_account').showModal()">
                             <i class="fa-solid fa-key"></i> Reset Password
                         </button>
+                        {% include "accounts/partials/email_status.html" with email=last_account_email %}
                         {% else %}
                         <div class="flex items-center justify-between">
                             <div>

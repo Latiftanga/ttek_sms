@@ -6,23 +6,23 @@ an accepted email is not a delivered email. So every account flow - teacher,
 student, guardian - ends by showing the admin a hand-over panel with
 everything needed to give access directly: a copyable link or temporary
 password, a WhatsApp share link, and a QR code to scan in person. Emailing
-is offered on top of that, never instead of it.
+is offered on top of that, never instead of it: it is queued, sent in the
+background with retries, and its outcome is shown on the account pages.
 """
 import logging
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cached_property
-from smtplib import SMTPException
 from urllib.parse import quote
 
-from django.core.mail import send_mail
-from django.db import connection
+from django.db import connection, transaction
+from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
 
-from core.email_backend import get_from_email
+from communications.models import EmailMessage
 from core.utils import generate_qr_code_base64
 
 from .constants import (
@@ -31,6 +31,7 @@ from .constants import (
     TEMP_PASSWORD_LENGTH,
 )
 from .phone import format_local_phone, normalize_login_phone
+from .tasks import send_account_email
 
 logger = logging.getLogger(__name__)
 
@@ -152,22 +153,66 @@ class Handover:
         return generate_qr_code_base64(self.link, box_size=6)
 
 
-def send_handover_email(handover, recipient):
+def queue_account_email(*, recipient, subject, body, recipient_name='',
+                        html_body=None, stored_body=None, created_by=None):
     """
-    Email the hand-over message to ``recipient``. Returns True if the mail
-    server accepted it - which is not proof of delivery, so callers must
-    still show the hand-over panel.
+    Log an account email and send it in the background once the current
+    transaction commits. Returns the EmailMessage log record, whose status
+    the account pages show (queued, handed to the mail server, or failed).
+
+    ``stored_body`` is what gets saved in the log when ``body`` contains
+    something that must not be stored, such as a temporary password.
     """
+    record = EmailMessage.objects.create(
+        recipient_email=recipient,
+        recipient_name=recipient_name[:100],
+        subject=subject,
+        message=body if stored_body is None else stored_body,
+        message_type=EmailMessage.MessageType.ACCOUNT,
+        created_by=created_by,
+    )
+    schema_name = connection.schema_name
+
+    def enqueue():
+        try:
+            send_account_email.delay(schema_name, record.pk, body, html_body)
+        except Exception:  # Broker down: record it rather than erroring the page.
+            logger.exception("Could not queue account email %s", record.pk)
+            record.mark_failed("Could not start sending. The background worker may be down.")
+
+    transaction.on_commit(enqueue)
+    return record
+
+
+def queue_handover_email(handover, recipient, created_by=None):
+    """Email the hand-over message; the stored copy never contains the password."""
     subject = (
         f"Your {handover.school_name} invitation" if handover.is_invitation
         else f"Your {handover.school_name} login details"
     )
-    try:
-        send_mail(subject, handover.message, get_from_email(), [recipient], fail_silently=False)
-    except (SMTPException, OSError):
-        logger.exception("Failed to send account hand-over email")
-        return False
-    return True
+    stored_body = None
+    if handover.temp_password:
+        stored_body = handover.message.replace(handover.temp_password, '[hidden]')
+    return queue_account_email(
+        recipient=recipient, recipient_name=handover.name, subject=subject,
+        body=handover.message, stored_body=stored_body, created_by=created_by,
+    )
+
+
+def latest_account_email(*addresses):
+    """The most recent account email sent to any of ``addresses``, or None."""
+    addresses = [a for a in addresses if a]
+    if not addresses:
+        return None
+    query = Q()
+    for address in addresses:
+        query |= Q(recipient_email__iexact=address)
+    return (
+        EmailMessage.objects
+        .filter(query, message_type=EmailMessage.MessageType.ACCOUNT)
+        .order_by('-created_at')
+        .first()
+    )
 
 
 def invitation_handover(request, invitation, *, name, phone, accept_url_name):

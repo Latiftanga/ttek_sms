@@ -1,4 +1,5 @@
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import models
@@ -141,6 +142,7 @@ class EmailMessage(models.Model):
         GENERAL = 'general', 'General'
         STAFF = 'staff', 'Staff Message'
         ANNOUNCEMENT = 'announcement', 'Announcement'
+        ACCOUNT = 'account', 'Account Access'
 
     recipient_email = models.EmailField()
     recipient_name = models.CharField(max_length=100, blank=True)
@@ -184,8 +186,19 @@ class EmailMessage(models.Model):
             models.Index(fields=['message_type']),
         ]
 
+    # Retries back off for up to ~15 minutes; still pending well past that
+    # means the background worker isn't picking emails up.
+    STUCK_AFTER = timedelta(minutes=20)
+
     def __str__(self):
         return f"Email to {self.recipient_email} - {self.get_status_display()}"
+
+    @property
+    def is_stuck(self):
+        return (
+            self.status == self.Status.PENDING
+            and self.created_at < timezone.now() - self.STUCK_AFTER
+        )
 
     def mark_sent(self):
         self.status = self.Status.SENT

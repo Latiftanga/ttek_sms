@@ -6,7 +6,7 @@ without relying on email.
 Context:
   handover       accounts.services.Handover
   title          heading text
-  email_status   'sent' | 'failed' | None (email not requested)
+  email_status   'queued' | None (email not requested)
   account_inactive  optional; warns that the account is deactivated
 {% endcomment %}
 <div x-data="{
@@ -40,18 +40,13 @@ Context:
         {% endif %}
     </p>
 
-    {% if email_status == 'sent' %}
+    {% if email_status == 'queued' %}
     <div class="alert alert-info py-2 text-sm mb-4">
         <i class="fa-solid fa-envelope"></i>
         <span>
-            Email handed to the mail server.
-            Emails can land in spam or never arrive. If it hasn't arrived within a few minutes, use an option below.
+            The email is being sent in the background; its status shows on the account card.
+            Emails can land in spam or never arrive, so if {{ handover.name }} doesn't get it, use an option below.
         </span>
-    </div>
-    {% elif email_status == 'failed' %}
-    <div class="alert alert-warning py-2 text-sm mb-4">
-        <i class="fa-solid fa-triangle-exclamation"></i>
-        <span>The email could not be sent. Share access using an option below instead.</span>
     </div>
     {% endif %}
 

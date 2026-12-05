@@ -264,18 +264,6 @@ class HandoverTests(TenantTestCase):
         self.assertEqual(qr.call_args.args[0], handover.link)
         self.assertNotIn('abc234defg', qr.call_args.args[0])
 
-    def test_send_handover_email_reports_server_failure(self):
-        from smtplib import SMTPException
-        from unittest.mock import patch
-
-        from accounts.services import password_handover, send_handover_email
-
-        user = User.objects.create_teacher(email='kofi@school.com', password='x')
-        handover = password_handover(self._request(), user, 'abc234defg', name='Kofi', phone='')
-
-        with patch('accounts.services.send_mail', side_effect=SMTPException('boom')):
-            self.assertFalse(send_handover_email(handover, user.email))
-
 
 class SetTemporaryPasswordTests(TenantTestCase):
 
@@ -520,3 +508,184 @@ class LoginIdentifierMigrationTests(TenantTestCase):
         self.assertEqual(phones[parent.email], '+233201112222')
         self.assertIsNone(phones[twin_a.email])
         self.assertIsNone(phones[twin_b.email])
+
+
+class AccountEmailTaskTests(TenantTestCase):
+    """Account emails are logged, sent in the background, and retried sensibly."""
+
+    def _queue(self, **kwargs):
+        from accounts.services import queue_account_email
+
+        defaults = {'recipient': 'kofi@school.com', 'subject': 'Hi', 'body': 'Hello Kofi'}
+        defaults.update(kwargs)
+        with self.captureOnCommitCallbacks() as callbacks:
+            record = queue_account_email(**defaults)
+        return record, callbacks
+
+    def _run(self, record, body='Hello Kofi'):
+        from django.db import connection
+
+        from accounts.tasks import send_account_email
+        return send_account_email.apply(args=(connection.schema_name, record.pk, body))
+
+    def test_queues_only_after_commit(self):
+        from unittest.mock import patch
+
+        with patch('accounts.services.send_account_email.delay') as delay:
+            record, callbacks = self._queue()
+            delay.assert_not_called()
+            for callback in callbacks:
+                callback()
+        delay.assert_called_once()
+        self.assertEqual(record.status, 'pending')
+
+    def test_successful_send_marks_record_sent(self):
+        from django.core import mail
+
+        record, _ = self._queue()
+        self._run(record)
+
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'sent')
+        self.assertEqual(mail.outbox[0].to, ['kofi@school.com'])
+
+    def test_temporary_failure_is_retried_then_succeeds(self):
+        from smtplib import SMTPServerDisconnected
+        from unittest.mock import patch
+
+        record, _ = self._queue()
+        with patch('django.core.mail.EmailMultiAlternatives.send',
+                   side_effect=[SMTPServerDisconnected('bye'), 1]) as send:
+            self._run(record)
+
+        self.assertEqual(send.call_count, 2)
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'sent')
+
+    def test_permanent_failure_is_not_retried(self):
+        from smtplib import SMTPAuthenticationError
+        from unittest.mock import patch
+
+        record, _ = self._queue()
+        with patch('django.core.mail.EmailMultiAlternatives.send',
+                   side_effect=SMTPAuthenticationError(535, b'bad creds')) as send:
+            self._run(record)
+
+        self.assertEqual(send.call_count, 1)
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'failed')
+        self.assertIn('username or password', record.error_message)
+
+    def test_gives_up_after_max_retries_with_readable_reason(self):
+        from unittest.mock import patch
+
+        from accounts.tasks import MAX_RETRIES
+
+        record, _ = self._queue()
+        with patch('django.core.mail.EmailMultiAlternatives.send',
+                   side_effect=ConnectionRefusedError()) as send:
+            self._run(record)
+
+        self.assertEqual(send.call_count, MAX_RETRIES + 1)
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'failed')
+        self.assertEqual(record.error_message, 'Could not connect to the mail server.')
+
+    def test_already_sent_email_is_not_sent_again(self):
+        from django.core import mail
+
+        record, _ = self._queue()
+        record.mark_sent()
+        self._run(record)
+
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_broker_outage_marks_email_failed_instead_of_erroring(self):
+        from unittest.mock import patch
+
+        with patch('accounts.services.send_account_email.delay', side_effect=ConnectionError()), \
+                self.assertLogs('accounts.services', level='ERROR'):
+            record, callbacks = self._queue()
+            for callback in callbacks:
+                callback()
+
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'failed')
+        self.assertIn('background worker', record.error_message)
+
+    def test_password_is_never_stored_in_the_log(self):
+        from django.test import RequestFactory
+
+        from accounts.services import password_handover, queue_handover_email
+
+        user = User.objects.create_teacher(email='kofi@school.com', password='x')
+        request = RequestFactory().get('/', HTTP_HOST=self.get_test_tenant_domain())
+        handover = password_handover(request, user, 'abc234defg', name='Kofi', phone='')
+
+        with self.captureOnCommitCallbacks():
+            record = queue_handover_email(handover, user.email)
+
+        self.assertNotIn('abc234defg', record.message)
+        self.assertIn('Temporary password: [hidden]', record.message)
+
+    def test_latest_account_email_and_stuck_detection(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from accounts.services import latest_account_email
+        from communications.models import EmailMessage
+
+        old, _ = self._queue(recipient='Kofi@School.com')
+        EmailMessage.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(hours=1))
+        new, _ = self._queue()
+
+        self.assertEqual(latest_account_email('kofi@school.com', None), new)
+        self.assertIsNone(latest_account_email(None, ''))
+        old.refresh_from_db()
+        self.assertTrue(old.is_stuck)
+        self.assertFalse(new.is_stuck)
+
+
+class SenderDomainMismatchTests(TestCase):
+
+    def test_detects_mismatch_including_display_names(self):
+        from core.email_backend import sender_domain_mismatch
+
+        self.assertEqual(
+            sender_domain_mismatch('me@gmail.com', 'School <info@school.edu.gh>'),
+            ('school.edu.gh', 'gmail.com'),
+        )
+        self.assertIsNone(sender_domain_mismatch('info@school.edu.gh', 'INFO@School.edu.gh'))
+        self.assertIsNone(sender_domain_mismatch('apikey', 'info@school.edu.gh'))
+
+    def test_system_check_warns_about_platform_mismatch(self):
+        from django.test import override_settings
+
+        from accounts.checks import check_platform_email_sender
+
+        with override_settings(
+            DEFAULT_EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend',
+            EMAIL_HOST_USER='me@gmail.com', DEFAULT_FROM_EMAIL='TTEK <noreply@ttek.com>',
+        ):
+            warnings = check_platform_email_sender(None)
+        self.assertEqual([w.id for w in warnings], ['accounts.W001'])
+
+        with override_settings(DEFAULT_EMAIL_BACKEND='django.core.mail.backends.console.EmailBackend'):
+            self.assertEqual(check_platform_email_sender(None), [])
+
+
+class SchoolEmailSenderWarningTests(TenantTestCase):
+
+    def test_school_settings_warns_about_mismatched_sender(self):
+        from core.models import SchoolSettings
+
+        settings = SchoolSettings.load()
+        settings.email_enabled = True
+        settings.email_backend = 'smtp'
+        settings.email_host_user = 'head@gmail.com'
+        settings.email_from_address = 'info@school.edu.gh'
+        self.assertIn('spam', settings.email_sender_mismatch)
+
+        settings.email_from_address = 'head@gmail.com'
+        self.assertEqual(settings.email_sender_mismatch, '')
