@@ -1081,12 +1081,16 @@ class AttendanceTermEndedCatchUpTests(AcademicsTestCase):
         self.addCleanup(cache.clear)
 
         today = timezone.localdate()
+        # The current term must sit in the current academic year, so this
+        # year replaces the fixture's as the current one.
+        AcademicYear.objects.filter(pk=self.current_year.pk).update(is_current=False)
         self.lapsed_year = AcademicYear.objects.create(
             name='Lapsed Year',
             start_date=today - timedelta(days=60),
             end_date=today + timedelta(days=60),
-            is_current=False,
+            is_current=True,
         )
+        self.current_year = self.lapsed_year
         self.lapsed_term = Term.objects.create(
             academic_year=self.lapsed_year, name='Lapsed Term', term_number=1,
             start_date=today - timedelta(days=20),
@@ -1558,12 +1562,16 @@ class AttendanceContextExposesMarkedStatusTests(AcademicsTestCase):
         # A dedicated year/term anchored to "today" rather than reusing
         # self.current_year (fixed at 2024-09-01..2025-07-31) - this term's
         # bounds need to actually contain self.monday.
+        # The current term must sit in the current academic year, so this
+        # year replaces the fixture's as the current one.
+        AcademicYear.objects.filter(pk=self.current_year.pk).update(is_current=False)
         self.year = AcademicYear.objects.create(
             name='Test Year',
             start_date=self.monday - timedelta(days=60),
             end_date=self.monday + timedelta(days=60),
-            is_current=False,
+            is_current=True,
         )
+        self.current_year = self.year
         self.term = Term.objects.create(
             academic_year=self.year, name='Test Term', term_number=1,
             start_date=self.monday - timedelta(days=30),
