@@ -572,6 +572,8 @@ class EnrollmentIntegrationTests(AcademicsTestCase):
                 'next_year': str(next_year.pk),
                 'target_class_id': str(b2.pk),
                 f'action_{student.pk}': 'promote',
+                # No terms or report cards in this test school.
+                'promote_anyway': '1',
             }
         )
 
