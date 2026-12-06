@@ -98,6 +98,16 @@
             <span class="text-sm">You are offline. Scores will be saved locally and synced when you reconnect.</span>
         </div>
 
+        {% if students and editing_allowed and assignments %}
+        <div class="flex justify-end mb-2">
+            <button type="button" class="btn btn-sm btn-primary gap-1.5 shrink-0"
+                    title="Add an assessment" aria-label="Add an assessment"
+                    @click="adding = !adding">
+                <i class="fa-solid fa-plus"></i> Add assessment
+            </button>
+        </div>
+        {% endif %}
+
         {% if students %}
         <!-- Mobile scroll hint - JS shows this only if the table actually overflows (see script below) -->
         <div id="table-scroll-hint" class="md:hidden flex items-center justify-end gap-2 text-xs text-base-content/50 mb-2" style="display:none;">
@@ -119,15 +129,6 @@
                             <div class="text-xs font-normal text-base-content/40">/ {{ assign.points_possible }}</div>
                         </th>
                         {% endfor %}
-                        {% if editing_allowed %}
-                        <th class="text-center w-12">
-                            <button type="button" class="btn btn-circle btn-sm btn-primary btn-outline"
-                                    title="Add an assessment" aria-label="Add an assessment"
-                                    @click="adding = !adding">
-                                <i class="fa-solid fa-plus"></i>
-                            </button>
-                        </th>
-                        {% endif %}
                     </tr>
                 </thead>
                 <tbody>
@@ -169,7 +170,6 @@
                                    {% else %}disabled{% endif %}>
                         </td>
                         {% endfor %}
-                        {% if editing_allowed %}<td></td>{% endif %}
                     </tr>
                     {% endfor %}
                 </tbody>

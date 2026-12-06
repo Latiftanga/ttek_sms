@@ -318,6 +318,14 @@
                 {% for cat in categories %}
                 <span class="badge badge-outline badge-xs gap-1">{{ cat.name|escape }} ({{ cat.percentage }}%)</span>
                 {% endfor %}
+                {% if editing_allowed %}
+                <span class="flex-1"></span>
+                <button type="button" class="btn btn-sm btn-primary gap-1.5 shrink-0"
+                        title="Add an assessment" aria-label="Add an assessment"
+                        @click="adding = !adding">
+                    <i class="fa-solid fa-plus"></i> Add assessment
+                </button>
+                {% endif %}
             </div>
 
             <!-- Scores Table -->
@@ -336,15 +344,6 @@
                                 <div class="text-xs font-normal text-base-content/40">/ {{ assignment.points_possible }}</div>
                             </th>
                             {% endfor %}
-                            {% if editing_allowed %}
-                            <th class="text-center w-12">
-                                <button type="button" class="btn btn-circle btn-sm btn-primary btn-outline"
-                                        title="Add an assessment" aria-label="Add an assessment"
-                                        @click="adding = !adding">
-                                    <i class="fa-solid fa-plus"></i>
-                                </button>
-                            </th>
-                            {% endif %}
                             <th class="text-center bg-base-200 min-w-[60px]">Total</th>
                         </tr>
                     </thead>
@@ -391,7 +390,6 @@
                                 {% endwith %}
                             </td>
                             {% endfor %}
-                            {% if editing_allowed %}<td></td>{% endif %}
                             <td class="text-center bg-base-100 font-bold text-xs">
                                 <span class="student-total" data-student="{{ student.id }}">{% with total=student_totals|get_item:student.id %}{{ total|default:"-" }}{% endwith %}</span>
                             </td>
