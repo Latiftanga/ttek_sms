@@ -209,9 +209,37 @@ class AcademicYear(models.Model):
                 })
 
         if self.is_current:
-            reason = self.unfinished_promotion_reason()
+            reason = self.unfinished_promotion_reason() or self._missing_terms_reason()
             if reason:
                 raise ValidationError({'is_current': reason})
+
+    def _missing_terms_reason(self):
+        """
+        A year being switched to needs terms, or the school would be left
+        without a term to work in. (A brand-new school has no current term
+        yet and adds its first year's terms right after.)
+        """
+        current_term = Term.objects.filter(is_current=True).first()
+        if current_term is None or current_term.academic_year_id == self.pk:
+            return ''
+        if Term.objects.filter(academic_year=self).exists():
+            return ''
+        return f"Add the terms for {self} first, so the school has a term to work in."
+
+    def _bring_current_term_along(self):
+        """
+        The current term always belongs to the current year: when this year
+        becomes current, its term covering today (or its first term) does too.
+        """
+        current_term = Term.objects.filter(is_current=True).first()
+        if current_term is None or current_term.academic_year_id == self.pk:
+            return
+        today = timezone.localdate()
+        terms = Term.objects.filter(academic_year=self)
+        term = terms.filter(start_date__lte=today, end_date__gte=today).first() or terms.order_by('term_number').first()
+        Term.objects.filter(pk=current_term.pk).update(is_current=False)
+        if term is not None:
+            Term.objects.filter(pk=term.pk).update(is_current=True)
 
     def unfinished_promotion_reason(self):
         """
@@ -253,9 +281,12 @@ class AcademicYear(models.Model):
             if self.is_current:
                 AcademicYear.objects.filter(is_current=True).exclude(pk=self.pk).update(is_current=False)
             super().save(*args, **kwargs)
+            if self.is_current:
+                self._bring_current_term_along()
         # Invalidate cache when academic year is saved
         cache_key = f'current_academic_year_{connection.schema_name}'
         cache.delete(cache_key)
+        cache.delete(f'current_term_{connection.schema_name}')
         # Purge old score audit logs when switching to a new academic year
         if self.is_current:
             self._purge_old_audit_logs()
@@ -409,6 +440,11 @@ class Term(models.Model):
                     'school_days': 'School days must be weekday numbers between 1 (Monday) and 7 (Sunday).'
                 })
 
+        if self.is_current:
+            reason = self.other_year_reason()
+            if reason:
+                raise ValidationError({'is_current': reason})
+
     @property
     def school_days_set(self):
         """
@@ -426,6 +462,17 @@ class Term(models.Model):
     def is_school_day(self, weekday_number):
         """Check if a weekday number (1=Mon, 7=Sun) is a working day for this term."""
         return weekday_number in self.school_days_set
+
+    def other_year_reason(self):
+        """Why this term can't be current, or '': it must be in the current year."""
+        current_year = AcademicYear.objects.filter(is_current=True).first()
+        if current_year is None or self.academic_year_id == current_year.pk:
+            return ''
+        return (
+            f"{self.name} is in {self.academic_year}, but the current academic year is "
+            f"{current_year}. To work on an earlier term's assessments, choose it on the "
+            f"score sheet instead; to move the whole school, switch the academic year first."
+        )
 
     def save(self, *args, **kwargs):
         self.full_clean()  # Run validation before saving

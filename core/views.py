@@ -2343,6 +2343,27 @@ def academic_year_delete(request, pk):
                   get_academic_card_context(success='Academic year deleted successfully.'))
 
 
+def _save_as_current(request, obj):
+    """
+    Save a year or term just marked current. Returns None when saved, or a
+    response showing why it was refused (e.g. students still to promote).
+    """
+    from django.core.exceptions import ValidationError
+
+    try:
+        obj.save()
+    except ValidationError as exc:
+        reasons = exc.message_dict.get('is_current') or exc.messages
+        message = f"Can't make {obj} current: {' '.join(reasons)}"
+        if request.htmx:
+            response = HttpResponse(status=204)
+            response['HX-Trigger'] = json.dumps({'showToast': {'message': message, 'type': 'error'}})
+            return response
+        messages.error(request, message)
+        return redirect('core:settings')
+    return None
+
+
 @admin_required
 def academic_year_set_current(request, pk):
     """Set an academic year as current."""
@@ -2351,16 +2372,9 @@ def academic_year_set_current(request, pk):
 
     academic_year = get_object_or_404(AcademicYear, pk=pk)
     academic_year.is_current = True
-    reason = academic_year.unfinished_promotion_reason()
-    if reason:
-        message = f"Can't make {academic_year} current yet: {reason}"
-        if request.htmx:
-            response = HttpResponse(status=204)
-            response['HX-Trigger'] = json.dumps({'showToast': {'message': message, 'type': 'error'}})
-            return response
-        messages.error(request, message)
-        return redirect('core:settings')
-    academic_year.save()
+    refused = _save_as_current(request, academic_year)
+    if refused:
+        return refused
 
     # Trigger full page refresh so navbar updates
     if request.htmx:
@@ -2470,7 +2484,9 @@ def term_set_current(request, pk):
 
     term = get_object_or_404(Term, pk=pk)
     term.is_current = True
-    term.save()
+    refused = _save_as_current(request, term)
+    if refused:
+        return refused
 
     # Trigger full page refresh so navbar updates
     if request.htmx:

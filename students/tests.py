@@ -2580,3 +2580,51 @@ class CheckEnrollmentsCommandTests(PromotionTestCase):
         self.assertEqual(moved_record.class_assigned, b1_b)
         self.assertTrue(Enrollment.objects.filter(student=missing, academic_year=self.current_year).exists())
         self.assertIn('Removed Test', self._run())
+
+
+class CurrentTermBelongsToCurrentYearTests(PromotionTestCase):
+    """The current term is always in the current year, so nothing works across two years at once."""
+
+    def setUp(self):
+        super().setUp()
+        from core.models import Term
+
+        self.old_term3 = Term.objects.create(
+            academic_year=self.current_year, name='Third Term', term_number=3,
+            start_date=date(2025, 4, 20), end_date=date(2025, 7, 31), is_current=True,
+        )
+        self.new_term1 = Term.objects.create(
+            academic_year=self.next_year, name='First Term', term_number=1,
+            start_date=date(2025, 9, 1), end_date=date(2025, 12, 15),
+        )
+
+    def _toast(self, response):
+        return json.loads(response['HX-Trigger'])['showToast']['message']
+
+    def test_term_of_another_year_cannot_be_made_current(self):
+        response = self.client.post(reverse('core:term_set_current', args=[self.new_term1.pk]), HTTP_HX_REQUEST='true')
+
+        self.assertIn('switch the academic year first', self._toast(response))
+        self.new_term1.refresh_from_db()
+        self.old_term3.refresh_from_db()
+        self.assertFalse(self.new_term1.is_current)
+        self.assertTrue(self.old_term3.is_current)
+
+    def test_switching_year_brings_the_term_along(self):
+        from core.models import Term
+
+        response = self.client.post(reverse('core:academic_year_set_current', args=[self.next_year.pk]),
+                                    HTTP_HX_REQUEST='true')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Term.objects.get(is_current=True), self.new_term1)
+
+    def test_year_without_terms_cannot_be_switched_to(self):
+        self.new_term1.delete()
+
+        response = self.client.post(reverse('core:academic_year_set_current', args=[self.next_year.pk]),
+                                    HTTP_HX_REQUEST='true')
+
+        self.assertIn('Add the terms for', self._toast(response))
+        self.next_year.refresh_from_db()
+        self.assertFalse(self.next_year.is_current)
