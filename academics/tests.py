@@ -2169,3 +2169,56 @@ class AttendanceEditHolidayBlockTests(AcademicsTestCase):
         self.assertEqual(response.status_code, 302)
         record = AttendanceRecord.objects.get(session=self.session, student=self.student)
         self.assertEqual(record.status, 'A')  # edit went through
+
+
+class ClassDeleteTests(AcademicsTestCase):
+    """Class deletion explains exactly why it's refused, and never errors."""
+
+    def _delete(self, cls):
+        import json
+
+        response = self.client.post(reverse('academics:class_delete', args=[cls.pk]), HTTP_HX_REQUEST='true')
+        trigger = json.loads(response['HX-Trigger'])
+        return trigger['showToast']['message']
+
+    def test_unused_class_is_deleted(self):
+        cls = self.create_class(Class.LevelType.BASIC, 4)
+
+        self.assertIn('has been deleted', self._delete(cls))
+        self.assertFalse(Class.objects.filter(pk=cls.pk).exists())
+
+    def test_former_students_are_not_called_active(self):
+        cls = self.create_class(Class.LevelType.BASIC, 4)
+        student = self.create_student('Ama', 'STU-001', cls)
+        student.status = Student.Status.WITHDRAWN
+        student.save(update_fields=['status'])
+
+        message = self._delete(cls)
+
+        self.assertIn('withdrawn, transferred or suspended', message)
+        self.assertNotIn('active student', message)
+        self.assertTrue(Class.objects.filter(pk=cls.pk).exists())
+
+    def test_named_in_report_cards_as_promotion_target_blocks(self):
+        term = Term.objects.create(
+            academic_year=self.current_year, name='Third Term', term_number=3,
+            start_date=date(2025, 4, 20), end_date=date(2025, 7, 31),
+        )
+        old_class = self.create_class(Class.LevelType.BASIC, 3)
+        new_class = self.create_class(Class.LevelType.BASIC, 4)
+        student = self.create_student('Ama', 'STU-001', old_class)
+        TermReport.objects.create(student=student, term=term, promoted=True, promoted_to=new_class)
+
+        self.assertIn('promoted to', self._delete(new_class))
+        self.assertTrue(Class.objects.filter(pk=new_class.pk).exists())
+
+    def test_student_added_at_the_last_moment_gives_a_message_not_an_error(self):
+        from unittest.mock import patch
+
+        from django.db.models import ProtectedError
+
+        cls = self.create_class(Class.LevelType.BASIC, 4)
+        with patch.object(Class, 'delete', side_effect=ProtectedError('protected', set())):
+            message = self._delete(cls)
+
+        self.assertIn('just added', message)

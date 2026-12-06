@@ -4,6 +4,7 @@ from datetime import date, datetime
 from unittest.mock import patch
 
 from django.test import TestCase
+from django.core.cache import cache
 from django.urls import reverse
 from django.contrib.auth import get_user_model
 from django.contrib.messages import get_messages
@@ -1007,7 +1008,15 @@ class BulkExportViewTests(BulkImportTestCase):
 # =============================================================================
 
 class PromotionTestCase(TenantTestCase):
-    """Base test case for promotion tests."""
+    """
+    Base test case for promotion tests.
+
+    Most promotion tests are about what promotion does, not when it's
+    allowed, so they skip the "last-term report cards done" check;
+    PromotionReadinessTests covers that check.
+    """
+
+    skip_readiness_check = True
 
     @classmethod
     def setup_tenant(cls, tenant):
@@ -1019,6 +1028,11 @@ class PromotionTestCase(TenantTestCase):
         """Set up test data."""
         super().setUp()
         self.client = TenantClient(self.tenant)
+        cache.clear()  # current year/term lookups are cached per school
+        if self.skip_readiness_check:
+            ready = patch('students.views.promotion._promotion_blockers', return_value=[])
+            ready.start()
+            self.addCleanup(ready.stop)
 
         # Create admin user
         self.admin_user = User.objects.create_user(
@@ -1999,3 +2013,287 @@ class AccountHandoverViewTests(TenantTestCase):
         user.refresh_from_db()
         self.assertTrue(user.check_password(response.context['handover'].temp_password))
         self.assertTrue(user.must_change_password)
+
+
+class PromotionReadinessTests(PromotionTestCase):
+    """A class can't be promoted until its last-term report cards are done, unless overridden."""
+
+    skip_readiness_check = False
+
+    def setUp(self):
+        super().setUp()
+        from core.models import Term
+
+        self.term1 = Term.objects.create(
+            academic_year=self.current_year, name='First Term', term_number=1,
+            start_date=date(2024, 9, 1), end_date=date(2024, 12, 15),
+        )
+        self.term3 = Term.objects.create(
+            academic_year=self.current_year, name='Third Term', term_number=3,
+            start_date=date(2025, 4, 20), end_date=date(2025, 7, 31),
+        )
+        self.student, self.enrollment = self.create_student_with_enrollment('John', 'STU-001', self.class_b1)
+
+    def _make_current(self, term):
+        from core.models import Term
+
+        Term.objects.update(is_current=False)
+        Term.objects.filter(pk=term.pk).update(is_current=True)
+        cache.clear()
+
+    def _promote(self, **extra):
+        return self.client.post(reverse('students:promotion_process'), {
+            'class_id': str(self.class_b1.pk),
+            'next_year': str(self.next_year.pk),
+            'target_class_id': str(self.class_b2.pk),
+            f'action_{self.student.pk}': 'promote',
+            **extra,
+        }, HTTP_HX_REQUEST='true')
+
+    def _was_promoted(self):
+        self.enrollment.refresh_from_db()
+        return self.enrollment.status == Enrollment.Status.PROMOTED
+
+    def test_blocked_before_the_last_term(self):
+        self._make_current(self.term1)
+
+        response = self._promote()
+
+        self.assertContains(response, 'still First Term')
+        self.assertFalse(self._was_promoted())
+
+    def test_blocked_until_every_student_has_a_last_term_report(self):
+        from gradebook.models import TermReport
+
+        self._make_current(self.term3)
+
+        self.assertContains(self._promote(), 'no Third Term report card yet')
+        self.assertFalse(self._was_promoted())
+
+        TermReport.objects.create(student=self.student, term=self.term3)
+        self._promote()
+        self.assertTrue(self._was_promoted())
+
+    def test_blocked_without_a_current_term(self):
+        self.assertContains(self._promote(), 'No current term is set')
+        self.assertFalse(self._was_promoted())
+
+    def test_promote_anyway_overrides(self):
+        self._make_current(self.term1)
+
+        self._promote(promote_anyway='1')
+
+        self.assertTrue(self._was_promoted())
+
+    def test_detail_page_explains_and_offers_override(self):
+        self._make_current(self.term1)
+
+        response = self.client.get(reverse('students:promotion_detail', args=[self.class_b1.pk]))
+
+        self.assertContains(response, 'Finish report cards before promoting')
+        self.assertContains(response, 'name="promote_anyway"')
+
+
+class PromotionSafetyTests(PromotionTestCase):
+    """Promotion never moves students the admin didn't see, and handles input safely."""
+
+    def _post(self, data):
+        return self.client.post(reverse('students:promotion_process'), {
+            'class_id': str(self.class_b1.pk),
+            'next_year': str(self.next_year.pk),
+            'target_class_id': str(self.class_b2.pk),
+            **data,
+        }, HTTP_HX_REQUEST='true')
+
+    def test_students_not_on_the_form_stay_put(self):
+        seen, seen_enrollment = self.create_student_with_enrollment('Seen', 'STU-001', self.class_b1)
+        unseen, unseen_enrollment = self.create_student_with_enrollment('Unseen', 'STU-002', self.class_b1)
+
+        response = self._post({f'action_{seen.pk}': 'promote'})
+
+        seen_enrollment.refresh_from_db()
+        unseen_enrollment.refresh_from_db()
+        unseen.refresh_from_db()
+        self.assertEqual(seen_enrollment.status, Enrollment.Status.PROMOTED)
+        self.assertEqual(unseen_enrollment.status, Enrollment.Status.ACTIVE)
+        self.assertEqual(unseen.current_class, self.class_b1)
+        self.assertContains(response, '1 not on your list left in place')
+
+    def test_next_year_must_come_after_the_current_year(self):
+        student, enrollment = self.create_student_with_enrollment('John', 'STU-001', self.class_b1)
+
+        response = self.client.post(reverse('students:promotion_process'), {
+            'class_id': str(self.class_b1.pk),
+            'next_year': str(self.current_year.pk),
+            'target_class_id': str(self.class_b2.pk),
+            f'action_{student.pk}': 'promote',
+        }, HTTP_HX_REQUEST='true')
+
+        self.assertContains(response, "doesn&#x27;t come after")
+        enrollment.refresh_from_db()
+        self.assertEqual(enrollment.status, Enrollment.Status.ACTIVE)
+
+    def test_result_escapes_names(self):
+        Class.objects.filter(pk=self.class_b2.pk).update(name='B2 <i>x</i>')  # save() rebuilds names
+        student, _ = self.create_student_with_enrollment('John', 'STU-001', self.class_b1)
+
+        response = self._post({f'action_{student.pk}': 'promote'})
+
+        self.assertContains(response, 'B2 &lt;i&gt;x&lt;/i&gt;')
+        self.assertNotContains(response, '<i>x</i>')
+
+    def test_repeating_in_the_same_class_keeps_electives(self):
+        subject = Subject.objects.create(name='French', short_name='FRE', code='FRE')
+        elective = ClassSubject.objects.create(
+            class_assigned=self.class_b1, subject=subject, teacher=self.teacher, auto_enroll=False,
+        )
+        student, _ = self.create_student_with_enrollment('John', 'STU-001', self.class_b1)
+        StudentSubjectEnrollment.objects.create(student=student, class_subject=elective, is_active=True)
+
+        self._post({
+            f'action_{student.pk}': 'repeat',
+            f'repeat_target_{student.pk}': str(self.class_b1.pk),
+        })
+
+        self.assertTrue(StudentSubjectEnrollment.objects.get(student=student, class_subject=elective).is_active)
+
+
+class StudentDeleteTests(PromotionTestCase):
+    """Only mistaken entries can be deleted, and their login goes with them."""
+
+    def _delete(self, student):
+        return self.client.post(reverse('students:student_delete', args=[student.pk]), HTTP_HX_REQUEST='true')
+
+    def test_deleting_removes_a_student_only_login(self):
+        student, _ = self.create_student_with_enrollment('John', 'STU-001', self.class_b1)
+        student.user = User.objects.create_user(email='john@school.com', password='x', is_student=True)
+        student.save(update_fields=['user'])
+
+        self._delete(student)
+
+        self.assertFalse(Student.objects.filter(pk=student.pk).exists())
+        self.assertFalse(User.objects.filter(email='john@school.com').exists())
+
+    def test_login_with_another_role_keeps_that_role(self):
+        student, _ = self.create_student_with_enrollment('John', 'STU-001', self.class_b1)
+        user = User.objects.create_user(email='parent@school.com', password='x', is_student=True, is_parent=True)
+        student.user = user
+        student.save(update_fields=['user'])
+
+        self._delete(student)
+
+        user.refresh_from_db()
+        self.assertFalse(user.is_student)
+        self.assertTrue(user.is_parent)
+
+    def test_class_history_blocks_deletion(self):
+        student, enrollment = self.create_student_with_enrollment('John', 'STU-001', self.class_b1)
+        enrollment.status = Enrollment.Status.PROMOTED
+        enrollment.save(update_fields=['status'])
+
+        response = self._delete(student)
+
+        self.assertIn('class history', json.loads(response['HX-Trigger'])['showToast']['message'])
+        self.assertTrue(Student.objects.filter(pk=student.pk).exists())
+
+    def test_scholarship_blocks_deletion(self):
+        from finance.models import Scholarship, StudentScholarship
+
+        student, _ = self.create_student_with_enrollment('John', 'STU-001', self.class_b1)
+        scholarship = Scholarship.objects.create(
+            name='Bursary', discount_type=Scholarship.DISCOUNT_TYPE_CHOICES[0][0], discount_value=10,
+        )
+        StudentScholarship.objects.create(student=student, scholarship=scholarship, academic_year=self.current_year)
+
+        response = self._delete(student)
+
+        self.assertIn('scholarships', json.loads(response['HX-Trigger'])['showToast']['message'])
+        self.assertTrue(Student.objects.filter(pk=student.pk).exists())
+
+    def test_confirmation_shows_names_as_written(self):
+        student, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        student.last_name = "O'Neil"
+        student.save(update_fields=['last_name'])
+
+        response = self.client.get(reverse('students:student_detail', args=[student.pk]))
+
+        self.assertContains(response, 'Delete Ama O&#x27;Neil?')
+        self.assertNotContains(response, '\\u0027')
+
+
+class PromotionStageTests(PromotionTestCase):
+    """Students move between stages (KG -> Basic); only true leavers graduate."""
+
+    def _cls(self, level_type, number, section='A'):
+        return Class.objects.create(level_type=level_type, level_number=number, section=section, is_active=True)
+
+    def _post(self, source, target, student):
+        return self.client.post(reverse('students:promotion_process'), {
+            'class_id': str(source.pk),
+            'next_year': str(self.next_year.pk),
+            'target_class_id': str(target.pk) if target else '',
+            f'action_{student.pk}': 'promote',
+        }, HTTP_HX_REQUEST='true')
+
+    def test_kg2_is_promoted_to_basic_1(self):
+        kg2 = self._cls(Class.LevelType.KG, 2)
+        student, enrollment = self.create_student_with_enrollment('Ama', 'STU-001', kg2)
+
+        detail = self.client.get(reverse('students:promotion_detail', args=[kg2.pk]))
+        self.assertEqual(detail.context['natural_target_pk'], str(self.class_b1.pk))
+        self.assertFalse(detail.context['is_final'])
+
+        self._post(kg2, self.class_b1, student)
+
+        student.refresh_from_db()
+        enrollment.refresh_from_db()
+        self.assertEqual(student.status, Student.Status.ACTIVE)
+        self.assertEqual(student.current_class, self.class_b1)
+        self.assertEqual(enrollment.status, Enrollment.Status.PROMOTED)
+
+    def test_each_stage_feeds_the_next(self):
+        from students.views.promotion import _next_level
+
+        school = {('creche', 2), ('nursery', 1), ('nursery', 2), ('kg', 1), ('kg', 2), ('basic', 1)}
+
+        def next_of(level_type, number):
+            return _next_level(Class(level_type=level_type, level_number=number), school)
+
+        self.assertEqual(next_of('creche', 2), ('nursery', 1))
+        self.assertEqual(next_of('nursery', 1), ('nursery', 2))
+        self.assertEqual(next_of('nursery', 2), ('kg', 1))
+        self.assertEqual(next_of('kg', 2), ('basic', 1))
+        self.assertEqual(next_of('basic', 1), ('basic', 2))
+
+    def test_kg2_graduates_in_a_kindergarten_only_school(self):
+        from students.views.promotion import _is_final_level
+
+        kg2 = self._cls(Class.LevelType.KG, 2)
+        Class.objects.filter(level_type=Class.LevelType.BASIC).update(is_active=False)
+
+        self.assertTrue(_is_final_level(kg2))
+
+    def test_basic_6_graduates_only_without_jhs(self):
+        from students.views.promotion import _is_final_level
+
+        b6 = self._cls(Class.LevelType.BASIC, 6)
+        self.assertTrue(_is_final_level(b6))
+
+        self._cls(Class.LevelType.BASIC, 7)
+        self.assertFalse(_is_final_level(b6))
+
+    def test_basic_9_and_shs_3_still_graduate(self):
+        from students.views.promotion import _is_final_level
+
+        self.assertTrue(_is_final_level(self._cls(Class.LevelType.BASIC, 9)))
+        self.assertTrue(_is_final_level(self.class_shs3))
+
+    def test_target_from_another_stage_is_rejected(self):
+        kg2 = self._cls(Class.LevelType.KG, 2)
+        student, enrollment = self.create_student_with_enrollment('Ama', 'STU-001', kg2)
+
+        response = self._post(kg2, self.class_b2, student)
+
+        self.assertContains(response, 'Invalid target class')
+        enrollment.refresh_from_db()
+        self.assertEqual(enrollment.status, Enrollment.Status.ACTIVE)

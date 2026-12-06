@@ -233,38 +233,74 @@ def student_edit(request, pk):
     )
 
 
+def _student_delete_blocker(student):
+    """
+    Why ``student`` can't be deleted, or None. Most of a student's records
+    CASCADE from Student, so anything worth keeping blocks deletion; only
+    mistaken or duplicate entries should ever be deleted.
+    """
+    from academics.models import AbsenceExcuse, AttendanceRecord
+    from core.models import AcademicYear
+    from finance.models import Invoice, StudentScholarship
+    from gradebook.models import Score, ScoreAuditLog, TermReport
+    from students.models import Exeat
+
+    current_year = AcademicYear.get_current()
+    class_history = Enrollment.objects.filter(student=student).filter(
+        ~Q(status=Enrollment.Status.ACTIVE) | ~Q(academic_year=current_year)
+    )
+    checks = (
+        (Score.objects.filter(student=student), 'it has scores recorded in the gradebook'),
+        (ScoreAuditLog.objects.filter(student=student), 'it has a history of score changes'),
+        (TermReport.objects.filter(student=student), 'it has term reports (report cards) generated'),
+        (Invoice.objects.filter(student=student), 'it has billing/invoice history'),
+        (StudentScholarship.objects.filter(student=student), 'it has scholarships on record'),
+        (AttendanceRecord.objects.filter(student=student), 'it has attendance records on file'),
+        (AbsenceExcuse.objects.filter(student=student), 'it has absence excuses on file'),
+        (Exeat.objects.filter(student=student), 'it has exeat records'),
+        (class_history, 'it has class history from earlier years or promotions'),
+    )
+    for queryset, reason in checks:
+        if queryset.exists():
+            return reason
+    return None
+
+
+def _remove_student_login(student):
+    """
+    A deleted student's login must stop working. An account used only as
+    this student's is deleted (freeing its email); one that also has another
+    role just loses student access.
+    """
+    user = student.user
+    if user is None:
+        return
+    other_role = (
+        user.is_school_admin or user.is_teacher or user.is_parent
+        or user.is_staff or user.is_superuser
+    )
+    if other_role:
+        user.is_student = False
+        user.save(update_fields=['is_student'])
+    else:
+        user.delete()
+
+
 @admin_required
 def student_delete(request, pk):
     """
-    Delete a student. Blocks if there's meaningful academic or financial
-    history - Score, TermReport, Invoice, and AttendanceRecord all CASCADE
-    from Student, so without this check, deleting a real student (as
-    opposed to a mistaken/duplicate entry) would silently destroy their
-    entire grade, report card, billing, and attendance history. Invoice is
-    also referenced by Payment with on_delete=PROTECT, so a student with a
-    paid invoice would otherwise crash student.delete() with an unhandled
-    ProtectedError instead of failing cleanly.
+    Delete a student entered by mistake. Blocks when there's any history
+    worth keeping (see _student_delete_blocker) - Score, TermReport, Invoice,
+    AttendanceRecord and more CASCADE from Student, and Payment PROTECTs
+    Invoice - and removes the student's login with them.
     """
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    from academics.models import AttendanceRecord
-    from finance.models import Invoice
-    from gradebook.models import Score, TermReport
-
     student = get_object_or_404(Student, pk=pk)
     student_name = student.full_name
 
-    block_reason = None
-    if Score.objects.filter(student=student).exists():
-        block_reason = 'it has scores recorded in the gradebook'
-    elif TermReport.objects.filter(student=student).exists():
-        block_reason = 'it has term reports (report cards) generated'
-    elif Invoice.objects.filter(student=student).exists():
-        block_reason = 'it has billing/invoice history'
-    elif AttendanceRecord.objects.filter(student=student).exists():
-        block_reason = 'it has attendance records on file'
-
+    block_reason = _student_delete_blocker(student)
     if block_reason:
         message = (
             f'Cannot delete "{student_name}" — {block_reason}. Deleting would '
@@ -281,7 +317,9 @@ def student_delete(request, pk):
         messages.error(request, message)
         return redirect('students:student_detail', pk=pk)
 
-    student.delete()
+    with transaction.atomic():
+        _remove_student_login(student)
+        student.delete()
 
     messages.success(request, f'Student "{student_name}" has been deleted.')
 
