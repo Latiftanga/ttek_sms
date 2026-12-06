@@ -43,8 +43,11 @@
                 {% endif %}
             </h3>
             <p class="py-4">
-                {% if current_term.grades_locked %}
+                {% if current_term.grades_locked and current_term.is_current %}
                 This will allow teachers to modify scores for <strong>{{ current_term.name }}</strong>.
+                {% elif current_term.grades_locked %}
+                This lets admins change scores for <strong>{{ current_term.name }} {{ current_term.academic_year.name }}</strong> again.
+                Teachers can change them only if you then open the term for catch-up.
                 {% else %}
                 This will prevent anyone from modifying scores for <strong>{{ current_term.name }}</strong> until unlocked.
                 {% endif %}
