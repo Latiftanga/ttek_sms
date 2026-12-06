@@ -1202,3 +1202,142 @@ class UsersAccessTests(TenantTestCase):
 
         self.admin.refresh_from_db()
         self.assertTrue(self.admin.is_active)
+
+
+class SchoolIsolationTests(TenantTestCase):
+    """
+    Complete isolation between schools: a school's users can't sign in at
+    another school, and its sessions, cached data and login lockouts never
+    carry over. Uses a second real school alongside the test school.
+    """
+
+    OTHER_DOMAIN = 'other.test.com'
+
+    @classmethod
+    def setUpClass(cls):
+        from django.conf import settings
+        from django.db import connection
+
+        from schools.models import Domain, School
+
+        super().setUpClass()
+        connection.set_schema_to_public()  # schools can only be created from the public schema
+        cls.other = School(schema_name='test_other', name='Other School', short_name='Other')
+        cls.other.save(verbosity=0)
+        cls.other_domain = Domain.objects.create(tenant=cls.other, domain=cls.OTHER_DOMAIN, is_primary=True)
+        settings.ALLOWED_HOSTS += [cls.OTHER_DOMAIN]
+        connection.set_tenant(cls.tenant)
+
+    @classmethod
+    def tearDownClass(cls):
+        from django.conf import settings
+        from django.db import connection
+
+        connection.set_schema_to_public()
+        cls.other_domain.delete()
+        cls.other.delete(force_drop=True)
+        settings.ALLOWED_HOSTS.remove(cls.OTHER_DOMAIN)
+        super().tearDownClass()
+
+    def setUp(self):
+        from django.core.cache import cache
+        from django.db import connection
+        from django_tenants.test.client import TenantClient
+
+        # A request to the other school leaves the test connection on its
+        # schema; start every test back at this school.
+        connection.set_tenant(self.tenant)
+        cache.clear()
+        self.here = TenantClient(self.tenant)
+        self.there = TenantClient(self.other)
+        self.user = User.objects.create_user(email='ama@school.com', password='pass-here-123', is_teacher=True)
+
+    def _in_other_school(self):
+        from django_tenants.utils import schema_context
+        return schema_context(self.other.schema_name)
+
+    def _sign_in(self, client, username, password):
+        from django.db import connection
+        from django.urls import reverse
+
+        client.post(reverse('accounts:login'), {'username': username, 'password': password})
+        signed_in = '_auth_user_id' in client.session
+        connection.set_tenant(self.tenant)
+        return signed_in
+
+    def test_users_cannot_sign_in_at_another_school(self):
+        self.assertFalse(self._sign_in(self.there, 'ama@school.com', 'pass-here-123'))
+        self.assertTrue(self._sign_in(self.here, 'ama@school.com', 'pass-here-123'))
+
+    def test_same_login_at_two_schools_is_two_separate_accounts(self):
+        from datetime import date
+
+        from students.models import Student
+
+        def student(user):
+            return Student.objects.create(
+                first_name='Esi', last_name='Owusu', date_of_birth=date(2010, 1, 1), gender='F',
+                admission_number='STU-1', admission_date=date(2024, 1, 1), user=user,
+            )
+
+        student(User.objects.create_user(email=None, password='student-here-1', is_student=True))
+        with self._in_other_school():
+            User.objects.create_user(email='ama@school.com', password='pass-there-123', is_teacher=True)
+            student(User.objects.create_user(email=None, password='student-there-1', is_student=True))
+
+        self.assertFalse(self._sign_in(self.there, 'ama@school.com', 'pass-here-123'))
+        self.assertFalse(self._sign_in(self.there, 'STU-1', 'student-here-1'))
+        self.assertTrue(self._sign_in(self.there, 'STU-1', 'student-there-1'))
+
+    def test_session_from_one_school_is_signed_out_at_another(self):
+        from django.conf import settings
+        from django.urls import reverse
+
+        self.assertTrue(self._sign_in(self.here, 'ama@school.com', 'pass-here-123'))
+        stolen = self.here.cookies[settings.SESSION_COOKIE_NAME].value
+
+        self.there.cookies[settings.SESSION_COOKIE_NAME] = stolen
+        response = self.there.get(reverse('core:index'))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse('accounts:login'), response['Location'])
+
+    def test_sessions_are_bound_to_the_school_they_signed_in_at(self):
+        from django.urls import reverse
+
+        from accounts.isolation import SESSION_SCHOOL_KEY
+
+        self.assertTrue(self._sign_in(self.here, 'ama@school.com', 'pass-here-123'))
+        self.assertEqual(self.here.session[SESSION_SCHOOL_KEY], self.tenant.schema_name)
+
+        # Simulate a session that somehow reached a different school (the
+        # guard that matters once schools share tables).
+        session = self.here.session
+        session[SESSION_SCHOOL_KEY] = self.other.schema_name
+        session.save()
+        with self.assertLogs('accounts.middleware', level='WARNING'):
+            response = self.here.get(reverse('core:index'))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn('_auth_user_id', self.here.session)
+
+    def test_cached_data_is_per_school(self):
+        from django.core.cache import cache
+
+        cache.set('isolation-check', 'here')
+        with self._in_other_school():
+            self.assertIsNone(cache.get('isolation-check'))
+            cache.set('isolation-check', 'there')
+        self.assertEqual(cache.get('isolation-check'), 'here')
+
+    def test_lockouts_at_one_school_do_not_affect_another(self):
+        from django.conf import settings
+
+        with self._in_other_school():
+            User.objects.create_user(email='ama@school.com', password='pass-there-123', is_teacher=True)
+
+        for _ in range(settings.AXES_FAILURE_LIMIT):
+            self._sign_in(self.here, 'ama@school.com', 'wrong-password')
+        self.assertFalse(self._sign_in(self.here, 'ama@school.com', 'pass-here-123'), 'should be locked out here')
+
+        self.assertTrue(self._sign_in(self.there, 'ama@school.com', 'pass-there-123'))

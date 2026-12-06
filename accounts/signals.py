@@ -1,16 +1,23 @@
 """
+Account signal handlers, connected in AccountsConfig.ready().
+
 Keep User.phone in step with the teacher and guardian profiles.
 
 The profile's phone_number is what admins edit; User.phone is the
 normalised copy used for signing in. Syncing on profile save covers every
 path that links or edits a profile (account creation, invitation
 acceptance, bulk import, profile edits) without each one remembering to.
+
+Also binds each new session to the school it signed in at (see
+accounts.isolation).
 """
 import logging
 
+from django.contrib.auth.signals import user_logged_in
 from django.db import IntegrityError, transaction
 from django.db.models.signals import post_save
 
+from .isolation import bind_session_to_school
 from .models import User
 from .phone import normalize_login_phone
 
@@ -46,6 +53,7 @@ def _sync_from_profile(sender, instance, **kwargs):
 
 
 def connect():
+    user_logged_in.connect(bind_session_to_school, dispatch_uid='accounts.bind_session_to_school')
     for sender in ('teachers.Teacher', 'students.Guardian'):
         post_save.connect(
             _sync_from_profile, sender=sender,

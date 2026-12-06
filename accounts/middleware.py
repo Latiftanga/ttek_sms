@@ -1,5 +1,38 @@
+import logging
+
+from django.contrib.auth import logout
 from django.shortcuts import redirect
-from django.urls import reverse, NoReverseMatch
+from django.urls import NoReverseMatch, reverse
+
+from .isolation import SESSION_SCHOOL_KEY, current_school_key
+
+logger = logging.getLogger(__name__)
+
+
+class SchoolSessionMiddleware:
+    """
+    Sign out any session being used at a school other than the one it was
+    created at. Must come after AuthenticationMiddleware.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        user = getattr(request, 'user', None)
+        if user is not None and user.is_authenticated:
+            school = current_school_key()
+            bound = request.session.get(SESSION_SCHOOL_KEY)
+            if bound is None:
+                # Signed in before this check existed; the session can only
+                # have come from this school, since its user exists here.
+                request.session[SESSION_SCHOOL_KEY] = school
+            elif bound != school:
+                logger.warning(
+                    "Session from school %s used at school %s; signing it out", bound, school,
+                )
+                logout(request)
+        return self.get_response(request)
 
 
 class ForcePasswordChangeMiddleware:

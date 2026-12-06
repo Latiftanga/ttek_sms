@@ -104,7 +104,9 @@ TENANT_APPS = (
     'accounts',
     'gradebook',
     'finance',
-
+    # Per-school login lockouts, so failed attempts at one school can't
+    # lock out an account or network at another.
+    'axes',
 )
 
 INSTALLED_APPS = list(SHARED_APPS) + [app for app in TENANT_APPS if app not in SHARED_APPS]
@@ -127,6 +129,7 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'axes.middleware.AxesMiddleware',  # Rate limiting for login - must be after AuthenticationMiddleware
+    'accounts.middleware.SchoolSessionMiddleware',  # Sessions only work at the school that created them
     'accounts.middleware.ForcePasswordChangeMiddleware',
     'accounts.middleware.ProfileSetupMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
@@ -314,6 +317,10 @@ CACHES = {
         'BACKEND': 'django.core.cache.backends.redis.RedisCache',
         'LOCATION': REDIS_CACHE_URL,
         'KEY_PREFIX': 'ttek',
+        # Prefix every key with the current school's schema, so one school
+        # can never read another's cached data - including cached sessions.
+        'KEY_FUNCTION': 'django_tenants.cache.make_key',
+        'REVERSE_KEY_FUNCTION': 'django_tenants.cache.reverse_key',
         'OPTIONS': {
             'socket_connect_timeout': 5,
             'socket_timeout': 5,
