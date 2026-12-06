@@ -1,0 +1,55 @@
+{% comment %}
+One edit form per assessment, shown above the score table while the
+surrounding Alpine scope's `editing` holds its id (set by clicking the
+assessment's column header). Saving or deleting reloads the table through
+assignmentsChanged. Teachers can only delete an assessment with no scores
+yet: deleting takes the scores and their change history with it. Admins can
+also move it to another category.
+Needs: assignments (with score_count and category_options), is_admin.
+{% endcomment %}
+{% for a in assignments %}
+<form x-show="editing === '{{ a.pk }}'" x-cloak
+      class="flex flex-wrap items-end gap-2 sm:gap-3 p-3 border-b border-primary/20 bg-primary/5 rounded-t-box"
+      hx-post="{% url 'gradebook:assignment_edit' a.pk %}" hx-swap="none">
+    <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}">
+    <div class="w-full text-sm">
+        <i class="fa-solid fa-pen text-primary"></i>
+        <span class="font-semibold">{{ a.name }}</span>
+        <span class="text-base-content/60">· {{ a.assessment_category.name }} · {{ a.score_count }} score{{ a.score_count|pluralize }} entered</span>
+    </div>
+    {% if is_admin %}
+    <label class="flex flex-col gap-1">
+        <span class="text-xs text-base-content/70">Category</span>
+        <select name="category_id" class="select select-bordered select-sm">
+            {% for opt in a.category_options %}
+            <option value="{{ opt.value }}"{% if opt.selected %} selected{% endif %}{% for key, val in opt.attrs.items %} {{ key }}="{{ val }}"{% endfor %}>{{ opt.label }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    {% endif %}
+    <label class="flex flex-col gap-1">
+        <span class="text-xs text-base-content/70">Day recorded</span>
+        <input type="date" name="date" required class="input input-bordered input-sm"
+               value="{{ a.date|date:'Y-m-d' }}">
+    </label>
+    <label class="flex flex-col gap-1">
+        <span class="text-xs text-base-content/70">Marked out of</span>
+        <input type="number" name="points_possible" required min="1" max="9999" step="0.5"
+               class="input input-bordered input-sm w-24" value="{{ a.points_possible|floatformat:'-2' }}">
+    </label>
+    <div class="flex gap-2">
+        <button type="submit" class="btn btn-primary btn-sm"><i class="fa-solid fa-check"></i> Save</button>
+        <button type="button" class="btn btn-ghost btn-sm" @click="editing = null">Cancel</button>
+    </div>
+    <span class="flex-1"></span>
+    {% if a.score_count and not is_admin %}
+    <span class="text-xs text-base-content/60 self-center">Has scores, so it can't be deleted. Ask an admin if it shouldn't be here.</span>
+    {% else %}
+    <button type="button" class="btn btn-sm btn-outline btn-error"
+            hx-post="{% url 'gradebook:assignment_delete' a.pk %}" hx-swap="none"
+            hx-confirm="{% if a.score_count %}Delete {{ a.name }} and its {{ a.score_count }} score{{ a.score_count|pluralize }}? The scores and their change history will be gone for good.{% else %}Delete {{ a.name }}?{% endif %}">
+        <i class="fa-solid fa-trash"></i> Delete
+    </button>
+    {% endif %}
+</form>
+{% endfor %}

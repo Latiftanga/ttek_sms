@@ -10,7 +10,6 @@ the new column. Needs: subject, new_assessment_categories, new_assessment_date.
       x-data="{ marks: '' }">
     <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}">
     <input type="hidden" name="subject_id" value="{{ subject.pk }}">
-    <input type="hidden" name="inline" value="1">
     <div class="w-full text-sm font-semibold"><i class="fa-solid fa-plus text-primary"></i> New assessment</div>
     <label class="flex flex-col gap-1">
         <span class="text-xs text-base-content/70">Category</span>

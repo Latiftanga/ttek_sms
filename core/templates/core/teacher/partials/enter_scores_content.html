@@ -47,17 +47,6 @@
                 <i class="fa-solid fa-ellipsis-vertical"></i>
             </button>
             <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-50 w-64 p-2 shadow-lg border border-base-200 whitespace-nowrap">
-                {% if editing_allowed %}
-                <li>
-                    <button class="min-h-[44px] touch-action-manipulation"
-                            hx-get="{% url 'gradebook:assignments' subject.pk %}"
-                            hx-target="#assignments-container"
-                            hx-swap="outerHTML"
-                            onclick="document.getElementById('modal_assignments').showModal()">
-                        <i class="fa-solid fa-cog text-primary"></i> Manage Assignments
-                    </button>
-                </li>
-                {% endif %}
                 <li>
                     <button class="min-h-[44px] touch-action-manipulation"
                             hx-get="{% url 'gradebook:score_changes' class_obj.pk subject.pk %}"
@@ -309,9 +298,12 @@
             Switch <i class="fa-solid fa-arrow-right ml-1"></i>
         </a>
     </div>
-    <div class="card bg-base-100 shadow-sm border border-base-200" x-data="{ adding: false }">
+    <div class="card bg-base-100 shadow-sm border border-base-200" x-data="{ adding: false, editing: null }">
         <div class="card-body p-0">
-            {% if editing_allowed %}{% include "gradebook/includes/add_assessment_form.html" %}{% endif %}
+            {% if editing_allowed %}
+            {% include "gradebook/includes/add_assessment_form.html" %}
+            {% include "gradebook/includes/edit_assessment_forms.html" %}
+            {% endif %}
             <!-- Category Legend -->
             <div class="flex flex-wrap items-center gap-3 p-3 border-b border-base-200 bg-base-200/30">
                 <span class="text-xs font-medium">Categories:</span>
@@ -322,7 +314,7 @@
                 <span class="flex-1"></span>
                 <button type="button" class="btn btn-sm btn-primary gap-1.5 shrink-0"
                         title="Add an assessment" aria-label="Add an assessment"
-                        @click="adding = !adding">
+                        @click="adding = !adding; editing = null">
                     <i class="fa-solid fa-plus"></i> Add assessment
                 </button>
                 {% endif %}
@@ -339,9 +331,16 @@
                             </th>
                             {% for assignment in assignments %}
                             <th class="text-center min-w-[64px] sm:min-w-[70px] md:min-w-20">
-                                <div class="text-xs">{{ assignment.assessment_category.short_name }}</div>
+                                {% if editing_allowed %}
+                                <button type="button" class="w-full rounded-md px-1 py-0.5 hover:bg-primary/10 hover:text-primary"
+                                        :class="editing === '{{ assignment.pk }}' && 'bg-primary/10 text-primary'"
+                                        title="Change or delete {{ assignment.name }}"
+                                        @click="editing = editing === '{{ assignment.pk }}' ? null : '{{ assignment.pk }}'; adding = false">
+                                {% endif %}
+                                <div class="text-xs">{{ assignment.assessment_category.short_name }}{% if editing_allowed %} <i class="fa-solid fa-pen text-[9px] opacity-50"></i>{% endif %}</div>
                                 <div class="text-xs font-normal text-base-content/60 truncate max-w-[56px] sm:max-w-[60px] md:max-w-none" title="{{ assignment.name }}">{{ assignment.name }}</div>
                                 <div class="text-xs font-normal text-base-content/40">/ {{ assignment.points_possible }}</div>
+                                {% if editing_allowed %}</button>{% endif %}
                             </th>
                             {% endfor %}
                             <th class="text-center bg-base-200 min-w-[60px]">Total</th>
@@ -837,24 +836,6 @@ function hideErrorTooltipMobile() {
 </script>
 
 
-<!-- Assignments Modal -->
-<dialog id="modal_assignments" class="modal modal-bottom sm:modal-middle">
-    <div class="modal-box max-w-xl max-h-[85vh] !overflow-hidden flex flex-col">
-        <form method="dialog">
-            <button class="btn btn-sm btn-circle btn-ghost absolute right-3 top-3">
-                <i class="fa-solid fa-xmark"></i>
-            </button>
-        </form>
-        <div id="assignments-container">
-            <div class="flex justify-center py-8">
-                <span class="loading loading-spinner loading-lg"></span>
-            </div>
-        </div>
-    </div>
-    <form method="dialog" class="modal-backdrop">
-        <button>close</button>
-    </form>
-</dialog>
 
 <!-- Import Scores Modal -->
 <dialog id="modal_import" class="modal modal-bottom sm:modal-middle">

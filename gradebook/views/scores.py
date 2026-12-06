@@ -7,6 +7,7 @@ from django.shortcuts import render, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpResponse
 from django.db import transaction
+from django.db.models import Max
 
 from .base import (
     teacher_or_admin_required, htmx_render, is_school_admin,
@@ -132,7 +133,8 @@ def _get_score_entry_base_context(request, class_id, subject_id):
         'can_edit': can_edit,
         'editing_allowed': editing_allowed,
         'is_class_teacher': is_class_teacher,
-        **add_assessment_context(subject, current_term),
+        **add_assessment_context(subject, current_term, assignments),
+        'is_admin': is_school_admin(user),
     }
 
 
@@ -617,84 +619,136 @@ def score_changes_list(request, class_id, subject_id):
     })
 
 
-# ============ Assignments ============
+# ============ Assessments (score sheet columns) ============
+#
+# Added, changed and deleted from the score sheet itself: the "Add
+# assessment" button and each column header open short forms above the
+# table. Every answer is a message, plus the assignmentsChanged event that
+# reloads the table when something changed.
 
-def _get_assignments_context(subject, term, error=None):
-    """Helper to build consistent context for assignments list."""
+def _inline_message(message, kind='error', changed_subject=None):
+    response = HttpResponse(status=204)
+    trigger = {'showToast': {'message': message, 'type': kind}}
+    if changed_subject is not None:
+        trigger['assignmentsChanged'] = {'subject_id': changed_subject.pk}
+    response['HX-Trigger'] = json.dumps(trigger)
+    return response
+
+
+def _category_options(subject, term, moving=None):
+    """
+    Active categories for a select, with how many assessments each has for
+    this subject/term. A category at its limit is shown disabled ("Full") -
+    the views re-check, this just shows why it can't be picked. ``moving``
+    is an assessment being moved, whose own category stays selectable.
+    """
     from django.db.models import Count
 
-    assigns = Assignment.objects.filter(
-        subject=subject,
-        term=term
-    ).select_related('assessment_category').order_by('assessment_category__order', '-date', 'name')
-
-    categories = AssessmentCategory.objects.filter(is_active=True).order_by('order')
-
-    # Get assignment counts per category for this subject/term
-    category_counts = dict(
-        Assignment.objects.filter(
-            subject=subject,
-            term=term
-        ).values('assessment_category').annotate(
-            count=Count('id')
-        ).values_list('assessment_category', 'count')
+    counts = dict(
+        Assignment.objects.filter(subject=subject, term=term)
+        .values('assessment_category').annotate(n=Count('id'))
+        .values_list('assessment_category', 'n')
     )
-
-    # Add count to each category
-    categories_with_counts = []
-    for cat in categories:
-        count = category_counts.get(cat.pk, 0)
-        categories_with_counts.append({
-            'obj': cat,
-            'count': count,
-        })
-
-    # Categories already at their max_assessments limit are shown disabled
-    # (rather than just left out) so a teacher can see why a category isn't
-    # pickable instead of wondering where it went - this is the proactive
-    # side of preventing the "one assignment per category" mistake; the
-    # server-side check in assignment_create is what actually enforces it.
-    category_options = []
-    for cat in categories_with_counts:
-        obj = cat['obj']
-        count = cat['count']
-        at_limit = obj.max_assessments > 0 and count >= obj.max_assessments
-        if obj.max_assessments > 0:
-            label = f"{obj.name} ({count}/{obj.max_assessments})"
-            if at_limit:
-                label += ' - Full'
+    options = []
+    for cat in AssessmentCategory.objects.filter(is_active=True).order_by('order'):
+        count = counts.get(cat.pk, 0)
+        own = moving is not None and moving.assessment_category_id == cat.pk
+        at_limit = cat.max_assessments > 0 and count >= cat.max_assessments and not own
+        if cat.max_assessments > 0:
+            label = f"{cat.name} ({count}/{cat.max_assessments})" + (' - Full' if at_limit else '')
         else:
-            label = f"{obj.name} ({count})" if count > 0 else obj.name
-        opt = {'value': obj.pk, 'label': label}
+            label = f"{cat.name} ({count})" if count else cat.name
         attrs = {}
-        if obj.default_max_marks is not None:
-            attrs['data-default-marks'] = str(obj.default_max_marks)
+        if cat.default_max_marks is not None:
+            attrs['data-default-marks'] = str(cat.default_max_marks)
         if at_limit:
             attrs['disabled'] = 'disabled'
-        if attrs:
-            opt['attrs'] = attrs
-        category_options.append(opt)
-
-    return {
-        'subject': subject,
-        'assignments': assigns,
-        'categories': categories_with_counts,
-        'category_options': category_options,
-        'current_term': term,
-        'error': error,
-    }
+        options.append({'value': cat.pk, 'label': label, 'attrs': attrs, 'selected': own})
+    return options
 
 
-def add_assessment_context(subject, term):
-    """Choices for the "+" (add assessment) beside a score table."""
+def _over_limit(category, subject, term):
+    """Why ``category`` can't take another assessment for subject/term, or ''."""
+    if category.max_assessments > 0 and category.get_assessment_count(subject, term) >= category.max_assessments:
+        limit_word = 'assessment' if category.max_assessments == 1 else 'assessments'
+        return (
+            f'"{category.name}" already has the maximum of {category.max_assessments} '
+            f'{limit_word} allowed for {subject.name} this term.'
+        )
+    return ''
+
+
+def _assessment_name(category, subject, term, day, exclude=None):
+    """Names like "CA (Jan 10)", numbered "CA (Jan 10) 2" when taken."""
+    label = category.short_name if len(category.short_name) <= 6 else category.name
+    base = f"{label} ({day.strftime('%b %d')})"
+    taken = set(
+        Assignment.objects.filter(assessment_category=category, subject=subject, term=term)
+        .exclude(pk=getattr(exclude, 'pk', None)).values_list('name', flat=True)
+    )
+    name, counter = base, 2
+    while name in taken:
+        name = f"{base} {counter}"
+        counter += 1
+    return name
+
+
+def _parse_points(value):
+    """(Decimal, '') or (None, why)."""
+    try:
+        points = Decimal(value)
+    except Exception:
+        return None, 'Invalid marks value'
+    if points < 1 or points > 9999:
+        return None, 'Marks must be between 1 and 9999'
+    return points, ''
+
+
+def _parse_day(value):
+    from datetime import datetime
+    try:
+        return datetime.strptime(value, '%Y-%m-%d').date()
+    except ValueError:
+        return None
+
+
+def _assessment_refusal(user, subject, term):
+    """Why ``user`` can't add/change/delete this subject's assessments for ``term``, or ''."""
+    scope = scope_for_term(term)
+    if scope is not None:
+        refusal = scope.change_refusal(user)
+        if refusal:
+            return refusal
+    if is_school_admin(user):
+        return ''
+    teacher = getattr(user, 'teacher_profile', None)
+    if not teacher or not ClassSubject.objects.filter(subject=subject, teacher=teacher).exists():
+        return 'You are not assigned to teach this subject.'
+    return ''
+
+
+def add_assessment_context(subject, term, assignments=()):
+    """
+    What the score sheet's assessment forms need: the choices for adding
+    one and, for each existing assessment, how many scores it has (shown
+    before deleting it) and, for admins, the categories it can move to.
+    """
+    from django.db.models import Count
     from django.utils import timezone
 
     if subject is None or term is None:
         return {}
+    counts = dict(
+        Score.objects.filter(assignment__in=assignments)
+        .values('assignment').annotate(n=Count('id')).values_list('assignment', 'n')
+    ) if assignments else {}
+    for a in assignments:
+        a.score_count = counts.get(a.pk, 0)
+        a.category_options = _category_options(subject, term, moving=a)
     today = timezone.localdate()
     in_term = term.start_date <= today <= term.end_date
     return {
-        'new_assessment_categories': _get_assignments_context(subject, term)['category_options'],
+        'new_assessment_categories': _category_options(subject, term),
         # Today, or the nearest day of the term when working on another term
         'new_assessment_date': today if in_term else (term.start_date if today < term.start_date else term.end_date),
     }
@@ -702,285 +756,147 @@ def add_assessment_context(subject, term):
 
 @login_required
 @teacher_or_admin_required
-def assignments(request, subject_id):
-    """List assignments for a subject in the selected term."""
-    scope = term_scope(request)
-    current_term = scope.term if scope else None
-    subject = get_object_or_404(Subject, pk=subject_id)
-
-    context = _get_assignments_context(subject, current_term)
-    return render(request, 'gradebook/partials/assignments_list.html', context)
-
-
-@login_required
-@teacher_or_admin_required
 def assignment_create(request):
-    """Create a new assignment with auto-generated name based on category."""
+    """Add an assessment for the term being worked on; named from its category and day."""
     if request.method != 'POST':
         return HttpResponse(status=405)
 
     scope = term_scope(request)
     if scope is None:
-        return HttpResponse('No current term set', status=400)
-    current_term = scope.term
-
-    subject_id = request.POST.get('subject_id')
-    subject = get_object_or_404(Subject, pk=subject_id) if subject_id else None
-    # From the "+" beside the score table rather than the assignments dialog:
-    # answer with a toast (and a table refresh on success) instead of the list.
-    inline = request.POST.get('inline') == '1'
-
-    def _error(message, status=200):
-        if inline:
-            response = HttpResponse(status=204)
-            response['HX-Trigger'] = json.dumps({'showToast': {'message': message, 'type': 'error'}})
-            return response
-        # Re-render the list with the error inline instead of a bare 400/403
-        # response - htmx only surfaces a toast for 5xx responses (see
-        # htmx:responseError in base.html), so a plain error status here
-        # would fail the submission with no visible feedback at all, the
-        # same silent-failure shape as the attendance save bug fixed
-        # earlier. subject may be None if subject_id itself was missing/
-        # invalid, in which case there's no list to re-render into - only
-        # that one case still needs a bare response.
-        if subject is None:
-            return HttpResponse(message, status=400)
-        context = _get_assignments_context(subject, current_term, error=message)
-        return render(request, 'gradebook/partials/assignments_list.html', context, status=status)
-
+        return _inline_message('No current term set')
+    term = scope.term
+    subject = Subject.objects.filter(pk=request.POST.get('subject_id') or None).first()
     if subject is None:
-        return _error('Missing required fields')
+        return _inline_message('Missing required fields')
 
-    if current_term.grades_locked and not is_school_admin(request.user):
-        return _error('Grades are locked for this term')
-    if not scope.can_change(request.user):
-        return _error(scope.change_refusal(request.user))
+    refusal = _assessment_refusal(request.user, subject, term)
+    if refusal:
+        return _inline_message(refusal)
 
-    category_id = request.POST.get('category_id')
-    date_str = request.POST.get('date', '').strip()
-    points_possible = request.POST.get('points_possible', '100')
+    day = _parse_day(request.POST.get('date', '').strip())
+    if not request.POST.get('category_id') or day is None:
+        return _inline_message('Choose a category and the day it was recorded.')
 
-    if not all([category_id, date_str]):
-        return _error('Missing required fields')
-
-    # Parse date
-    from datetime import datetime
-    try:
-        assignment_date = datetime.strptime(date_str, '%Y-%m-%d').date()
-    except ValueError:
-        return _error('Invalid date format')
-
-    # select_for_update + wrapping the max_assessments check through the
-    # create in one transaction closes a race where two concurrent
-    # submissions (e.g. a double-tap, or two teachers on the same subject)
-    # both read the same existing_count before either commits, letting both
-    # past a category already at its limit.
+    # select_for_update + the limit check through the create in one
+    # transaction closes a race where two submissions (a double-tap, or two
+    # teachers on the same subject) both pass a category at its limit.
     with transaction.atomic():
-        category = get_object_or_404(
-            AssessmentCategory.objects.select_for_update(), pk=category_id
-        )
+        category = AssessmentCategory.objects.select_for_update().filter(
+            pk=request.POST['category_id'], is_active=True,
+        ).first()
+        if category is None:
+            return _inline_message('Choose a category and the day it was recorded.')
+        over = _over_limit(category, subject, term)
+        if over:
+            return _inline_message(over)
 
-        # Enforce max_assessments (single-vs-multiple-assignments-per-category) -
-        # the option for an at-limit category is already shown disabled in the
-        # dropdown, but that's a UI nicety, not the actual guard - re-check here
-        # since the request could be replayed/tampered with a disabled option's
-        # value regardless.
-        if category.max_assessments > 0:
-            existing_count = category.get_assessment_count(subject, current_term)
-            if existing_count >= category.max_assessments:
-                limit_word = 'assignment' if category.max_assessments == 1 else 'assignments'
-                return _error(
-                    f'"{category.name}" already has the maximum of {category.max_assessments} '
-                    f'{limit_word} allowed for {subject.name} this term.'
-                )
+        # Blank marks fall back to the category's usual marks (the form
+        # pre-fills them, but a teacher could clear the field).
+        marks = request.POST.get('points_possible', '').strip()
+        if not marks and category.default_max_marks is not None:
+            marks = str(category.default_max_marks)
+        points, why = _parse_points(marks or '100')
+        if why:
+            return _inline_message(why)
 
-        # Auto-generate name: "CA (Jan 10)", "EXAM (Feb 15)"
-        # If collision (same category+date), append number: "CA (Jan 10) 2"
-        category_label = category.short_name if len(category.short_name) <= 6 else category.name
-        date_display = assignment_date.strftime('%b %d')
-        base_name = f"{category_label} ({date_display})"
-        name = base_name
-        counter = 2
-        while Assignment.objects.filter(
-            assessment_category=category,
-            subject=subject,
-            term=current_term,
-            name=name
-        ).exists():
-            name = f"{base_name} {counter}"
-            counter += 1
-            if counter > 100:
-                return _error('Too many assignments with the same name')
-
-        # Falls back to the category's default marks when the field was left
-        # blank - the input still pre-fills client-side via JS, but a teacher
-        # could clear it, and this keeps the same default authoritative
-        # server-side rather than silently rejecting an empty submission.
-        if not points_possible.strip() and category.default_max_marks is not None:
-            points_possible = str(category.default_max_marks)
-
-        try:
-            points = Decimal(points_possible)
-            if points < 1 or points > 9999:
-                return _error('Points must be between 1 and 9999')
-        except Exception:
-            return _error('Invalid points value')
-
+        name = _assessment_name(category, subject, term, day)
         Assignment.objects.create(
-            assessment_category=category,
-            subject=subject,
-            term=current_term,
-            name=name,
-            points_possible=points,
-            date=assignment_date,
+            assessment_category=category, subject=subject, term=term,
+            name=name, points_possible=points, date=day,
         )
 
-    if inline:
-        response = HttpResponse(status=204)
-        response['HX-Trigger'] = json.dumps({
-            'assignmentsChanged': {'subject_id': subject.pk},
-            'showToast': {'message': f'Added {name}', 'type': 'success'},
-        })
-        return response
-
-    # Return updated assignments list
-    context = _get_assignments_context(subject, current_term)
-    response = render(request, 'gradebook/partials/assignments_list.html', context)
-    response['HX-Trigger'] = '{"assignmentsChanged": {"subject_id": %d}}' % subject.pk
-    return response
+    return _inline_message(f'Added {name}', 'success', subject)
 
 
 @login_required
 @teacher_or_admin_required
 def assignment_edit(request, pk):
-    """Edit an assignment."""
-    assignment = get_object_or_404(Assignment.objects.select_related('subject', 'term', 'assessment_category'), pk=pk)
-    subject = assignment.subject
-    current_term = assignment.term
+    """
+    Change an assessment's day or marks; admins can also move it to another
+    category. The name follows the category and day.
+    """
+    if request.method != 'POST':
+        return HttpResponse(status=405)
 
-    is_admin = is_school_admin(request.user)
+    assignment = get_object_or_404(
+        Assignment.objects.select_related('subject', 'term', 'assessment_category'), pk=pk,
+    )
+    subject, term = assignment.subject, assignment.term
+    refusal = _assessment_refusal(request.user, subject, term)
+    if refusal:
+        return _inline_message(refusal)
 
-    if current_term.grades_locked and not is_admin:
-        return HttpResponse('Grades are locked for this term', status=403)
-    edit_scope = scope_for_term(current_term)
-    if edit_scope and not edit_scope.can_change(request.user):
-        return HttpResponse(edit_scope.change_refusal(request.user), status=403)
+    day = _parse_day(request.POST.get('date', '').strip()) if request.POST.get('date') else assignment.date
+    if day is None:
+        return _inline_message('Invalid date')
 
-    # Verify teacher is assigned to this subject in at least one class
-    if not is_admin:
-        teacher = getattr(request.user, 'teacher_profile', None)
-        if not teacher or not ClassSubject.objects.filter(subject=subject, teacher=teacher).exists():
-            return HttpResponse("Not authorized to edit this assignment", status=403)
+    marks = request.POST.get('points_possible', '').strip()
+    points = assignment.points_possible
+    if marks:
+        points, why = _parse_points(marks)
+        if why:
+            return _inline_message(why)
+        highest = Score.objects.filter(assignment=assignment).aggregate(m=Max('points'))['m']
+        if highest is not None and highest > points:
+            return _inline_message(
+                f"A student already has {highest:g} on this assessment, "
+                f"so it can't be marked out of less than that."
+            )
 
-    if request.method == 'POST':
-        date_str = request.POST.get('date', '').strip()
-        points_possible = request.POST.get('points_possible', '').strip()
+    with transaction.atomic():
+        category = assignment.assessment_category
+        new_category_id = request.POST.get('category_id')
+        if new_category_id and str(new_category_id) != str(category.pk):
+            if not is_school_admin(request.user):
+                return _inline_message('Only an admin can move an assessment to another category.')
+            # Moving in must respect the new category's limit, like adding.
+            category = AssessmentCategory.objects.select_for_update().filter(
+                pk=new_category_id, is_active=True,
+            ).first()
+            if category is None:
+                return _inline_message('Choose a category.')
+            over = _over_limit(category, subject, term)
+            if over:
+                return _inline_message(over)
 
-        # Parse date if provided
-        if date_str:
-            from datetime import datetime
-            try:
-                assignment.date = datetime.strptime(date_str, '%Y-%m-%d').date()
-            except ValueError:
-                return HttpResponse('Invalid date format', status=400)
-
-        # All users can update points_possible
-        if points_possible:
-            try:
-                points = Decimal(points_possible)
-                if points < 1 or points > 9999:
-                    return HttpResponse('Points must be between 1 and 9999', status=400)
-            except Exception:
-                return HttpResponse('Invalid points value', status=400)
-            assignment.points_possible = points
-
-        # Admins can also edit name and category
-        if is_admin:
-            name = request.POST.get('name', '').strip()
-            category_id = request.POST.get('category_id')
-
-            if not name:
-                return HttpResponse('Name is required', status=400)
-
-            assignment.name = name
-            if category_id and str(category_id) != str(assignment.assessment_category_id):
-                # Reassigning into a different category can push it over its
-                # own max_assessments cap - assignment_create enforces this
-                # on creation, but moving an existing assignment in via edit
-                # bypassed it entirely. select_for_update + atomic closes the
-                # same check-then-create race described there.
-                with transaction.atomic():
-                    category = get_object_or_404(
-                        AssessmentCategory.objects.select_for_update(), pk=category_id
-                    )
-                    if category.max_assessments > 0:
-                        existing_count = category.get_assessment_count(subject, current_term)
-                        if existing_count >= category.max_assessments:
-                            limit_word = 'assignment' if category.max_assessments == 1 else 'assignments'
-                            return HttpResponse(
-                                f'"{category.name}" already has the maximum of {category.max_assessments} '
-                                f'{limit_word} allowed for {subject.name} this term.',
-                                status=400
-                            )
-                    assignment.assessment_category = category
-
+        renamed = category.pk != assignment.assessment_category_id or day != assignment.date
+        assignment.assessment_category = category
+        assignment.date = day
+        assignment.points_possible = points
+        if renamed:
+            assignment.name = _assessment_name(category, subject, term, day, exclude=assignment)
         assignment.save()
 
-        # Return updated assignments list
-        context = _get_assignments_context(subject, current_term)
-        response = render(request, 'gradebook/partials/assignments_list.html', context)
-        response['HX-Trigger'] = '{"assignmentsChanged": {"subject_id": %d}}' % subject.pk
-        return response
-
-    # GET request - return edit form
-    categories = AssessmentCategory.objects.filter(is_active=True).order_by('order')
-    category_options = [(cat.pk, cat.name) for cat in categories]
-    return render(request, 'gradebook/partials/assignment_edit_form.html', {
-        'assignment': assignment,
-        'categories': categories,
-        'category_options': category_options,
-        'selected_category_pk': str(assignment.assessment_category.pk),
-        'assignment_date_str': assignment.date.strftime('%Y-%m-%d') if assignment.date else '',
-        'is_admin': is_admin,
-    })
+    return _inline_message(f'Updated {assignment.name}', 'success', subject)
 
 
 @login_required
 @teacher_or_admin_required
 def assignment_delete(request, pk):
-    """Delete an assignment and all associated scores."""
+    """
+    Delete an assessment. Its scores, and their change history, go with it,
+    so a teacher can only delete one nobody has a score on yet.
+    """
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    assignment = get_object_or_404(Assignment, pk=pk)
+    assignment = get_object_or_404(Assignment.objects.select_related('subject', 'term'), pk=pk)
     subject = assignment.subject
-    current_term = assignment.term
+    refusal = _assessment_refusal(request.user, subject, assignment.term)
+    if refusal:
+        return _inline_message(refusal)
 
-    # Only admins or the assigned teacher can delete assignments
-    is_admin = is_school_admin(request.user)
-
-    if current_term.grades_locked and not is_admin:
-        return HttpResponse('Grades are locked for this term', status=403)
-    edit_scope = scope_for_term(current_term)
-    if edit_scope and not edit_scope.can_change(request.user):
-        return HttpResponse(edit_scope.change_refusal(request.user), status=403)
-    if not is_admin:
-        teacher = getattr(request.user, 'teacher_profile', None)
-        if not teacher or not ClassSubject.objects.filter(subject=subject, teacher=teacher).exists():
-            return HttpResponse("Not authorized to delete this assignment", status=403)
-
-    # Check for existing scores (they will be cascade deleted)
     score_count = Score.objects.filter(assignment=assignment).count()
-    if score_count > 0:
+    if score_count and not is_school_admin(request.user):
+        return _inline_message(
+            f'{assignment.name} already has {score_count} score{"s" if score_count != 1 else ""}. '
+            'Clear them first, or ask an admin to delete it.'
+        )
+    if score_count:
         logger.warning(
-            f"Assignment '{assignment.name}' deleted by {request.user}. "
-            f"{score_count} scores were cascade deleted."
+            "Assessment '%s' deleted by %s with %s scores.", assignment.name, request.user, score_count,
         )
 
+    name = assignment.name
     assignment.delete()
-
-    # Return updated assignments list
-    context = _get_assignments_context(subject, current_term)
-    response = render(request, 'gradebook/partials/assignments_list.html', context)
-    response['HX-Trigger'] = '{"assignmentsChanged": {"subject_id": %d}}' % subject.pk
-    return response
+    return _inline_message(f'Deleted {name}', 'success', subject)

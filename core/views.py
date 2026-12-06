@@ -15,7 +15,7 @@ from django.views.decorators.vary import vary_on_headers
 from django.db import connection
 
 from .models import SchoolSettings, AcademicYear, Term
-from .utils import ratelimit, admin_required, get_client_ip, htmx_render
+from .utils import ratelimit, admin_required, get_client_ip, htmx_render, is_school_admin
 from .forms import (
     SchoolBasicInfoForm,
     SchoolBrandingForm,
@@ -3453,7 +3453,8 @@ def enter_scores(request, class_id, subject_id):
         'assignments_by_category': assignments_by_category if view_mode == 'student' else {},
         'filled_scores': filled_scores if view_mode == 'student' else 0,
         'total_assignments': len(assignments_list),
-        **add_assessment_context(subject, current_term),
+        **add_assessment_context(subject, current_term, assignments_list),
+        'is_admin': is_school_admin(user),
     }
 
     return htmx_render(

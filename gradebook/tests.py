@@ -1598,11 +1598,8 @@ class AssignmentCreateLimitTests(GradebookTenantTestCase):
         self._create(date='2024-09-10')
         response = self._create(date='2024-09-17')
         self.assertEqual(Assignment.objects.filter(assessment_category=self.category).count(), 1)
-        self.assertIn(b'already has the maximum of 1 assignment', response.content)
-        # The rejected request must still render something visible (200,
-        # not a bare status code with no body a teacher would never see -
-        # see the silent-failure pattern this fixes in assignment_create).
-        self.assertEqual(response.status_code, 200)
+        # The refusal comes back as a visible message, not a bare status code.
+        self.assertIn('already has the maximum of 1 assessment', response['HX-Trigger'])
 
     def test_max_assessments_zero_means_unlimited(self):
         self.category.max_assessments = 0
@@ -1619,7 +1616,7 @@ class AssignmentCreateLimitTests(GradebookTenantTestCase):
         other_subject = Subject.objects.create(name='English', short_name='ENG', code='ENG')
         response = self._create(subject_id=other_subject.pk, date='2024-09-10')
         self.assertEqual(Assignment.objects.filter(subject=other_subject).count(), 1)
-        self.assertNotIn(b'already has the maximum', response.content)
+        self.assertNotIn('already has the maximum', response['HX-Trigger'])
 
     def test_default_max_marks_used_when_points_left_blank(self):
         self.category.default_max_marks = Decimal('50.00')
@@ -1635,10 +1632,16 @@ class AssignmentCreateLimitTests(GradebookTenantTestCase):
         assignment = Assignment.objects.get(assessment_category=self.category)
         self.assertEqual(assignment.points_possible, Decimal('75'))
 
+    def _sheet(self):
+        """The admin score sheet for this subject, which carries the add form."""
+        klass = Class.objects.create(level_type='basic', level_number=1, section='A', is_active=True)
+        ClassSubject.objects.create(class_assigned=klass, subject=self.subject)
+        return self.client.get(reverse('gradebook:score_entry_form', args=[klass.pk, self.subject.pk]))
+
     def test_full_category_shown_disabled_in_dropdown(self):
         self._create(date='2024-09-10')
-        response = self.client.get(reverse('gradebook:assignments', args=[self.subject.pk]))
-        options = response.context['category_options']
+        response = self._sheet()
+        options = response.context['new_assessment_categories']
         full_option = next(o for o in options if o['value'] == self.category.pk)
         self.assertIn('Full', full_option['label'])
         self.assertEqual(full_option['attrs'].get('disabled'), 'disabled')
@@ -1652,7 +1655,7 @@ class AssignmentCreateLimitTests(GradebookTenantTestCase):
         does) can't catch that; this checks the real HTML output.
         """
         self._create(date='2024-09-10')
-        response = self.client.get(reverse('gradebook:assignments', args=[self.subject.pk]))
+        response = self._sheet()
         content = response.content.decode()
         option_html = content[content.index(f'value="{self.category.pk}"'):]
         option_html = option_html[:option_html.index('</option>')]
@@ -1661,7 +1664,7 @@ class AssignmentCreateLimitTests(GradebookTenantTestCase):
     def test_default_max_marks_rendered_as_option_data_attribute(self):
         self.category.default_max_marks = Decimal('50.00')
         self.category.save(update_fields=['default_max_marks'])
-        response = self.client.get(reverse('gradebook:assignments', args=[self.subject.pk]))
+        response = self._sheet()
         content = response.content.decode()
         option_html = content[content.index(f'value="{self.category.pk}"'):]
         option_html = option_html[:option_html.index('</option>')]
@@ -1686,9 +1689,9 @@ class AssignmentCreateLimitTests(GradebookTenantTestCase):
 
         response = self.client.post(
             reverse('gradebook:assignment_edit', args=[other_assignment.pk]),
-            {'name': other_assignment.name, 'category_id': self.category.pk},
+            {'category_id': self.category.pk},
         )
-        self.assertEqual(response.status_code, 400)
+        self.assertIn('already has the maximum', response['HX-Trigger'])
         other_assignment.refresh_from_db()
         self.assertEqual(other_assignment.assessment_category, other_category)
         self.assertEqual(Assignment.objects.filter(assessment_category=self.category).count(), 1)
@@ -1707,11 +1710,12 @@ class AssignmentCreateLimitTests(GradebookTenantTestCase):
 
         response = self.client.post(
             reverse('gradebook:assignment_edit', args=[assignment.pk]),
-            {'name': assignment.name, 'category_id': empty_category.pk},
+            {'category_id': empty_category.pk},
         )
-        self.assertEqual(response.status_code, 200)
+        self.assertIn('assignmentsChanged', response['HX-Trigger'])
         assignment.refresh_from_db()
         self.assertEqual(assignment.assessment_category, empty_category)
+        self.assertEqual(assignment.name, 'PRJ (Sep 17)')  # the name follows the category
 
 
 class CategoryMaxAssessmentsDefaultTests(GradebookTenantTestCase):
@@ -2366,6 +2370,81 @@ class AddAssessmentBesideTableTests(PastTermTestCase):
         self._open_catch_up(self.today + timedelta(days=3))
         self._add(date='2025-05-10')
         self.assertEqual(Assignment.objects.filter(term=self.past_term).count(), 2)
+
+
+class ChangeAssessmentFromColumnTests(PastTermTestCase):
+    """Clicking a column header changes or deletes that assessment."""
+
+    def setUp(self):
+        super().setUp()
+        AssessmentCategory.objects.filter(short_name='EX').update(percentage=70)
+        self.class_test = AssessmentCategory.objects.create(
+            name='Class Test', short_name='CT', percentage=30, max_assessments=0,
+        )
+        self.ct = Assignment.objects.create(
+            assessment_category=self.class_test, subject=self.maths, term=self.term,
+            name='CT (Oct 01)', points_possible=20, date=date(2025, 10, 1),
+        )
+
+    def _edit(self, **data):
+        return self.client.post(reverse('gradebook:assignment_edit', args=[self.ct.pk]), data, HTTP_HX_REQUEST='true')
+
+    def _delete(self):
+        return self.client.post(reverse('gradebook:assignment_delete', args=[self.ct.pk]), HTTP_HX_REQUEST='true')
+
+    def test_sheet_headers_open_the_edit_form(self):
+        self._login(self.teacher_user)
+        response = self.client.get(reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk]))
+        self.assertContains(response, 'title="Change or delete CT (Oct 01)"')
+        self.assertContains(response, reverse('gradebook:assignment_edit', args=[self.ct.pk]))
+        self.assertNotContains(response, 'modal_assignments')
+
+    def test_teacher_changes_day_and_marks_and_the_name_follows(self):
+        self._login(self.teacher_user)
+        response = self._edit(date='2025-10-08', points_possible='25')
+        self.assertIn('assignmentsChanged', response['HX-Trigger'])
+        self.ct.refresh_from_db()
+        self.assertEqual((self.ct.name, self.ct.points_possible), ('CT (Oct 08)', Decimal(25)))
+
+    def test_marks_cannot_go_below_an_entered_score(self):
+        Score.objects.create(student=self.esi, assignment=self.ct, points=18)
+        self._login(self.teacher_user)
+        response = self._edit(points_possible='15')
+        self.assertIn("can't be marked out of less", response['HX-Trigger'])
+        self.ct.refresh_from_db()
+        self.assertEqual(self.ct.points_possible, Decimal(20))
+
+    def test_teacher_cannot_move_it_to_another_category(self):
+        exam = AssessmentCategory.objects.get(short_name='EX')
+        AssessmentCategory.objects.filter(pk=exam.pk).update(max_assessments=0)
+        self._login(self.teacher_user)
+        response = self._edit(category_id=exam.pk)
+        self.assertIn('Only an admin', response['HX-Trigger'])
+
+    def test_teacher_deletes_only_an_assessment_without_scores(self):
+        Score.objects.create(student=self.esi, assignment=self.ct, points=10)
+        self._login(self.teacher_user)
+        response = self._delete()
+        self.assertIn('already has 1 score', response['HX-Trigger'])
+        self.assertTrue(Assignment.objects.filter(pk=self.ct.pk).exists())
+
+        Score.objects.filter(assignment=self.ct).delete()
+        self._delete()
+        self.assertFalse(Assignment.objects.filter(pk=self.ct.pk).exists())
+
+    def test_admin_can_delete_one_with_scores(self):
+        Score.objects.create(student=self.esi, assignment=self.ct, points=10)
+        self._login(self.admin)
+        response = self._delete()
+        self.assertIn('Deleted CT (Oct 01)', response['HX-Trigger'])
+        self.assertFalse(Assignment.objects.filter(pk=self.ct.pk).exists())
+
+    def test_closed_past_term_assessment_cannot_be_changed_by_teacher(self):
+        self._login(self.teacher_user)
+        response = self.client.post(
+            reverse('gradebook:assignment_edit', args=[self.past_assignment.pk]), {'points_possible': '90'},
+        )
+        self.assertIn('closed', response['HX-Trigger'])
 
 
 class ScoreAuditRetentionTests(GradebookTenantTestCase):

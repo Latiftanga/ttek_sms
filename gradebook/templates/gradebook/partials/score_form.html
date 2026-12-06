@@ -1,7 +1,7 @@
 {% load core_tags static %}
 
 <div id="score-form-container">
-<div class="card bg-base-100 shadow-sm border border-base-200" x-data="{ adding: {% if assignments %}false{% else %}true{% endif %} }">
+<div class="card bg-base-100 shadow-sm border border-base-200" x-data="{ adding: {% if assignments %}false{% else %}true{% endif %}, editing: null }">
     <div class="card-body p-2 sm:p-3 md:p-4">
         <!-- Header -->
         <div class="mb-3" id="table-sticky-header">
@@ -30,15 +30,6 @@
                             </button>
                         </li>
                         {% endif %}
-                        <li>
-                            <button class="min-h-[44px] touch-action-manipulation"
-                                    hx-get="{% url 'gradebook:assignments' subject.pk %}"
-                                    hx-target="#assignments-container"
-                                    hx-swap="outerHTML"
-                                    onclick="document.getElementById('modal_assignments').showModal()">
-                                <i class="fa-solid fa-list-check text-primary"></i> Manage Assignments
-                            </button>
-                        </li>
                         <li>
                             <button class="min-h-[44px] touch-action-manipulation"
                                     hx-get="{% url 'gradebook:score_changes' class_obj.pk subject.pk %}"
@@ -83,7 +74,10 @@
         {% endif %}
 
         {% if editing_allowed %}
-        <div class="mb-3">{% include "gradebook/includes/add_assessment_form.html" %}</div>
+        <div class="mb-3">
+            {% include "gradebook/includes/add_assessment_form.html" %}
+            {% include "gradebook/includes/edit_assessment_forms.html" %}
+        </div>
         {% endif %}
         {% if not assignments %}
         <div class="alert alert-info mb-3 py-2">
@@ -102,7 +96,7 @@
         <div class="flex justify-end mb-2">
             <button type="button" class="btn btn-sm btn-primary gap-1.5 shrink-0"
                     title="Add an assessment" aria-label="Add an assessment"
-                    @click="adding = !adding">
+                    @click="adding = !adding; editing = null">
                 <i class="fa-solid fa-plus"></i> Add assessment
             </button>
         </div>
@@ -124,9 +118,16 @@
                         </th>
                         {% for assign in assignments %}
                         <th class="text-center min-w-[64px] sm:min-w-[70px] md:min-w-20">
-                            <div class="text-xs">{{ assign.assessment_category.short_name }}</div>
+                            {% if editing_allowed %}
+                            <button type="button" class="w-full rounded-md px-1 py-0.5 hover:bg-primary/10 hover:text-primary"
+                                    :class="editing === '{{ assign.pk }}' && 'bg-primary/10 text-primary'"
+                                    title="Change or delete {{ assign.name }}"
+                                    @click="editing = editing === '{{ assign.pk }}' ? null : '{{ assign.pk }}'; adding = false">
+                            {% endif %}
+                            <div class="text-xs">{{ assign.assessment_category.short_name }}{% if editing_allowed %} <i class="fa-solid fa-pen text-[9px] opacity-50"></i>{% endif %}</div>
                             <div class="text-xs font-normal text-base-content/60 truncate max-w-[56px] sm:max-w-[60px] md:max-w-none" title="{{ assign.name }}">{{ assign.name }}</div>
                             <div class="text-xs font-normal text-base-content/40">/ {{ assign.points_possible }}</div>
+                            {% if editing_allowed %}</button>{% endif %}
                         </th>
                         {% endfor %}
                     </tr>

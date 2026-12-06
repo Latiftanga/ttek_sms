@@ -43,7 +43,6 @@ urlpatterns = [
     path('scores/<int:class_id>/<int:subject_id>/import/confirm/', views.score_import_confirm, name='import_confirm'),
 
     # Assignments
-    path('assignments/<int:subject_id>/', views.assignments, name='assignments'),
     path('assignments/create/', views.assignment_create, name='assignment_create'),
     path('assignments/<uuid:pk>/edit/', views.assignment_edit, name='assignment_edit'),
     path('assignments/<uuid:pk>/delete/', views.assignment_delete, name='assignment_delete'),

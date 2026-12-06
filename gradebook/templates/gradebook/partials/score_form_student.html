@@ -82,15 +82,6 @@
                         </li>
                         <li>
                             <button class="min-h-[44px] touch-manipulation"
-                                    hx-get="{% url 'gradebook:assignments' subject.pk %}"
-                                    hx-target="#assignments-container"
-                                    hx-swap="outerHTML"
-                                    onclick="document.getElementById('modal_assignments').showModal()">
-                                <i class="fa-solid fa-list-check text-primary"></i> Manage Assignments
-                            </button>
-                        </li>
-                        <li>
-                            <button class="min-h-[44px] touch-manipulation"
                                     hx-get="{% url 'gradebook:score_changes' class_obj.pk subject.pk %}"
                                     hx-target="#changes-container"
                                     onclick="document.getElementById('modal_changes').showModal()">
@@ -211,13 +202,15 @@
         {% else %}
         <div class="text-center py-8 text-base-content/40">
             <i class="fa-solid fa-clipboard text-4xl mb-3"></i>
-            <p>No assignments for this subject</p>
-            <button type="button"
-                onclick="document.getElementById('modal_assignments').showModal(); htmx.ajax('GET', '{% url "gradebook:assignments" subject.pk %}', {target: '#assignments-container', swap: 'outerHTML'});"
-                class="btn btn-primary mt-3 min-h-[44px] min-w-[44px] touch-manipulation">
-                <i class="fa-solid fa-plus"></i>
-                Add Assignments
-            </button>
+            <p>No assessments for this subject yet</p>
+            {% if editing_allowed %}
+            <a href="{% url 'gradebook:score_entry_form' class_obj.pk subject.pk %}"
+               hx-get="{% url 'gradebook:score_entry_form' class_obj.pk subject.pk %}"
+               hx-target="#score-form-container" hx-swap="outerHTML" hx-push-url="true"
+               class="btn btn-primary mt-3 min-h-[44px] touch-manipulation">
+                <i class="fa-solid fa-plus"></i> Add assessment
+            </a>
+            {% endif %}
         </div>
         {% endif %}
 
