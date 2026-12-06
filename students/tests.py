@@ -2297,3 +2297,25 @@ class PromotionStageTests(PromotionTestCase):
         self.assertContains(response, 'Invalid target class')
         enrollment.refresh_from_db()
         self.assertEqual(enrollment.status, Enrollment.Status.ACTIVE)
+
+
+class PromotionProgressLabelTests(PromotionTestCase):
+    """The class picker shows promoted classes as done, not as empty."""
+
+    def _labels(self):
+        response = self.client.get(reverse('students:promotion'))
+        return {label.split(' (')[0]: label for _, label in response.context['class_options']}
+
+    def test_labels_follow_progress(self):
+        first, first_enrollment = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        second, _ = self.create_student_with_enrollment('Kofi', 'STU-002', self.class_b1)
+        self.assertEqual(self._labels()['B1-A'], 'B1-A (2 students)')
+
+        first_enrollment.status = Enrollment.Status.PROMOTED
+        first_enrollment.save(update_fields=['status'])
+        self.assertEqual(self._labels()['B1-A'], 'B1-A (1 left, 1 done)')
+
+        Enrollment.objects.filter(student=second).update(status=Enrollment.Status.PROMOTED)
+        self.assertEqual(self._labels()['B1-A'], 'B1-A (all 2 done ✓)')
+
+        self.assertEqual(self._labels()['B2-A'], 'B2-A (no students) - Empty')

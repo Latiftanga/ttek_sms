@@ -126,6 +126,24 @@ def _active_students(class_obj, current_year):
     )
 
 
+PROCESSED_STATUSES = (
+    Enrollment.Status.PROMOTED,
+    Enrollment.Status.REPEATED,
+    Enrollment.Status.GRADUATED,
+)
+
+
+def _progress_label(left, done):
+    """How far a class's promotion has got, for the class picker."""
+    if left and done:
+        return f"{left} left, {done} done"
+    if left:
+        return f"{left} student{'s' if left != 1 else ''}"
+    if done:
+        return f"all {done} done ✓"
+    return "no students"
+
+
 def _find_natural_target(class_obj):
     """The next-level class with the same section (and programme), e.g. KG2-A -> B1-A."""
     return _target_classes(class_obj).filter(
@@ -153,16 +171,18 @@ def promotion(request):
 
     next_year = _next_year_after(current_year)
 
-    # Get active classes with enrolled student counts for current year
+    # Per class: students still to process this year, and those already
+    # promoted/repeated/graduated out of it (so a finished class reads as
+    # done, not as empty).
+    this_year = Q(enrollments__academic_year=current_year)
     classes = Class.objects.filter(is_active=True).annotate(
-        enrolled_count=Count(
-            'enrollments',
-            filter=Q(
-                enrollments__academic_year=current_year,
-                enrollments__status=Enrollment.Status.ACTIVE,
-                enrollments__student__status=Student.Status.ACTIVE,
-            )
-        )
+        enrolled_count=Count('enrollments', filter=this_year & Q(
+            enrollments__status=Enrollment.Status.ACTIVE,
+            enrollments__student__status=Student.Status.ACTIVE,
+        )),
+        processed_count=Count('enrollments', filter=this_year & Q(
+            enrollments__status__in=PROCESSED_STATUSES,
+        )),
     ).select_related('programme').order_by(
         'level_type', '-level_number', 'programme__name', 'section'
     )
@@ -171,11 +191,10 @@ def promotion(request):
     class_options = []
     levels = _active_levels()
     for c in classes:
-        count = c.enrolled_count
-        label = f"{c.name} ({count} student{'s' if count != 1 else ''})"
+        label = f"{c.name} ({_progress_label(c.enrolled_count, c.processed_count)})"
         if _is_final_level(c, levels):
             label += " - Final year"
-        if count == 0:
+        if not (c.enrolled_count or c.processed_count):
             label += " - Empty"
         url = reverse('students:promotion_detail', args=[c.pk])
         class_options.append((url, label))
@@ -239,11 +258,7 @@ def _render_promotion_detail(request, class_obj):
     processed_count = Enrollment.objects.filter(
         class_assigned=class_obj,
         academic_year=current_year,
-        status__in=[
-            Enrollment.Status.PROMOTED,
-            Enrollment.Status.REPEATED,
-            Enrollment.Status.GRADUATED,
-        ],
+        status__in=PROCESSED_STATUSES,
     ).count()
 
     # Get same-level classes for repeater target (include source class)
@@ -612,11 +627,7 @@ def promotion_revert(request, pk):
     processed_enrollments = Enrollment.objects.filter(
         class_assigned=class_obj,
         academic_year=current_year,
-        status__in=[
-            Enrollment.Status.PROMOTED,
-            Enrollment.Status.REPEATED,
-            Enrollment.Status.GRADUATED,
-        ],
+        status__in=PROCESSED_STATUSES,
     ).select_related('student')
 
     if not processed_enrollments.exists():
