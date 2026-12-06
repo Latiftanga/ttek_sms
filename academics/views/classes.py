@@ -19,7 +19,7 @@ from django.db.models import Count, Q, Sum
 from django.contrib import messages
 from django.core.paginator import Paginator
 
-from students.models import Student
+from students.models import Enrollment, Student
 
 from ..models import (
     Class, ClassSubject, AttendanceSession, AttendanceRecord,
@@ -242,7 +242,6 @@ def class_delete(request, pk):
 
     from finance.models import FeeStructure
     from gradebook.models import TermReport
-    from students.models import Enrollment
 
     cls = get_object_or_404(Class, pk=pk)
     class_name = cls.name
@@ -823,6 +822,9 @@ def class_student_enroll(request, pk):
                 for student in students_to_add:
                     student.current_class = class_obj
                     student.save(update_fields=['current_class', 'updated_at'])
+                    # A change of class moves their record for the year too,
+                    # or promotion would still list them in the old class.
+                    Enrollment.sync_with_current_class(student)
 
                     # Auto-enroll in class subjects
                     # SHS: core subjects only | Other levels: all subjects

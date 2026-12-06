@@ -602,6 +602,67 @@ class Enrollment(models.Model):
     def __str__(self):
         return f"{self.student.full_name} - {self.class_assigned.name} ({self.academic_year})"
 
+    @classmethod
+    def sync_with_current_class(cls, student):
+        """
+        Keep the student's live enrollment in the class they're actually in.
+
+        Promotion, report cards' history and the year switch all work from
+        enrollments, while class pages move students by ``current_class``;
+        a change of class (B2-A -> B2-B) must move the live enrollment too.
+        The live enrollment is the student's active one for the current
+        year, or for next year once they've been promoted or repeated.
+        Removing a student from a class (no current_class) leaves their
+        enrollment as it is: promotion then flags them as having no class.
+
+        Returns (enrollment, created); (None, False) when there's nothing to
+        sync (no current year or class, or this year already closed out).
+        """
+        from core.models import AcademicYear
+
+        current_year = AcademicYear.get_current()
+        new_class = student.current_class
+        if current_year is None or new_class is None:
+            return None, False
+
+        live = cls.objects.filter(
+            student=student,
+            status=cls.Status.ACTIVE,
+            academic_year__start_date__gte=current_year.start_date,
+        ).order_by('-academic_year__start_date').first()
+
+        if live is None:
+            if cls.objects.filter(student=student, academic_year=current_year).exists():
+                return None, False  # this year is closed out (promoted, graduated...)
+            return cls.objects.create(
+                student=student, academic_year=current_year, class_assigned=new_class,
+                class_name=new_class.name, status=cls.Status.ACTIVE,
+            ), True
+
+        if live.class_assigned_id != new_class.pk:
+            live.class_assigned = new_class
+            live.class_name = new_class.name
+            live.save(update_fields=['class_assigned', 'class_name', 'updated_at'])
+        return live, False
+
+
+# Students still at the school: they take part in promotion. Suspension is
+# temporary, so suspended students move up (or repeat) with their class.
+IN_SCHOOL_STATUSES = (Student.Status.ACTIVE, Student.Status.SUSPENDED)
+
+
+def unfinished_enrollments(academic_year):
+    """
+    Enrollments in ``academic_year`` still waiting to be promoted, repeated
+    or graduated, for students still at the school. The year can't be left
+    while any remain, or those students would be stranded in it.
+    """
+    return Enrollment.objects.filter(
+        academic_year=academic_year,
+        status=Enrollment.Status.ACTIVE,
+        student__status__in=IN_SCHOOL_STATUSES,
+    )
+
 
 class GuardianInvitation(models.Model):
     """

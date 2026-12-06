@@ -14,6 +14,19 @@
     </button>
 </div>
 {% endif %}
+{% if unplaced %}
+<!-- Recorded in this class for the year but no longer in it -->
+<div class="alert alert-warning shadow-sm mb-3 items-start">
+    <i class="fa-solid fa-user-clock mt-0.5"></i>
+    <div class="text-xs space-y-1">
+        <p class="font-bold text-sm">{{ unplaced|length }} student{{ unplaced|length|pluralize }} need{{ unplaced|length|pluralize:"s," }} a class</p>
+        <p>Recorded in {{ class.name }} for {{ current_year }}, but not in any class now. Put them in a class (or mark them Withdrawn or Transferred) so they can be promoted, repeated or graduated.</p>
+        <ul class="list-disc pl-4">
+            {% for s in unplaced %}<li><a class="link" href="{% url 'students:student_detail' s.pk %}">{{ s.full_name }}</a>{% if s.current_class %} (now in {{ s.current_class.name }}){% endif %}</li>{% endfor %}
+        </ul>
+    </div>
+</div>
+{% endif %}
 {% if not has_target and not is_final %}
 <!-- No target class warning -->
 <div class="alert alert-warning shadow-sm">

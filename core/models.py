@@ -208,6 +208,44 @@ class AcademicYear(models.Model):
                     'end_date': 'Academic year cannot span more than 2 years.'
                 })
 
+        if self.is_current:
+            reason = self.unfinished_promotion_reason()
+            if reason:
+                raise ValidationError({'is_current': reason})
+
+    def unfinished_promotion_reason(self):
+        """
+        Why this year can't become current yet, or ''. Moving on to a later
+        year while the current one still has students waiting to be promoted,
+        repeated or graduated would strand them there: promotion only works
+        on the current year. Switching back to an earlier year is allowed
+        (that's how stranded students get promoted).
+        """
+        from django.db.models import Count
+
+        from students.models import unfinished_enrollments
+
+        current = AcademicYear.objects.filter(is_current=True).exclude(pk=self.pk).first()
+        if current is None or not self.start_date or self.start_date <= current.start_date:
+            return ''
+        waiting = list(
+            unfinished_enrollments(current)
+            .values('class_assigned__name')
+            .annotate(n=Count('pk'))
+            .order_by('class_assigned__name')
+        )
+        if not waiting:
+            return ''
+        total = sum(row['n'] for row in waiting)
+        classes = ', '.join(f"{row['class_assigned__name']}: {row['n']}" for row in waiting[:8])
+        if len(waiting) > 8:
+            classes += f', and {len(waiting) - 8} more classes'
+        return (
+            f"{current} still has {total} student{'s' if total != 1 else ''} waiting to be "
+            f"promoted, repeated or graduated ({classes}). Finish them in Students → Promotion "
+            f"first, or they'll be left behind in {current}."
+        )
+
     def save(self, *args, **kwargs):
         self.full_clean()  # Run validation before saving
         with transaction.atomic():

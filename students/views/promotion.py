@@ -1,8 +1,9 @@
 import json
+import logging
 
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponse
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.urls import reverse
 from django.db.models import Count, Max, Q
 from django.contrib import messages
@@ -10,8 +11,13 @@ from django.utils.html import escape
 
 from academics.models import Class, ClassSubject, StudentSubjectEnrollment
 from core.models import AcademicYear, Term
-from students.models import Student, Enrollment
+from students.models import IN_SCHOOL_STATUSES, Enrollment, Student
 from .utils import admin_required, htmx_render
+
+logger = logging.getLogger(__name__)
+
+# What an admin can choose for each student on the promotion form.
+ACTIONS = ('promote', 'repeat', 'graduate', 'skip')
 
 
 # Highest level_number of each stage.
@@ -105,7 +111,7 @@ def _promotion_blockers(class_obj, current_year):
     if term.term_number < last_term:
         return [f'It\'s still {term.name}. Promote after the last term\'s report cards are done.']
 
-    students = _active_students(class_obj, current_year)
+    students = _students_to_process(class_obj, current_year)
     without_report = students.exclude(term_reports__term=term).count()
     if without_report:
         return [(
@@ -116,14 +122,33 @@ def _promotion_blockers(class_obj, current_year):
     return []
 
 
-def _active_students(class_obj, current_year):
-    """Students still to be processed in ``class_obj`` this year."""
-    return Student.objects.filter(
-        enrollments__class_assigned=class_obj,
-        enrollments__academic_year=current_year,
-        enrollments__status=Enrollment.Status.ACTIVE,
-        status=Student.Status.ACTIVE,
+def _waiting_enrollments(class_obj, current_year):
+    """This year's enrollments in ``class_obj`` still to be processed."""
+    return Enrollment.objects.filter(
+        class_assigned=class_obj,
+        academic_year=current_year,
+        status=Enrollment.Status.ACTIVE,
+        student__status__in=IN_SCHOOL_STATUSES,
     )
+
+
+def _students_to_process(class_obj, current_year):
+    """Students waiting in ``class_obj`` who are actually in it."""
+    return Student.objects.filter(
+        enrollments__in=_waiting_enrollments(class_obj, current_year),
+        current_class=class_obj,
+    )
+
+
+def _unplaced(class_obj, current_year):
+    """
+    Students recorded in ``class_obj`` this year who are no longer in it
+    (removed from it, or moved without their record following). They can't
+    be promoted from here until they're put in a class.
+    """
+    return Student.objects.filter(
+        enrollments__in=_waiting_enrollments(class_obj, current_year),
+    ).exclude(current_class=class_obj).select_related('current_class')
 
 
 PROCESSED_STATUSES = (
@@ -178,7 +203,7 @@ def promotion(request):
     classes = Class.objects.filter(is_active=True).annotate(
         enrolled_count=Count('enrollments', filter=this_year & Q(
             enrollments__status=Enrollment.Status.ACTIVE,
-            enrollments__student__status=Student.Status.ACTIVE,
+            enrollments__student__status__in=IN_SCHOOL_STATUSES,
         )),
         processed_count=Count('enrollments', filter=this_year & Q(
             enrollments__status__in=PROCESSED_STATUSES,
@@ -250,7 +275,8 @@ def _render_promotion_detail(request, class_obj):
         target_classes = _target_classes(class_obj).select_related('programme').order_by('name')
 
     # Get students with active enrollment in this class for current year
-    students = _active_students(class_obj, current_year).order_by('last_name', 'first_name')
+    students = _students_to_process(class_obj, current_year).order_by('last_name', 'first_name')
+    unplaced = list(_unplaced(class_obj, current_year).order_by('last_name', 'first_name'))
 
     # Students already promoted/repeated/graduated out of this class this
     # cycle - surfaced so an admin who mis-processed a class can revert it
@@ -289,6 +315,7 @@ def _render_promotion_detail(request, class_obj):
         'default_repeat_pk': str(class_obj.pk),
         'processed_count': processed_count,
         'blockers': _promotion_blockers(class_obj, current_year) if students else [],
+        'unplaced': unplaced,
     })
 
 
@@ -341,12 +368,7 @@ def promotion_process(request):
     # remain) would permanently strand students marked "skip" in an earlier
     # run - skip is meant to defer a student to a later pass, but the class
     # itself would never be submittable again to catch them.
-    has_remaining = Enrollment.objects.filter(
-        class_assigned=class_obj,
-        academic_year=current_year,
-        status=Enrollment.Status.ACTIVE,
-        student__status=Student.Status.ACTIVE,
-    ).exists()
+    has_remaining = _students_to_process(class_obj, current_year).exists()
     if not has_remaining:
         return _htmx_toast_or_redirect(
             request,
@@ -382,19 +404,18 @@ def promotion_process(request):
                 'repeat_target_id': request.POST.get(f'repeat_target_{student_id}'),
             }
 
-    # Get all enrolled students for this class in current year
-    enrollments = Enrollment.objects.filter(
-        class_assigned=class_obj,
-        academic_year=current_year,
-        status=Enrollment.Status.ACTIVE,
-        student__status=Student.Status.ACTIVE,
-    ).select_related('student')
+    # Locked for the rest of the request: a second submission of the same
+    # class (another tab, a double click) waits, then finds them processed.
+    enrollments = _waiting_enrollments(class_obj, current_year).select_related(
+        'student'
+    ).select_for_update(of=('self',)).order_by('pk')
 
     promoted_count = 0
     repeated_count = 0
     graduated_count = 0
     skipped_count = 0
     unseen_count = 0
+    unplaced_count = 0
     errors = []
 
     # Auto-enroll subjects are looked up once per destination class rather
@@ -413,6 +434,10 @@ def promotion_process(request):
         for enrollment in enrollments:
             student = enrollment.student
             sid = str(student.pk)
+            if student.current_class_id != class_obj.pk:
+                # Recorded here but taken out of the class: needs a class first.
+                unplaced_count += 1
+                continue
             action_data = student_actions.get(sid)
             if action_data is None:
                 # Not on the form the admin submitted (e.g. added to the class
@@ -421,8 +446,15 @@ def promotion_process(request):
                 continue
             action = action_data['action']
 
+            if action not in ACTIONS:
+                errors.append(f'{student.full_name}: unknown action "{action}", left in place')
+                continue
             if action == 'skip':
                 skipped_count += 1
+                continue
+            graduating = action == 'graduate' or (action == 'promote' and is_final)
+            if graduating and student.status == Student.Status.SUSPENDED:
+                errors.append(f'{student.full_name}: suspended - lift the suspension before graduating')
                 continue
 
             try:
@@ -550,8 +582,11 @@ def promotion_process(request):
                         )
 
                         promoted_count += 1
-            except Exception as e:
-                errors.append(f'{student.full_name}: {e}')
+            except IntegrityError:
+                errors.append(f'{student.full_name}: already has a class for {next_year}, left in place')
+            except Exception:
+                logger.exception('Promotion failed for student %s in class %s', student.pk, class_obj.pk)
+                errors.append(f'{student.full_name}: unexpected error, nothing changed for them')
 
     # Build summary parts
     parts = []
@@ -564,6 +599,8 @@ def promotion_process(request):
         parts.append(f'{graduated_count} graduated')
     if skipped_count:
         parts.append(f'{skipped_count} skipped')
+    if unplaced_count:
+        parts.append(f'{unplaced_count} with no class left in place (put them in a class first)')
     if unseen_count:
         parts.append(
             f'{unseen_count} not on your list left in place (added since you opened the page; '
@@ -628,7 +665,7 @@ def promotion_revert(request, pk):
         class_assigned=class_obj,
         academic_year=current_year,
         status__in=PROCESSED_STATUSES,
-    ).select_related('student')
+    ).select_related('student').order_by('pk')
 
     if not processed_enrollments.exists():
         return _htmx_toast_or_redirect(
@@ -640,8 +677,11 @@ def promotion_revert(request, pk):
     reverted_count = 0
     errors = []
 
+    from finance.models import Invoice
+
     with transaction.atomic():
-        for enrollment in processed_enrollments:
+        # Locked so two undos (or an undo racing a promotion) can't interleave.
+        for enrollment in processed_enrollments.select_for_update(of=('self',)):
             student = enrollment.student
             try:
                 # Per-student savepoint, mirroring promotion_process: one
@@ -680,10 +720,18 @@ def promotion_revert(request, pk):
                         # student since - otherwise deleting the follow-on
                         # enrollment would silently discard that history.
                         if (new_enrollment.status != Enrollment.Status.ACTIVE
-                                or student.status != Student.Status.ACTIVE
+                                or student.status not in IN_SCHOOL_STATUSES
                                 or student.current_class_id != new_enrollment.class_assigned_id):
                             errors.append(
                                 f'{student.full_name}: already moved on since promotion, skipped'
+                            )
+                            continue
+                        if Invoice.objects.filter(
+                            student=student, academic_year=new_enrollment.academic_year,
+                        ).exists():
+                            errors.append(
+                                f'{student.full_name}: already billed for {new_enrollment.academic_year} '
+                                f'in {new_enrollment.class_assigned.name}, skipped'
                             )
                             continue
 
@@ -712,8 +760,9 @@ def promotion_revert(request, pk):
                         ).update(is_active=True)
 
                     reverted_count += 1
-            except Exception as e:
-                errors.append(f'{student.full_name}: {e}')
+            except Exception:
+                logger.exception('Promotion undo failed for student %s in class %s', student.pk, class_obj.pk)
+                errors.append(f'{student.full_name}: unexpected error, nothing changed for them')
 
     summary = f'{class_obj.name}: {reverted_count} student{"s" if reverted_count != 1 else ""} moved back into {class_obj.name}.'
     toast_type = 'warning' if errors else 'success'

@@ -1,4 +1,5 @@
 import html
+import json
 import logging
 from decimal import Decimal
 from django.conf import settings
@@ -2350,6 +2351,15 @@ def academic_year_set_current(request, pk):
 
     academic_year = get_object_or_404(AcademicYear, pk=pk)
     academic_year.is_current = True
+    reason = academic_year.unfinished_promotion_reason()
+    if reason:
+        message = f"Can't make {academic_year} current yet: {reason}"
+        if request.htmx:
+            response = HttpResponse(status=204)
+            response['HX-Trigger'] = json.dumps({'showToast': {'message': message, 'type': 'error'}})
+            return response
+        messages.error(request, message)
+        return redirect('core:settings')
     academic_year.save()
 
     # Trigger full page refresh so navbar updates
@@ -4182,7 +4192,7 @@ def class_students(request, class_id):
 def enroll_student(request, class_id):
     """Enroll a student into a class (form teacher only)."""
     from academics.models import Class, StudentSubjectEnrollment
-    from students.models import Student
+    from students.models import Enrollment, Student
 
     user = request.user
 
@@ -4210,9 +4220,10 @@ def enroll_student(request, class_id):
     if student.current_class:
         return HttpResponse(f'<div class="alert alert-warning">Student is already in {student.current_class.name}.</div>', status=400)
 
-    # Enroll student in the class
+    # Enroll student in the class, and move their record for the year with them
     student.current_class = class_obj
     student.save(update_fields=['current_class', 'updated_at'])
+    Enrollment.sync_with_current_class(student)
 
     # Auto-enroll in core subjects
     StudentSubjectEnrollment.enroll_student_in_core_subjects(student, class_obj, enrolled_by=teacher)

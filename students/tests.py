@@ -2362,3 +2362,221 @@ class FormatAgeTests(TestCase):
     def test_whole_year_age_unchanged(self):
         student = Student(date_of_birth=date(date.today().year - 10, 1, 1))  # 1 Jan has always passed
         self.assertEqual(student.age, 10)
+
+
+class PromotionIntegrityTests(PromotionTestCase):
+    """Promotion works from records that always match the class a student is in."""
+
+    def _post(self, data, source=None):
+        source = source or self.class_b1
+        return self.client.post(reverse('students:promotion_process'), {
+            'class_id': str(source.pk),
+            'next_year': str(self.next_year.pk),
+            'target_class_id': str(self.class_b2.pk),
+            **data,
+        }, HTTP_HX_REQUEST='true')
+
+    def _detail(self, cls):
+        return self.client.get(reverse('students:promotion_detail', args=[cls.pk]), HTTP_HX_REQUEST='true')
+
+    def test_change_of_class_moves_the_record_for_the_year(self):
+        b1_b = Class.objects.create(level_type=Class.LevelType.BASIC, level_number=1, section='B', is_active=True)
+        student, enrollment = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+
+        # On class pages a change of class is: remove from B1-A, add to B1-B.
+        self.client.post(reverse('academics:class_student_remove', args=[self.class_b1.pk, student.pk]),
+                         HTTP_HX_REQUEST='true')
+        self.client.post(reverse('academics:class_student_enroll', args=[b1_b.pk]),
+                         {'students': [student.pk]}, HTTP_HX_REQUEST='true')
+
+        enrollment.refresh_from_db()
+        self.assertEqual(enrollment.class_assigned, b1_b)
+        self.assertEqual(enrollment.academic_year, self.current_year)
+        self.assertEqual(Enrollment.objects.filter(student=student).count(), 1)
+        self.assertContains(self._detail(b1_b), 'Ama')
+        self.assertNotContains(self._detail(self.class_b1), 'Ama')
+
+    def test_form_teacher_change_of_class_moves_the_record_too(self):
+        b1_b = Class.objects.create(level_type=Class.LevelType.BASIC, level_number=1, section='B', is_active=True)
+        self.teacher.user = User.objects.create_user(email='form@school.com', password='testpass123', is_teacher=True)
+        self.teacher.save(update_fields=['user'])
+        Class.objects.filter(pk__in=[self.class_b1.pk, b1_b.pk]).update(class_teacher=self.teacher)
+        student, enrollment = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        teacher = TenantClient(self.tenant)
+        teacher.login(email='form@school.com', password='testpass123')
+
+        teacher.post(reverse('core:remove_student', args=[self.class_b1.pk, student.pk]), HTTP_HX_REQUEST='true')
+        teacher.post(reverse('core:enroll_student', args=[b1_b.pk]), {'student_id': student.pk}, HTTP_HX_REQUEST='true')
+
+        student.refresh_from_db()
+        enrollment.refresh_from_db()
+        self.assertEqual(student.current_class, b1_b)
+        self.assertEqual(enrollment.class_assigned, b1_b)
+
+    def test_student_removed_from_class_is_flagged_and_left_in_place(self):
+        student, enrollment = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        other, _ = self.create_student_with_enrollment('Kofi', 'STU-002', self.class_b1)
+
+        self.client.post(reverse('academics:class_student_remove', args=[self.class_b1.pk, student.pk]),
+                         HTTP_HX_REQUEST='true')
+
+        self.assertContains(self._detail(self.class_b1), '1 student needs a class')
+        response = self._post({f'action_{student.pk}': 'promote', f'action_{other.pk}': 'promote'})
+        self.assertContains(response, '1 with no class left in place')
+        enrollment.refresh_from_db()
+        student.refresh_from_db()
+        self.assertEqual(enrollment.status, Enrollment.Status.ACTIVE)
+        self.assertIsNone(student.current_class)
+
+    def test_unknown_action_moves_nobody(self):
+        student, enrollment = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+
+        response = self._post({f'action_{student.pk}': 'demote'})
+
+        self.assertContains(response, 'unknown action')
+        enrollment.refresh_from_db()
+        self.assertEqual(enrollment.status, Enrollment.Status.ACTIVE)
+
+    def test_suspended_students_move_up_but_cannot_graduate(self):
+        student, enrollment = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        Student.objects.filter(pk=student.pk).update(status=Student.Status.SUSPENDED)
+
+        self._post({f'action_{student.pk}': 'promote'})
+
+        student.refresh_from_db()
+        self.assertEqual(student.current_class, self.class_b2)
+        self.assertEqual(student.status, Student.Status.SUSPENDED)
+
+        leaver, leaver_enrollment = self.create_student_with_enrollment('Kofi', 'STU-002', self.class_shs3)
+        Student.objects.filter(pk=leaver.pk).update(status=Student.Status.SUSPENDED)
+        response = self.client.post(reverse('students:promotion_process'), {
+            'class_id': str(self.class_shs3.pk), 'next_year': str(self.next_year.pk),
+            f'action_{leaver.pk}': 'graduate',
+        }, HTTP_HX_REQUEST='true')
+        self.assertContains(response, 'lift the suspension')
+        leaver_enrollment.refresh_from_db()
+        self.assertEqual(leaver_enrollment.status, Enrollment.Status.ACTIVE)
+
+    def test_existing_next_year_record_gives_a_clear_message(self):
+        student, enrollment = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        Enrollment.objects.create(student=student, academic_year=self.next_year, class_assigned=self.class_b2)
+
+        response = self._post({f'action_{student.pk}': 'promote'})
+
+        self.assertContains(response, f'already has a class for {self.next_year}')
+        self.assertNotContains(response, 'duplicate key')
+        enrollment.refresh_from_db()
+        self.assertEqual(enrollment.status, Enrollment.Status.ACTIVE)
+
+    def test_undo_refuses_students_already_billed_for_next_year(self):
+        from decimal import Decimal
+
+        from core.models import Term
+        from finance.models import Invoice
+
+        student, enrollment = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        self._post({f'action_{student.pk}': 'promote'})
+        term = Term.objects.create(academic_year=self.next_year, name='First Term', term_number=1,
+                                   start_date=date(2025, 9, 1), end_date=date(2025, 12, 15))
+        Invoice.objects.create(student=student, academic_year=self.next_year, term=term,
+                               due_date=date(2025, 10, 1), total_amount=Decimal('100'))
+
+        response = self.client.post(reverse('students:promotion_revert', args=[self.class_b1.pk]),
+                                    HTTP_HX_REQUEST='true')
+
+        self.assertIn('already billed', json.loads(response['HX-Trigger'])['showToast']['message'])
+        student.refresh_from_db()
+        self.assertEqual(student.current_class, self.class_b2)
+
+
+class YearSwitchTests(PromotionTestCase):
+    """A later year can't become current while students are still waiting in this one."""
+
+    def _set_current(self, year):
+        return self.client.post(reverse('core:academic_year_set_current', args=[year.pk]), HTTP_HX_REQUEST='true')
+
+    def test_refused_while_students_wait_then_allowed(self):
+        student, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+
+        response = self._set_current(self.next_year)
+
+        message = json.loads(response['HX-Trigger'])['showToast']['message']
+        self.assertIn('1 student waiting', message)
+        self.assertIn('B1-A: 1', message)
+        self.next_year.refresh_from_db()
+        self.assertFalse(self.next_year.is_current)
+
+        self.client.post(reverse('students:promotion_process'), {
+            'class_id': str(self.class_b1.pk), 'next_year': str(self.next_year.pk),
+            'target_class_id': str(self.class_b2.pk), f'action_{student.pk}': 'promote',
+        }, HTTP_HX_REQUEST='true')
+        self._set_current(self.next_year)
+        self.next_year.refresh_from_db()
+        self.assertTrue(self.next_year.is_current)
+
+    def test_withdrawn_students_do_not_hold_the_year(self):
+        student, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        Student.objects.filter(pk=student.pk).update(status=Student.Status.WITHDRAWN)
+
+        self._set_current(self.next_year)
+
+        self.next_year.refresh_from_db()
+        self.assertTrue(self.next_year.is_current)
+
+    def test_switching_back_is_allowed(self):
+        AcademicYear.objects.filter(pk=self.next_year.pk).update(is_current=True)
+        AcademicYear.objects.filter(pk=self.current_year.pk).update(is_current=False)
+        Enrollment.objects.create(
+            student=self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)[0],
+            academic_year=self.next_year, class_assigned=self.class_b1,
+        )
+
+        self._set_current(self.current_year)
+
+        self.current_year.refresh_from_db()
+        self.assertTrue(self.current_year.is_current)
+
+    def test_year_form_refuses_too(self):
+        from django.core.exceptions import ValidationError
+
+        self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        self.next_year.is_current = True
+
+        with self.assertRaises(ValidationError) as caught:
+            self.next_year.save()
+        self.assertIn('is_current', caught.exception.message_dict)
+
+
+class CheckEnrollmentsCommandTests(PromotionTestCase):
+    """The data check finds every kind of mismatch and fixes only the clear ones."""
+
+    def _run(self, *args):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        out = StringIO()
+        call_command('check_enrollments', '--schema', self.tenant.schema_name, *args, stdout=out)
+        return out.getvalue()
+
+    def test_reports_then_fixes(self):
+        b1_b = Class.objects.create(level_type=Class.LevelType.BASIC, level_number=1, section='B', is_active=True)
+        moved, moved_record = self.create_student_with_enrollment('Moved', 'STU-001', self.class_b1)
+        Student.objects.filter(pk=moved.pk).update(current_class=b1_b)  # the old class-page bug
+        removed, _ = self.create_student_with_enrollment('Removed', 'STU-002', self.class_b1)
+        Student.objects.filter(pk=removed.pk).update(current_class=None)
+        missing, _ = self.create_student_with_enrollment('Missing', 'STU-003', self.class_b1)
+        Enrollment.objects.filter(student=missing).delete()
+
+        report = self._run()
+        self.assertIn('Moved Test: record says B1-A, in B1-B', report)
+        self.assertIn('Missing Test: in B1-A', report)
+        self.assertIn('Removed Test: last in B1-A', report)
+        moved_record.refresh_from_db()
+        self.assertEqual(moved_record.class_assigned, self.class_b1)  # read-only without --fix
+
+        self.assertIn('Fixed 2 record(s)', self._run('--fix'))
+        moved_record.refresh_from_db()
+        self.assertEqual(moved_record.class_assigned, b1_b)
+        self.assertTrue(Enrollment.objects.filter(student=missing, academic_year=self.current_year).exists())
+        self.assertIn('Removed Test', self._run())
