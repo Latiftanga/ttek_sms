@@ -2219,6 +2219,27 @@ class PastTermGradebookTests(PastTermTestCase):
         self.assertFalse(SubjectTermGrade.objects.filter(student=self.esi, term=self.past_term).exists())
 
 
+class LockingPastTermSendsNothingTests(PastTermTestCase):
+    def test_locking_an_earlier_term_does_not_auto_send_reports(self):
+        from unittest.mock import patch
+
+        from core.models import SchoolSettings
+
+        settings_obj = SchoolSettings.load()
+        settings_obj.auto_distribute_on_lock = True
+        settings_obj.save()
+        TermReport.objects.create(student=self.esi, term=self.term, out_of=1)
+        self._login(self.admin)
+        with patch('gradebook.tasks.distribute_bulk_reports.delay') as send:
+            self.client.post(reverse('gradebook:toggle_lock', args=[self.past_term.pk]), HTTP_HX_REQUEST='true')
+            self.past_term.refresh_from_db()
+            self.assertTrue(self.past_term.grades_locked)
+            send.assert_not_called()
+
+            self.client.post(reverse('gradebook:toggle_lock', args=[self.term.pk]), HTTP_HX_REQUEST='true')
+            send.assert_called()
+
+
 class PastTermTeacherPortalTests(PastTermTestCase):
     """The teacher's own pages (My Grading, enter scores, import) follow the same rules."""
 

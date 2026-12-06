@@ -684,11 +684,13 @@ def toggle_grade_lock(request, term_id):
         term.lock_grades(request.user)
         message = f"Grades locked for {term.name}"
 
-        # Auto-distribute reports if enabled
+        # Auto-distribute reports if enabled. Only for the current term: the
+        # distribution task sends current-term reports, so locking an earlier
+        # term (e.g. after catch-up) must not email parents anything.
         try:
             from core.models import SchoolSettings
             settings_obj = SchoolSettings.load()
-            if settings_obj.auto_distribute_on_lock:
+            if settings_obj.auto_distribute_on_lock and term.is_current:
                 from gradebook.tasks import distribute_bulk_reports
                 tenant_schema = connection.tenant.schema_name
                 classes = Class.objects.filter(
