@@ -38,11 +38,14 @@ class UserManager(BaseUserManager):
         """
         Base method for creating a generic user.
 
-        Student accounts may have no email: students sign in with their
-        admission number (see accounts.backends.IdentifierBackend).
+        An email is optional when the person can sign in another way: a
+        student with their admission number, anyone else with their phone
+        number (see accounts.backends.IdentifierBackend).
         """
-        if not (email or '').strip() and not extra_fields.get('is_student'):
-            raise ValueError(_('The Email must be set'))
+        if not (email or '').strip() and not (
+            extra_fields.get('is_student') or normalize_login_phone(extra_fields.get('phone'))
+        ):
+            raise ValueError(_('An email or phone number must be set'))
         email = self.normalize_email(email) or None
         user = self.model(email=email, **extra_fields)
         user.set_password(password)
@@ -149,7 +152,7 @@ class User(AbstractUser):
     
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     username = None
-    # Optional for students, who sign in with their admission number.
+    # Optional: students sign in with their admission number, others by phone.
     email = models.EmailField(_('email address'), unique=True, null=True, blank=True)
 
     # --- SCHOOL ROLES (Tenant-specific only) ---

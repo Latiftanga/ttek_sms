@@ -1,0 +1,93 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>Login slips - {{ school.name }}</title>
+    <link rel="stylesheet" href="{% static 'fontawesome/css/all.min.css' %}">
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; color: #111; background: #f3f4f6; }
+        .toolbar { position: sticky; top: 0; background: #fff; border-bottom: 1px solid #e5e7eb; padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; z-index: 1; }
+        .toolbar h1 { font-size: 16px; margin: 0; flex: 1; }
+        .toolbar button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 0; background: #4f46e5; color: #fff; cursor: pointer; }
+        .notice { margin: 12px 16px; padding: 10px 12px; border-radius: 8px; font-size: 13px; }
+        .notice.warn { background: #fef3c7; color: #92400e; }
+        .notice.skip { background: #fee2e2; color: #991b1b; }
+        .notice ul { margin: 6px 0 0; padding-left: 18px; }
+        .sheet { display: grid; grid-template-columns: 1fr 1fr; gap: 0; padding: 16px; max-width: 210mm; margin: 0 auto; }
+        .slip { background: #fff; border: 1px dashed #9ca3af; padding: 10px 12px; display: flex; gap: 10px; break-inside: avoid; page-break-inside: avoid; min-height: 52mm; }
+        .slip .body { flex: 1; min-width: 0; font-size: 12px; line-height: 1.45; }
+        .slip .school { font-weight: 700; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; color: #4f46e5; }
+        .slip .name { font-weight: 700; font-size: 14px; margin: 2px 0 0; }
+        .slip .detail { color: #6b7280; font-size: 11px; margin-bottom: 6px; }
+        .slip .row { display: flex; gap: 6px; }
+        .slip .label { color: #6b7280; min-width: 74px; }
+        .slip .value { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 700; font-size: 13px; word-break: break-all; }
+        .slip .note { color: #6b7280; font-size: 10px; margin-top: 6px; }
+        .slip .qr { width: 22mm; text-align: center; font-size: 9px; color: #6b7280; }
+        .slip .qr img { width: 22mm; height: 22mm; display: block; }
+        .slip .inactive { color: #b91c1c; font-size: 10px; font-weight: 700; }
+        @media print {
+            body { background: #fff; }
+            .no-print { display: none !important; }
+            .sheet { padding: 0; max-width: none; }
+            @page { size: A4; margin: 10mm; }
+        }
+    </style>
+</head>
+<body>
+    <div class="toolbar no-print">
+        <h1>
+            {{ batch.slips|length }} login slip{{ batch.slips|length|pluralize }} · {{ kind.label }}
+            {% if batch.created or batch.reset %}
+            <small style="font-weight:400;color:#6b7280">({{ batch.created }} new account{{ batch.created|pluralize }}, {{ batch.reset }} password{{ batch.reset|pluralize }} reset)</small>
+            {% endif %}
+        </h1>
+        {% if batch.slips %}<button type="button" onclick="window.print()"><i class="fa-solid fa-print"></i> Print / Save as PDF</button>{% endif %}
+    </div>
+
+    {% if batch.slips %}
+    <div class="notice warn no-print">
+        <strong>Print or save these now.</strong> The passwords are shown only on this page and can't be looked up later.
+        If a slip is lost, print a new one: that resets the password again. Cut along the dashed lines.
+    </div>
+    {% endif %}
+
+    {% if batch.skipped %}
+    <div class="notice skip no-print">
+        <strong>{{ batch.skipped|length }} skipped:</strong>
+        <ul>{% for name, reason in batch.skipped %}<li>{{ name }}: {{ reason }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+
+    {% if not batch.slips and not batch.skipped %}
+    <div class="notice warn no-print">Nobody was selected. Close this tab and tick the people you want slips for.</div>
+    {% endif %}
+
+    <div class="sheet">
+        {% for slip in batch.slips %}
+        {% with h=slip.handover %}
+        <div class="slip">
+            <div class="body">
+                <div class="school">{{ h.school_name }}</div>
+                <div class="name">{{ h.name }}</div>
+                <div class="detail">{{ slip.detail }}</div>
+                <div class="row"><span class="label">Go to</span><span class="value" style="font-size:11px">{{ login_url }}</span></div>
+                <div class="row"><span class="label">Login</span><span class="value">{{ h.login_id }}</span></div>
+                {% if h.also_login %}<div class="row"><span class="label"></span><span style="font-size:10px;color:#6b7280">or {{ h.also_login }}</span></div>{% endif %}
+                <div class="row"><span class="label">Password</span><span class="value">{{ h.temp_password }}</span></div>
+                <div class="note">Temporary password: you'll choose your own when you first sign in. Keep this slip private.</div>
+                {% if not slip.active %}<div class="inactive no-print">Account is deactivated: activate it before handing this out.</div>{% endif %}
+            </div>
+            <div class="qr">
+                <img src="{{ login_qr }}" alt="QR code for the sign-in page">
+                Scan to sign in
+            </div>
+        </div>
+        {% endwith %}
+        {% endfor %}
+    </div>
+</body>
+</html>

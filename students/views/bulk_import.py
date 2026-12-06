@@ -11,7 +11,7 @@ import pandas as pd
 
 from accounts.models import User
 from academics.models import Class, ClassSubject, StudentSubjectEnrollment
-from accounts.services import generate_temp_password
+from accounts.services import generate_temp_password, password_handover, queue_handover_email
 from core.models import AcademicYear
 from gradebook.utils import get_school_context
 from students.models import Student, Enrollment, Guardian, StudentGuardian, House
@@ -497,11 +497,8 @@ def bulk_import_confirm(request):
                     if enrollments_to_create:
                         Enrollment.objects.bulk_create(enrollments_to_create)
 
-                # Create user accounts for students with emails. Credentials are
-                # emailed after this transaction commits (see below) instead of
-                # being discarded - previously the temp password was generated
-                # and set on the account but never surfaced anywhere, silently
-                # locking the student out since nobody knew the password.
+                # Create user accounts for students with emails; their login
+                # details are queued by email below.
                 if student_account_data:
                     for idx, email, first_name, last_name in student_account_data:
                         if idx < len(created_students):
@@ -554,16 +551,14 @@ def bulk_import_confirm(request):
             errors.append(f"Error during bulk creation: {str(e)}")
             pending_credentials = []  # nothing committed - don't email credentials for a rolled-back batch
 
-    # Email login credentials synchronously so that anything which fails to send
-    # can be surfaced here with its temp password, letting the admin share it
-    # manually instead of the account being silently unusable. (Single-account
-    # flows queue their email instead, because they always show the password.)
-    undelivered_credentials = []
-    if pending_credentials:
-        from .students import send_student_credentials
-        for student, user, temp_password in pending_credentials:
-            if not send_student_credentials(user, temp_password, student):
-                undelivered_credentials.append((student, user.email, temp_password))
+    # Queue the login details by email. Each student's page shows whether it
+    # went out, and Users & Access prints login slips for anyone it misses.
+    for student, user, temp_password in pending_credentials:
+        handover = password_handover(
+            request, user, temp_password, name=student.full_name, phone=student.phone,
+            login_id=student.admission_number,
+        )
+        queue_handover_email(handover, user.email, created_by=request.user)
 
     # Clear session
     cache_key = request.session.pop('bulk_import_cache_key', '')
@@ -575,21 +570,16 @@ def bulk_import_confirm(request):
     else:
         msg = f"{created_count} student(s) imported successfully."
         if accounts_created:
-            msg += f" {accounts_created} user account(s) created."
+            msg += (
+                f" {accounts_created} user account(s) created and their login details emailed."
+                " To give students without email a login, print slips from Users & Access."
+            )
         messages.success(request, msg)
 
     if skipped_rows:
         messages.warning(
             request,
             f"{len(skipped_rows)} row(s) were skipped: {'; '.join(skipped_rows[:10])}"
-        )
-
-    if undelivered_credentials:
-        lines = [f"{s.full_name} ({email}): {pwd}" for s, email, pwd in undelivered_credentials]
-        messages.warning(
-            request,
-            "Could not email login credentials for the following account(s) - "
-            "share these temporary passwords manually: " + '; '.join(lines)
         )
 
     if request.htmx:

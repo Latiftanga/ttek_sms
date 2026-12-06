@@ -705,48 +705,31 @@ class BulkImportConfirmViewTests(BulkImportTestCase):
         warnings = [str(m) for m in get_messages(response.wsgi_request)]
         self.assertTrue(any('no longer exists' in m for m in warnings))
 
-    def test_bulk_import_confirm_emails_credentials(self):
-        """Test bulk-created accounts have their login credentials emailed."""
+    def test_bulk_import_confirm_queues_login_emails(self):
+        """Bulk-created accounts get their login details through the logged email queue."""
+        from django.core import mail
+
+        from accounts.testing import sending_account_emails
+        from communications.models import EmailMessage
+
         data = self.get_valid_student_data()
         data['student_email'] = ['john.doe@school.com', '']
         file = self.create_csv_file(data)
         self.client.post(reverse('students:bulk_import'), {'file': file})
 
-        with patch(
-            'students.views.students.send_student_credentials', return_value=True
-        ) as mock_send:
+        with sending_account_emails(self):
             response = self.client.post(reverse('students:bulk_import_confirm'))
 
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(mock_send.call_count, 1)
-
         john = Student.objects.get(first_name='John')
-        self.assertIsNotNone(john.user)
         self.assertEqual(john.user.email, 'john.doe@school.com')
         self.assertTrue(john.user.must_change_password)
 
-        warnings = [str(m) for m in get_messages(response.wsgi_request)]
-        self.assertFalse(any('share these temporary passwords manually' in m for m in warnings))
-
-    def test_bulk_import_confirm_surfaces_undelivered_credentials(self):
-        """
-        Test that when the credentials email fails to send, the temp password
-        is surfaced in a message instead of being silently discarded (which
-        would otherwise leave the account permanently unusable).
-        """
-        data = self.get_valid_student_data()
-        data['student_email'] = ['john.doe@school.com', '']
-        file = self.create_csv_file(data)
-        self.client.post(reverse('students:bulk_import'), {'file': file})
-
-        with patch('students.views.students.send_student_credentials', return_value=False):
-            response = self.client.post(reverse('students:bulk_import_confirm'))
-
-        self.assertEqual(response.status_code, 302)
-        warnings = [str(m) for m in get_messages(response.wsgi_request)]
-        self.assertTrue(
-            any('share these temporary passwords manually' in m and 'John' in m for m in warnings)
-        )
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn(john.admission_number, mail.outbox[0].body)
+        record = EmailMessage.objects.get(recipient_email='john.doe@school.com')
+        self.assertEqual(record.status, EmailMessage.Status.SENT)
+        self.assertIn('[hidden]', record.message)
 
 
 class BulkImportTemplateViewTests(BulkImportTestCase):

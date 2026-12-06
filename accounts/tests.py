@@ -965,9 +965,14 @@ class OptionalEmailTests(TenantTestCase):
         self.assertIsNone(first.email)
         self.assertIsNone(second.email)
 
-    def test_other_accounts_still_need_an_email(self):
+    def test_other_accounts_need_an_email_or_phone(self):
         with self.assertRaises(ValueError):
             User.objects.create_user(email='', password='x', is_teacher=True)
+        with self.assertRaises(ValueError):
+            User.objects.create_user(email='', password='x', is_parent=True, phone='12')
+
+        parent = User.objects.create_user(email='', password='x', is_parent=True, phone='0241234567')
+        self.assertEqual(parent.login_id, '024 123 4567')
 
     def test_login_id_falls_back_to_admission_number_then_phone(self):
         student_user = User.objects.create_user(email=None, password='x', is_student=True)
@@ -1007,3 +1012,193 @@ class OptionalEmailTests(TenantTestCase):
         bad = client.post(reverse('students:student_create_account', args=[self._student('STU-2024-203').pk]),
                           {'email': 'not-an-email'})
         self.assertContains(bad, 'Enter a valid email address')
+
+
+class UsersAccessTests(TenantTestCase):
+    """The Users & Access page shows who can sign in and hands out access in bulk."""
+
+    def setUp(self):
+        from datetime import date
+
+        from django_tenants.test.client import TenantClient
+
+        from academics.models import Class
+        from students.models import Guardian, Student
+        from teachers.models import Teacher
+
+        self.client = TenantClient(self.tenant)
+        self.admin = User.objects.create_user(email='admin@school.com', password='adminpass123', is_school_admin=True)
+        self.client.login(email='admin@school.com', password='adminpass123')
+
+        self.form1 = Class.objects.create(level_type=Class.LevelType.BASIC, level_number=1, section='A')
+        self.form2 = Class.objects.create(level_type=Class.LevelType.BASIC, level_number=2, section='A')
+
+        def student(n, cls, user=None):
+            return Student.objects.create(
+                first_name=f'Kwame{n}', last_name='Boateng', date_of_birth=date(2010, 1, 1), gender='M',
+                admission_number=f'STU-{n}', admission_date=date(2024, 1, 1), current_class=cls, user=user,
+            )
+
+        self.no_account = student(1, self.form1)
+        self.never = student(2, self.form1, User.objects.create_user(email=None, password='x', is_student=True))
+        active_user = User.objects.create_user(email=None, password='x', is_student=True)
+        User.objects.filter(pk=active_user.pk).update(last_login='2026-01-01T00:00Z')
+        self.active = student(3, self.form1, active_user)
+        self.other_class = student(4, self.form2)
+
+        self.teacher = Teacher.objects.create(
+            first_name='Ama', last_name='Mensah', date_of_birth=date(1990, 6, 15), gender='F',
+            staff_id='TCH-500', phone_number='0241234567',
+        )
+        self.guardian = Guardian.objects.create(full_name='Yaw Asante', phone_number='0201112222')
+
+    def _people(self, kind, **filters):
+        from accounts.access import KINDS, people
+        return people(KINDS[kind], **filters)
+
+    def test_status_of_each_student(self):
+        statuses = {s.admission_number: s.access_status for s in self._people('students')}
+
+        self.assertEqual(statuses, {'STU-1': 'none', 'STU-2': 'never', 'STU-3': 'active', 'STU-4': 'none'})
+
+    def test_invited_and_deactivated_teachers(self):
+        from teachers.models import TeacherInvitation
+
+        TeacherInvitation.create_for_teacher(teacher=self.teacher, email='ama@school.com', created_by=self.admin)
+        self.assertEqual(self._people('teachers').get().access_status, 'invited')
+
+        self.teacher.user = User.objects.create_user(email='ama@school.com', password='x', is_active=False)
+        self.teacher.save()
+        self.assertEqual(self._people('teachers').get().access_status, 'deactivated')
+
+    def test_filters_and_counts(self):
+        from accounts.access import KINDS, status_counts
+
+        self.assertEqual([s.admission_number for s in self._people('students', class_id=self.form1.pk, status='none')], ['STU-1'])
+        counts = status_counts(KINDS['students'], class_id=self.form1.pk)
+        self.assertEqual((counts['none'], counts['never'], counts['active']), (1, 1, 1))
+
+    def test_page_renders_each_kind(self):
+        from django.urls import reverse
+
+        for kind in ('students', 'teachers', 'guardians'):
+            response = self.client.get(reverse('accounts:users_access'), {'kind': kind})
+            self.assertEqual(response.status_code, 200, kind)
+        self.assertContains(self.client.get(reverse('accounts:users_access'), {'kind': 'students'}), 'Kwame1 Boateng')
+        self.assertEqual(self.client.get(reverse('accounts:users_access'), {'kind': 'nope'}).status_code, 404)
+
+    def test_only_admins_can_use_it(self):
+        from django.urls import reverse
+        from django_tenants.test.client import TenantClient
+
+        User.objects.create_user(email='t@school.com', password='pass-12345', is_teacher=True)
+        client = TenantClient(self.tenant)
+        client.login(email='t@school.com', password='pass-12345')
+
+        self.assertEqual(client.get(reverse('accounts:users_access')).status_code, 302)
+        response = client.post(reverse('accounts:users_access_slips', args=['students']), {'ids': [self.no_account.pk]})
+        self.assertEqual(response.status_code, 302)
+        self.no_account.refresh_from_db()
+        self.assertIsNone(self.no_account.user)
+
+    def test_slips_create_missing_accounts_and_reset_existing(self):
+        from django.urls import reverse
+
+        response = self.client.post(
+            reverse('accounts:users_access_slips', args=['students']),
+            {'ids': [self.no_account.pk, self.never.pk]},
+        )
+
+        self.assertEqual(response['Cache-Control'], 'no-store')
+        slips = response.context['batch'].slips
+        self.assertEqual(len(slips), 2)
+        self.assertEqual((response.context['batch'].created, response.context['batch'].reset), (1, 1))
+        for slip in slips:
+            self.assertContains(response, slip.handover.temp_password)
+
+        self.no_account.refresh_from_db()
+        self.never.refresh_from_db()
+        by_login = {s.handover.login_id: s.handover.temp_password for s in slips}
+        for student in (self.no_account, self.never):
+            self.assertTrue(student.user.check_password(by_login[student.admission_number]))
+            self.assertTrue(student.user.must_change_password)
+        self.assertIsNone(self.no_account.user.email)
+        self.assertEqual(response.context['login_qr'][:22], 'data:image/png;base64,')
+
+    def test_slips_for_teachers_and_guardians_without_email_use_their_phone(self):
+        from django.urls import reverse
+
+        from accounts.backends import IdentifierBackend
+
+        for kind, person in (('teachers', self.teacher), ('guardians', self.guardian)):
+            response = self.client.post(reverse('accounts:users_access_slips', args=[kind]), {'ids': [person.pk]})
+            slip = response.context['batch'].slips[0]
+
+            person.refresh_from_db()
+            self.assertIsNone(person.user.email)
+            self.assertEqual(slip.handover.login_id, person.user.login_id)
+            self.assertEqual(
+                IdentifierBackend().authenticate(None, username=person.phone_number, password=slip.handover.temp_password),
+                person.user,
+            )
+        self.assertTrue(self.teacher.user.is_teacher)
+        self.assertTrue(self.guardian.user.is_parent)
+
+    def test_slips_skip_clashes_and_own_account(self):
+        from django.urls import reverse
+
+        User.objects.create_user(email='someone@x.com', password='x', phone='0241234567')
+        self.teacher.email = 'taken@x.com'
+        self.teacher.save()
+        User.objects.create_user(email='taken@x.com', password='x')
+
+        me = self.teacher.__class__.objects.create(
+            first_name='Head', last_name='Admin', date_of_birth='1980-01-01', gender='M',
+            staff_id='TCH-501', user=self.admin,
+        )
+        response = self.client.post(
+            reverse('accounts:users_access_slips', args=['teachers']), {'ids': [self.teacher.pk, me.pk]},
+        )
+
+        batch = response.context['batch']
+        self.assertEqual(batch.slips, [])
+        reasons = dict(batch.skipped)
+        self.assertIn('taken@x.com', reasons['Ama Mensah'])
+        self.assertEqual(reasons['Head Admin'], "that's your own account")
+        self.assertTrue(self.admin.check_password('adminpass123'))
+
+    def test_deactivate_and_activate_selected(self):
+        import json
+
+        from django.urls import reverse
+
+        url = reverse('accounts:users_access_set_active', args=['students'])
+        response = self.client.post(url, {'ids': [self.never.pk, self.active.pk, self.no_account.pk], 'action': 'deactivate'})
+
+        self.assertEqual(json.loads(response['HX-Trigger'])['showToast']['message'], '2 accounts deactivated.')
+        self.assertFalse(User.objects.get(pk=self.never.user_id).is_active)
+
+        self.client.post(url, {'ids': [self.never.pk], 'action': 'activate'})
+        self.assertTrue(User.objects.get(pk=self.never.user_id).is_active)
+
+    def test_malformed_ids_are_ignored(self):
+        from django.urls import reverse
+
+        response = self.client.post(
+            reverse('accounts:users_access_slips', args=['students']), {'ids': ['not-a-uuid', self.no_account.pk]},
+        )
+        self.assertEqual(len(response.context['batch'].slips), 1)
+
+    def test_cannot_deactivate_yourself(self):
+        from django.urls import reverse
+
+        from teachers.models import Teacher
+
+        me = Teacher.objects.create(
+            first_name='Head', last_name='Admin', date_of_birth='1980-01-01', gender='M',
+            staff_id='TCH-502', user=self.admin,
+        )
+        self.client.post(reverse('accounts:users_access_set_active', args=['teachers']), {'ids': [me.pk], 'action': 'deactivate'})
+
+        self.admin.refresh_from_db()
+        self.assertTrue(self.admin.is_active)

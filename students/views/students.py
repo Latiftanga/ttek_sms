@@ -1,71 +1,38 @@
 import json
 import logging
 
-from django.shortcuts import redirect, get_object_or_404, render
-from django.urls import reverse
-from django.http import HttpResponse
-from django.db import IntegrityError, transaction
-from django.db.models import Q, Prefetch
-from django.views.decorators.http import require_POST
 from django.contrib import messages
 from django.core.exceptions import ValidationError
-from django.core.mail import send_mail
-from django.template.loader import render_to_string
 from django.core.paginator import Paginator
 from django.core.validators import validate_email
+from django.db import IntegrityError, transaction
+from django.db.models import Prefetch, Q
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.template.loader import render_to_string
+from django.urls import reverse
+from django.views.decorators.http import require_POST
 
+from academics.models import Class, StudentSubjectEnrollment
 from accounts.models import User
 from accounts.services import (
-    generate_temp_password, latest_account_email, latest_account_sms, password_handover,
-    queue_handover_email, set_temporary_password, sms_target, text_handover_if_requested,
+    generate_temp_password,
+    latest_account_email,
+    latest_account_sms,
+    password_handover,
+    queue_handover_email,
+    set_temporary_password,
+    sms_target,
+    text_handover_if_requested,
 )
-from core.email_backend import get_from_email
-from academics.models import Class, StudentSubjectEnrollment
-from students.models import Student, Guardian, StudentGuardian, Enrollment
-from students.forms import StudentForm, GuardianForm
-from .utils import admin_required, htmx_render, create_enrollment_for_student
+from students.forms import GuardianForm, StudentForm
+from students.models import Enrollment, Guardian, Student, StudentGuardian
+
+from .utils import admin_required, create_enrollment_for_student, htmx_render
 
 VALID_RELATIONSHIPS = {c[0] for c in Guardian.Relationship.choices}
 
 logger = logging.getLogger(__name__)
-
-
-def send_student_credentials(user, password, student):
-    """Send login credentials to student's guardian email."""
-    from smtplib import SMTPException
-
-    try:
-        # Get primary guardian email
-        guardian_email = None
-        primary_guardian = student.get_primary_guardian()
-        if primary_guardian and primary_guardian.email:
-            guardian_email = primary_guardian.email
-
-        recipient = user.email or guardian_email
-        if not recipient:
-            return False
-
-        subject = f"Student Portal Login - {student.full_name}"
-        message = render_to_string('students/emails/account_credentials.txt', {
-            'student': student,
-            'user': user,
-            'password': password,
-        })
-
-        send_mail(
-            subject,
-            message,
-            get_from_email(),
-            [recipient],
-            fail_silently=False,
-        )
-        return True
-    except SMTPException as e:
-        logger.error(f"Failed to send student credentials email: {e}")
-        return False
-    except OSError as e:
-        logger.error(f"Network error sending student credentials: {e}")
-        return False
 
 
 @admin_required
@@ -281,9 +248,9 @@ def student_delete(request, pk):
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    from gradebook.models import Score, TermReport
-    from finance.models import Invoice
     from academics.models import AttendanceRecord
+    from finance.models import Invoice
+    from gradebook.models import Score, TermReport
 
     student = get_object_or_404(Student, pk=pk)
     student_name = student.full_name
@@ -587,7 +554,7 @@ def student_detail_pdf(request, pk):
     """Download PDF profile for a student."""
     import logging
     from io import BytesIO
-    from django.template.loader import render_to_string
+
     from django.conf import settings as django_settings
     from django.db import connection
 

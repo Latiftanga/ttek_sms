@@ -345,16 +345,18 @@ def password_handover(request, user, password, *, name, phone, login_id=None):
     """
     Build the hand-over for a freshly set temporary password.
 
-    ``login_id`` defaults to the user's email; pass something easier where
-    one exists (a student's admission number). If the user can also sign in
-    with their phone, the message says so.
+    ``login_id`` defaults to ``user.login_id`` (email, else phone); pass
+    something easier where one exists (a student's admission number). If the
+    user can also sign in with their phone, the message says so.
     """
+    login_id = login_id or user.login_id
+    phone_login = format_local_phone(user.phone) if user.phone else ''
     return Handover(
         name=name,
-        login_id=login_id or user.email,
+        login_id=login_id,
         link=request.build_absolute_uri(reverse('accounts:login')),
         school_name=school_display_name(),
         phone=phone or '',
         temp_password=password,
-        also_login=f"your phone number {format_local_phone(user.phone)}" if user.phone else '',
+        also_login=f"your phone number {phone_login}" if phone_login and phone_login != login_id else '',
     )

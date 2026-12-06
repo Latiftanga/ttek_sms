@@ -119,6 +119,12 @@ NAVIGATION_CONFIG = [
         ]
     },
     {
+        'label': 'Users & Access',
+        'icon': 'fa-solid fa-user-lock',
+        'url_name': 'accounts:users_access',
+        'roles': ['school_admin', 'superuser'],
+    },
+    {
         'label': 'Communications',
         'icon': 'fa-solid fa-comment-sms',
         'url_name': 'communications:index',
