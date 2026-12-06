@@ -7,6 +7,7 @@ Context:
   handover       accounts.services.Handover
   title          heading text
   email_status   'queued' | None (email not requested)
+  sms_status     'queued' | None (SMS not requested)
   account_inactive  optional; warns that the account is deactivated
 {% endcomment %}
 <div x-data="{
@@ -46,6 +47,15 @@ Context:
         <span>
             The email is being sent in the background; its status shows on the account card.
             Emails can land in spam or never arrive, so if {{ handover.name }} doesn't get it, use an option below.
+        </span>
+    </div>
+    {% endif %}
+
+    {% if sms_status == 'queued' %}
+    <div class="alert alert-info py-2 text-sm mb-4">
+        <i class="fa-solid fa-comment-sms"></i>
+        <span>
+            A text to {{ handover.phone_display }} is being sent; its status shows on the account card.
         </span>
     </div>
     {% endif %}

@@ -14,8 +14,8 @@ from django.core.paginator import Paginator
 
 from accounts.models import User
 from accounts.services import (
-    generate_temp_password, latest_account_email, password_handover,
-    queue_handover_email, set_temporary_password,
+    generate_temp_password, latest_account_email, latest_account_sms, password_handover,
+    queue_handover_email, set_temporary_password, sms_target, text_handover_if_requested,
 )
 from core.email_backend import get_from_email
 from academics.models import Class, StudentSubjectEnrollment
@@ -365,6 +365,7 @@ def student_detail(request, pk):
             'student_guardians': student_guardians,
             'student_siblings': student.siblings.all(),
             'last_account_email': latest_account_email(student.user.email) if student.user else None,
+            'last_account_sms': latest_account_sms(_handover_phone(student)) if student.user else None,
             'breadcrumbs': breadcrumbs,
             'back_url': '/students/',
         }
@@ -711,6 +712,7 @@ def student_create_account(request, pk):
         return render(request, 'students/partials/modal_create_account.html', {
             'student': student,
             'guardian_email': guardian_email,
+            'sms_phone': sms_target(_handover_phone(student)),
         })
 
     if request.method == 'POST':
@@ -720,6 +722,7 @@ def student_create_account(request, pk):
             return render(request, 'students/partials/modal_create_account.html', {
                 'student': student,
                 'guardian_email': guardian_email,
+                'sms_phone': sms_target(_handover_phone(student)),
                 'error': 'Email address is required.',
             })
 
@@ -752,6 +755,7 @@ def student_create_account(request, pk):
             return render(request, 'students/partials/modal_create_account.html', {
                 'student': student,
                 'guardian_email': guardian_email,
+                'sms_phone': sms_target(_handover_phone(student)),
                 'error': f"An account with email '{email}' already exists.",
             })
 
@@ -772,7 +776,7 @@ def _handover_phone(student):
 
 
 def _password_handover_response(request, student, user, password, title):
-    """Show a new temporary password, queueing an email too if the admin asked."""
+    """Show a new temporary password, emailing or texting it too if the admin asked."""
     handover = password_handover(
         request, user, password, name=student.full_name, phone=_handover_phone(student),
         # Easier for a child to type than an email; IdentifierBackend accepts it.
@@ -786,6 +790,7 @@ def _password_handover_response(request, student, user, password, title):
         'handover': handover,
         'title': title,
         'email_status': email_status,
+        'sms_status': text_handover_if_requested(request, handover),
         'account_inactive': not user.is_active,
     })
 
@@ -796,8 +801,8 @@ def student_reset_password(request, pk):
     Reset a student's password to a temporary one the admin hands over.
 
     GET shows a confirm step; POST performs the reset and shows the new
-    password. Emailing it (to the student, or their primary guardian) is
-    optional.
+    password. Emailing it, or texting it to the student or their primary
+    guardian, is optional.
     """
     if request.method not in ('GET', 'POST'):
         return HttpResponse(status=405)
@@ -817,6 +822,7 @@ def student_reset_password(request, pk):
             'target': '#create-account-container',
             'modal_id': 'modal_create_account',
             'email': user.email,
+            'sms_phone': sms_target(_handover_phone(student)),
         })
 
     temp_password = set_temporary_password(user)

@@ -8,12 +8,19 @@ from django.contrib.auth.views import (
     PasswordResetConfirmView, PasswordResetCompleteView,
 )
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.hashers import make_password
 from django.contrib import messages
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import DatabaseError
 from django.conf import settings
 from django.urls import reverse_lazy
-from .forms import LoginForm, ProfilePhoneForm
+
+from core.utils import get_client_ip, rate_limit_exceeded
+
+from .forms import LoginForm, PhoneResetRequestForm, PhoneResetVerifyForm, ProfilePhoneForm
+from .models import PhoneResetCode, User
+from .phone import format_local_phone
+from .services import queue_account_sms, school_display_name, school_sms_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -356,3 +363,103 @@ class SchoolPasswordResetConfirmView(PasswordResetConfirmView):
 class SchoolPasswordResetCompleteView(PasswordResetCompleteView):
     """Password reset success page with school branding."""
     template_name = 'accounts/password_reset_complete.html'
+
+
+# =============================================================================
+# Password reset by SMS code (for people without a working email)
+# =============================================================================
+
+PHONE_RESET_SESSION_KEY = 'phone_reset_phone'
+PHONE_RESET_REQUESTS_PER_HOUR = 5   # per IP; codes per user are capped separately
+PHONE_RESET_VERIFIES_PER_HOUR = 20  # per IP; each code also allows only 5 guesses
+
+
+def _phone_reset_user(phone):
+    """
+    The active account that may reset its password by SMS to ``phone``, or None.
+
+    School admins are excluded: phone numbers get recycled, and whoever ends
+    up with an admin's old SIM shouldn't be able to take over the school.
+    """
+    return User.objects.filter(
+        phone=phone, is_active=True, is_school_admin=False, is_superuser=False,
+    ).first()
+
+
+def _reset_code_text(code):
+    return (
+        f"{school_display_name()}: Your password reset code is {code}. It expires in "
+        f"{PhoneResetCode.LIFETIME_MINUTES} minutes. Don't share it with anyone."
+    )
+
+
+def _rate_limited(request, scope, limit):
+    return rate_limit_exceeded(f'phone_reset:{scope}:{get_client_ip(request)}', limit, 3600)
+
+
+def phone_reset_request(request):
+    """
+    Ask for a password reset code by SMS.
+
+    The response is the same whether or not the number has an account, so
+    the page can't be used to find out who is registered.
+    """
+    sms_available = school_sms_enabled()
+    form = PhoneResetRequestForm(request.POST or None)
+
+    if request.method == 'POST' and sms_available:
+        if _rate_limited(request, 'request', PHONE_RESET_REQUESTS_PER_HOUR):
+            form.add_error(None, 'Too many attempts. Please wait an hour and try again.')
+        elif form.is_valid():
+            phone = form.cleaned_data['phone']
+            user = _phone_reset_user(phone)
+            if user and PhoneResetCode.can_issue(user):
+                _record, code = PhoneResetCode.issue(user)
+                queue_account_sms(
+                    phone=phone, body=_reset_code_text(code),
+                    stored_body=_reset_code_text('[hidden]'), recipient_name=user.get_full_name(),
+                )
+                logger.info("Phone reset code issued for user %s", user.pk)
+            request.session[PHONE_RESET_SESSION_KEY] = phone
+            return redirect('accounts:phone_reset_verify')
+
+    return render(request, 'accounts/phone_reset_request.html', {
+        'form': form,
+        'sms_available': sms_available,
+    })
+
+
+def phone_reset_verify(request):
+    """Enter the texted code and choose a new password."""
+    phone = request.session.get(PHONE_RESET_SESSION_KEY)
+    if not phone:
+        return redirect('accounts:phone_reset')
+
+    user = _phone_reset_user(phone)
+    form = PhoneResetVerifyForm(user, request.POST or None)
+
+    if request.method == 'POST':
+        if _rate_limited(request, 'verify', PHONE_RESET_VERIFIES_PER_HOUR):
+            form.add_error(None, 'Too many attempts. Please wait an hour and try again.')
+        # The password is validated before the code is checked, so a weak
+        # password doesn't use up a correct code.
+        elif form.is_valid():
+            code = form.cleaned_data['code']
+            record = PhoneResetCode.objects.filter(user=user).first() if user else None
+            if record is None:
+                # Same hashing work as a real check, so response time doesn't
+                # reveal whether the number has an account.
+                make_password(code)
+            elif record.verify(code):
+                user.must_change_password = False
+                form.save()
+                del request.session[PHONE_RESET_SESSION_KEY]
+                logger.info("Password reset by SMS code for user %s", user.pk)
+                return redirect('accounts:password_reset_complete')
+            form.add_error('code', 'That code is wrong or has expired. Check the text, or request a new code.')
+
+    return render(request, 'accounts/phone_reset_verify.html', {
+        'form': form,
+        'phone_display': format_local_phone(phone),
+        'lifetime_minutes': PhoneResetCode.LIFETIME_MINUTES,
+    })

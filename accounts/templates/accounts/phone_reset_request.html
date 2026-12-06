@@ -1,0 +1,47 @@
+{% extends "accounts/auth_page.html" %}
+
+{% block title %}Reset Password by SMS{% endblock %}
+{% block icon %}fa-comment-sms{% endblock %}
+{% block heading %}Reset Password by SMS{% endblock %}
+{% block subheading %}{% if sms_available %}Enter the phone number on your account and we'll text you a code{% endif %}{% endblock %}
+
+{% block content %}
+{% if sms_available %}
+<form method="post" class="space-y-3">
+    {% csrf_token %}
+    <div class="form-control w-full">
+        <label class="floating-label w-full">
+            <span>{{ form.phone.label }}</span>
+            <input type="tel" name="phone" id="id_phone" value="{{ form.phone.value|default:'' }}"
+                   class="input input-bordered input-sm w-full" placeholder="{{ form.phone.label }}"
+                   required autofocus autocomplete="tel" inputmode="tel" maxlength="20">
+        </label>
+    </div>
+
+    <button type="submit" class="btn btn-primary btn-sm w-full">
+        <i class="fa-solid fa-paper-plane mr-1"></i>
+        Text Me a Code
+    </button>
+</form>
+{% else %}
+<div class="alert alert-info py-2 text-xs">
+    <i class="fa-solid fa-circle-info"></i>
+    <span>Reset by SMS isn't available at this school. Ask the school office to reset your password for you.</span>
+</div>
+{% endif %}
+
+<div class="space-y-1 mt-3">
+    <a href="{% url 'accounts:password_reset' %}" class="btn btn-ghost btn-sm w-full">
+        <i class="fa-solid fa-envelope mr-1"></i>
+        Use email instead
+    </a>
+    <a href="{% url 'accounts:login' %}" class="btn btn-ghost btn-sm w-full">
+        <i class="fa-solid fa-arrow-left mr-1"></i>
+        Back to Login
+    </a>
+</div>
+
+<p class="text-[11px] text-base-content/50 text-center mt-3">
+    School administrators can't reset by SMS. If you're an administrator, use email or ask another administrator.
+</p>
+{% endblock %}

@@ -1,7 +1,12 @@
+import secrets
 import uuid
+from datetime import timedelta
+
+from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
 from django.db.models.functions import Lower
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_tenants.utils import get_tenant_model
 
@@ -332,3 +337,68 @@ class User(AbstractUser):
                 ))
         
         super().save(*args, **kwargs)
+
+
+class PhoneResetCode(models.Model):
+    """
+    A one-time code texted to a user who forgot their password and has no
+    email. Only a hash of the code is stored.
+    """
+
+    LIFETIME_MINUTES = 10
+    LIFETIME = timedelta(minutes=LIFETIME_MINUTES)
+    MAX_ATTEMPTS = 5
+    MAX_PER_HOUR = 3
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='phone_reset_codes')
+    code_hash = models.CharField(max_length=128)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['user', 'created_at'])]
+
+    def __str__(self):
+        return f"Reset code for {self.user_id} ({self.created_at:%Y-%m-%d %H:%M})"
+
+    @classmethod
+    def can_issue(cls, user):
+        """Limit codes per user so texting can't be used to run up SMS costs."""
+        an_hour_ago = timezone.now() - timedelta(hours=1)
+        return cls.objects.filter(user=user, created_at__gte=an_hour_ago).count() < cls.MAX_PER_HOUR
+
+    @classmethod
+    def issue(cls, user):
+        """Create a fresh code for ``user``, retiring any earlier ones. Returns (record, code)."""
+        now = timezone.now()
+        cls.objects.filter(user=user, used_at__isnull=True).update(used_at=now)
+        code = f'{secrets.randbelow(10 ** 6):06d}'
+        record = cls.objects.create(
+            user=user, code_hash=make_password(code), expires_at=now + cls.LIFETIME,
+        )
+        return record, code
+
+    @property
+    def is_usable(self):
+        return (
+            self.used_at is None
+            and self.expires_at > timezone.now()
+            and self.attempts < self.MAX_ATTEMPTS
+        )
+
+    def verify(self, code):
+        """
+        Check ``code``, counting the attempt. A correct code is used up, so it
+        works once; after MAX_ATTEMPTS wrong guesses the code stops working.
+        """
+        if not self.is_usable:
+            return False
+        self.attempts += 1
+        ok = check_password((code or '').strip(), self.code_hash)
+        if ok:
+            self.used_at = timezone.now()
+        self.save(update_fields=['attempts', 'used_at'])
+        return ok

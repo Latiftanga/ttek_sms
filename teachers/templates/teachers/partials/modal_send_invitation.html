@@ -45,6 +45,7 @@
         <input type="checkbox" name="send_email" class="checkbox checkbox-sm" checked>
         <span class="label-text">Also email the invite link</span>
     </label>
+    {% include "accounts/partials/sms_option.html" with what="the invite link" %}
 
     {% if error %}
     <div class="alert alert-error py-2 text-sm">

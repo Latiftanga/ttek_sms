@@ -13,9 +13,9 @@ from django.utils.html import strip_tags
 from accounts.constants import INVITATION_EXPIRY_DAYS
 from accounts.models import User
 from accounts.services import (
-    invitation_handover, latest_account_email, password_handover,
+    invitation_handover, latest_account_email, latest_account_sms, password_handover,
     queue_account_email, queue_handover_email, renew_or_create_invitation,
-    set_temporary_password,
+    set_temporary_password, sms_target, text_handover_if_requested,
 )
 from gradebook.utils import get_school_context
 from students.models import Guardian, GuardianInvitation
@@ -44,6 +44,7 @@ def _render_invitation_handover(request, guardian, invitation, title, email_stat
         'handover': handover,
         'title': title,
         'email_status': email_status,
+        'sms_status': text_handover_if_requested(request, handover),
     })
 
 
@@ -87,6 +88,7 @@ def _guardian_detail_context(guardian):
         'last_account_email': latest_account_email(
             guardian.email, guardian.user.email if guardian.user else None,
         ),
+        'last_account_sms': latest_account_sms(guardian.phone_number),
         'breadcrumbs': [
             {'label': 'Home', 'url': '/', 'icon': 'fa-solid fa-home'},
             {'label': 'Guardians', 'url': '/students/guardians/'},
@@ -169,10 +171,8 @@ def send_invitation(request, pk):
         return render(request, 'students/partials/modal_send_guardian_invitation.html', {
             'guardian': guardian,
             'pending_invitation': _pending_invitation(guardian),
-        'last_account_email': latest_account_email(
-            guardian.email, guardian.user.email if guardian.user else None,
-        ),
             'expiry_days': INVITATION_EXPIRY_DAYS,
+            'sms_phone': sms_target(guardian.phone_number),
         })
 
     if request.method != 'POST':
@@ -183,6 +183,7 @@ def send_invitation(request, pk):
         return render(request, 'students/partials/modal_send_guardian_invitation.html', {
             'guardian': guardian,
             'expiry_days': INVITATION_EXPIRY_DAYS,
+            'sms_phone': sms_target(guardian.phone_number),
             'error': 'An email address is required. It is the login the guardian will use.',
         })
 
@@ -190,6 +191,7 @@ def send_invitation(request, pk):
         return render(request, 'students/partials/modal_send_guardian_invitation.html', {
             'guardian': guardian,
             'expiry_days': INVITATION_EXPIRY_DAYS,
+            'sms_phone': sms_target(guardian.phone_number),
             'error': f"An account with email '{email}' already exists.",
         })
 
@@ -441,7 +443,7 @@ def reset_password(request, pk):
     Reset a guardian's password to a temporary one the admin hands over.
 
     GET shows a confirm step; POST performs the reset and shows the new
-    password. Emailing it is optional.
+    password. Emailing or texting it is optional.
     """
     if request.method not in ('GET', 'POST'):
         return HttpResponse(status=405)
@@ -458,6 +460,7 @@ def reset_password(request, pk):
         'target': '#modal-container',
         'modal_id': 'modal_form',
         'email': user.email,
+        'sms_phone': sms_target(guardian.phone_number),
     }
     if user == request.user:
         context['error'] = "This is your own account. Use Change Password from your profile instead."
@@ -481,5 +484,6 @@ def reset_password(request, pk):
         'handover': handover,
         'title': f"Password reset for {guardian.full_name}",
         'email_status': email_status,
+        'sms_status': text_handover_if_requested(request, handover),
         'account_inactive': not user.is_active,
     })

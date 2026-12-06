@@ -11,7 +11,7 @@ from teachers.models import Teacher, TeacherInvitation, Promotion, Qualification
 from teachers.forms import TeacherForm
 from academics.models import Class, ClassSubject, TimetableEntry
 from students.models import Student
-from accounts.services import latest_account_email
+from accounts.services import latest_account_email, latest_account_sms
 
 from .utils import admin_required, htmx_render
 
@@ -194,6 +194,7 @@ def teacher_detail(request, pk):
             'qualifications': qualifications,
             'pending_invitation': pending_invitation,
             'last_account_email': last_account_email,
+            'last_account_sms': latest_account_sms(teacher.phone_number),
             # Navigation
             'breadcrumbs': [
                 {'label': 'Home', 'url': '/', 'icon': 'fa-solid fa-home'},

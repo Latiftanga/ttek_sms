@@ -1,0 +1,33 @@
+{% comment %}
+One line describing the latest account SMS (invite link or login details)
+for a person, so the admin can see whether it went out.
+
+Context:
+  sms   communications.SMSMessage (account type), or None to render nothing
+{% endcomment %}
+{% if sms %}
+<div class="flex items-start gap-2 text-xs mt-2 {% if sms.status == 'failed' or sms.is_stuck %}text-error{% else %}text-base-content/60{% endif %}">
+    {% if sms.status == 'delivered' %}
+    <i class="fa-solid fa-comment-sms mt-0.5"></i>
+    <span>Last text to {{ sms.recipient_phone }} was delivered {{ sms.delivered_at|date:"M j, g:i A" }}.</span>
+    {% elif sms.status == 'sent' %}
+    <i class="fa-solid fa-comment-sms mt-0.5"></i>
+    <span>Last text to {{ sms.recipient_phone }} was sent {{ sms.sent_at|date:"M j, g:i A" }}.</span>
+    {% elif sms.status == 'failed' %}
+    <i class="fa-solid fa-triangle-exclamation mt-0.5"></i>
+    <span>
+        Text to {{ sms.recipient_phone }} failed {{ sms.created_at|date:"M j, g:i A" }}:
+        {{ sms.error_message|default:"unknown error" }}
+    </span>
+    {% elif sms.is_stuck %}
+    <i class="fa-solid fa-hourglass-half mt-0.5"></i>
+    <span>
+        Text to {{ sms.recipient_phone }} has been waiting since {{ sms.created_at|date:"M j, g:i A" }}.
+        The background worker may be down.
+    </span>
+    {% else %}
+    <i class="fa-solid fa-paper-plane mt-0.5"></i>
+    <span>Text to {{ sms.recipient_phone }} is being sent (queued {{ sms.created_at|timesince }} ago).</span>
+    {% endif %}
+</div>
+{% endif %}

@@ -4,6 +4,7 @@ from .views import (
     CustomLoginView, ForcePasswordChangeView,
     SchoolPasswordResetView, SchoolPasswordResetDoneView,
     SchoolPasswordResetConfirmView, SchoolPasswordResetCompleteView,
+    phone_reset_request, phone_reset_verify,
     profile_setup_wizard, profile_setup_step
 )
 
@@ -16,6 +17,9 @@ urlpatterns = [
     # Password reset flow
     path('password/reset/', SchoolPasswordResetView.as_view(), name='password_reset'),
     path('password/reset/done/', SchoolPasswordResetDoneView.as_view(), name='password_reset_done'),
+    # Password reset by SMS code (before <uidb64>/<token>/, which would match these)
+    path('password/reset/phone/', phone_reset_request, name='phone_reset'),
+    path('password/reset/phone/code/', phone_reset_verify, name='phone_reset_verify'),
     path('password/reset/<uidb64>/<token>/', SchoolPasswordResetConfirmView.as_view(), name='password_reset_confirm'),
     path('password/reset/complete/', SchoolPasswordResetCompleteView.as_view(), name='password_reset_complete'),
     # Profile setup wizard

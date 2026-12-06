@@ -23,6 +23,7 @@ class SMSMessage(models.Model):
         REPORT_FEEDBACK = 'report', 'Report Feedback'
         EXEAT = 'exeat', 'Exeat Notification'
         STAFF = 'staff', 'Staff Message'
+        ACCOUNT = 'account', 'Account Access'
 
     recipient_phone = models.CharField(max_length=20)
     recipient_name = models.CharField(max_length=100, blank=True)
@@ -75,8 +76,19 @@ class SMSMessage(models.Model):
             models.Index(fields=['recipient_phone']),
         ]
 
+    # Sending retries for a few minutes; still pending well past that means
+    # the background worker isn't picking messages up.
+    STUCK_AFTER = timedelta(minutes=20)
+
     def __str__(self):
         return f"SMS to {self.recipient_phone} - {self.get_status_display()}"
+
+    @property
+    def is_stuck(self):
+        return (
+            self.status == self.Status.PENDING
+            and self.created_at < timezone.now() - self.STUCK_AFTER
+        )
 
     def mark_sent(self, response=''):
         self.status = self.Status.SENT
@@ -98,10 +110,16 @@ class SMSMessage(models.Model):
 class SMSTemplate(models.Model):
     """Reusable SMS templates."""
 
+    # Account texts (invites, reset codes) are written by the system.
+    TYPE_CHOICES = tuple(
+        choice for choice in SMSMessage.MessageType.choices
+        if choice[0] != SMSMessage.MessageType.ACCOUNT
+    )
+
     name = models.CharField(max_length=100)
     message_type = models.CharField(
         max_length=20,
-        choices=SMSMessage.MessageType.choices,
+        choices=TYPE_CHOICES,
         default=SMSMessage.MessageType.GENERAL
     )
     content = models.TextField(

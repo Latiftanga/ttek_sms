@@ -22,7 +22,9 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
 
-from communications.models import EmailMessage
+from communications.models import EmailMessage, SMSMessage
+from communications.tasks import send_communication_task
+from core.models import SchoolSettings
 from core.utils import generate_qr_code_base64
 
 from .constants import (
@@ -87,7 +89,8 @@ def whatsapp_share_url(message, phone=None):
     return f'{base}?text={quote(message)}'
 
 
-def _school_name():
+def school_display_name():
+    """The current school's name, for messages sent to its people."""
     school = getattr(connection, 'tenant', None)
     return getattr(school, 'name', '') or 'the school portal'
 
@@ -132,6 +135,28 @@ class Handover:
             f"Login: {self.login_id}{self._also_login_suffix}\n"
             f"Temporary password: {self.temp_password}\n"
             f"You will be asked to choose your own password after you sign in."
+        )
+
+    @property
+    def phone_display(self):
+        e164 = normalize_login_phone(self.phone)
+        return format_local_phone(e164) if e164 else self.phone
+
+    @property
+    def sms_text(self):
+        """
+        Short version for SMS, which is charged per 160 characters. The login
+        page link is left out of password texts to keep them to two parts.
+        """
+        if self.is_invitation:
+            expiry = date_format(timezone.localtime(self.expires_at), 'j M')
+            return (
+                f"{self.school_name}: Hello {self.name}, set your password here: "
+                f"{self.link} (expires {expiry})"
+            )
+        return (
+            f"{self.school_name}: Hello {self.name}, login: {self.login_id}, "
+            f"temporary password: {self.temp_password}. You'll choose a new one when you sign in."
         )
 
     @property
@@ -199,6 +224,94 @@ def queue_handover_email(handover, recipient, created_by=None):
     )
 
 
+def school_sms_enabled():
+    """Whether this school has SMS sending turned on (and so pays for it)."""
+    return bool(SchoolSettings.load().sms_enabled)
+
+
+def sms_target(phone):
+    """
+    The number to offer texting, formatted for display, or '' when SMS can't
+    be used (school SMS off, or no valid number).
+    """
+    e164 = normalize_login_phone(phone)
+    if not e164 or not school_sms_enabled():
+        return ''
+    return format_local_phone(e164)
+
+
+def queue_account_sms(*, phone, body, stored_body=None, recipient_name='', created_by=None):
+    """
+    Log an account SMS and send it in the background after the request
+    commits, through the school's SMS provider. Returns the SMSMessage, or
+    None if ``phone`` isn't a usable number.
+
+    ``stored_body`` replaces ``body`` in the log when the text contains a
+    password or code.
+    """
+    e164 = normalize_login_phone(phone)
+    if not e164:
+        return None
+    record = SMSMessage.objects.create(
+        recipient_phone=e164,
+        recipient_name=recipient_name[:100],
+        message=body if stored_body is None else stored_body,
+        message_type=SMSMessage.MessageType.ACCOUNT,
+        created_by=created_by,
+    )
+    schema_name = connection.schema_name
+
+    def enqueue():
+        try:
+            send_communication_task.delay(schema_name, e164, body, record.pk)
+        except Exception:  # Broker down: record it rather than erroring the page.
+            logger.exception("Could not queue account SMS %s", record.pk)
+            record.mark_failed("Could not start sending. The background worker may be down.")
+
+    transaction.on_commit(enqueue)
+    return record
+
+
+def queue_handover_sms(handover, created_by=None):
+    """
+    Text the hand-over to ``handover.phone``; the logged copy hides any
+    password. Returns the SMSMessage, or None if the school has SMS off or
+    there's no valid number.
+    """
+    if not school_sms_enabled():
+        return None
+    stored_body = None
+    if handover.temp_password:
+        stored_body = handover.sms_text.replace(handover.temp_password, '[hidden]')
+    return queue_account_sms(
+        phone=handover.phone, body=handover.sms_text, stored_body=stored_body,
+        recipient_name=handover.name, created_by=created_by,
+    )
+
+
+def text_handover_if_requested(request, handover):
+    """
+    Queue an SMS of the hand-over when the admin ticked "send_sms".
+    Returns 'queued' for the hand-over panel, or None.
+    """
+    if not request.POST.get('send_sms'):
+        return None
+    return 'queued' if queue_handover_sms(handover, created_by=request.user) else None
+
+
+def latest_account_sms(*phones):
+    """The most recent account SMS sent to any of ``phones``, or None."""
+    numbers = {normalize_login_phone(p) for p in phones} - {None}
+    if not numbers:
+        return None
+    return (
+        SMSMessage.objects
+        .filter(recipient_phone__in=numbers, message_type=SMSMessage.MessageType.ACCOUNT)
+        .order_by('-created_at')
+        .first()
+    )
+
+
 def latest_account_email(*addresses):
     """The most recent account email sent to any of ``addresses``, or None."""
     addresses = [a for a in addresses if a]
@@ -222,7 +335,7 @@ def invitation_handover(request, invitation, *, name, phone, accept_url_name):
         name=name,
         login_id=invitation.email,
         link=link,
-        school_name=_school_name(),
+        school_name=school_display_name(),
         phone=phone or '',
         expires_at=invitation.expires_at,
     )
@@ -240,7 +353,7 @@ def password_handover(request, user, password, *, name, phone, login_id=None):
         name=name,
         login_id=login_id or user.email,
         link=request.build_absolute_uri(reverse('accounts:login')),
-        school_name=_school_name(),
+        school_name=school_display_name(),
         phone=phone or '',
         temp_password=password,
         also_login=f"your phone number {format_local_phone(user.phone)}" if user.phone else '',

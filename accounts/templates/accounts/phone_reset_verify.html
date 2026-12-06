@@ -1,0 +1,52 @@
+{% extends "accounts/auth_page.html" %}
+
+{% block title %}Enter Your Code{% endblock %}
+{% block icon %}fa-mobile-screen{% endblock %}
+{% block heading %}Enter Your Code{% endblock %}
+{% block subheading %}If {{ phone_display }} is linked to an account, we've texted it a 6-digit code. It expires in {{ lifetime_minutes }} minutes.{% endblock %}
+
+{% block content %}
+<form method="post" class="space-y-3">
+    {% csrf_token %}
+    <div class="form-control w-full">
+        <label class="floating-label w-full">
+            <span>{{ form.code.label }}</span>
+            <input type="text" name="code" id="id_code" value="{{ form.code.value|default:'' }}"
+                   class="input input-bordered input-sm w-full tracking-widest" placeholder="{{ form.code.label }}"
+                   required autofocus autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6">
+        </label>
+    </div>
+    <div class="form-control w-full">
+        <label class="floating-label w-full">
+            <span>New password</span>
+            <input type="password" name="new_password1" id="id_new_password1"
+                   class="input input-bordered input-sm w-full" placeholder="New password"
+                   required autocomplete="new-password">
+        </label>
+    </div>
+    <div class="form-control w-full">
+        <label class="floating-label w-full">
+            <span>Confirm new password</span>
+            <input type="password" name="new_password2" id="id_new_password2"
+                   class="input input-bordered input-sm w-full" placeholder="Confirm new password"
+                   required autocomplete="new-password">
+        </label>
+    </div>
+
+    <button type="submit" class="btn btn-primary btn-sm w-full">
+        <i class="fa-solid fa-check mr-1"></i>
+        Set New Password
+    </button>
+</form>
+
+<div class="space-y-1 mt-3">
+    <a href="{% url 'accounts:phone_reset' %}" class="btn btn-ghost btn-sm w-full">
+        <i class="fa-solid fa-rotate-right mr-1"></i>
+        Didn't get a code? Try again
+    </a>
+    <a href="{% url 'accounts:login' %}" class="btn btn-ghost btn-sm w-full">
+        <i class="fa-solid fa-arrow-left mr-1"></i>
+        Back to Login
+    </a>
+</div>
+{% endblock %}

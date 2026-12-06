@@ -896,7 +896,7 @@ def template_create(request):
     """Create a new SMS template."""
     if request.method == 'GET':
         return render(request, 'communications/partials/modal_template_form.html', {
-            'type_choices': SMSMessage.MessageType.choices,
+            'type_choices': SMSTemplate.TYPE_CHOICES,
         })
 
     if request.method != 'POST':
@@ -905,12 +905,12 @@ def template_create(request):
     name = request.POST.get('name', '').strip()
     content = request.POST.get('content', '').strip()
     message_type = request.POST.get('message_type', SMSMessage.MessageType.GENERAL)
-    valid_types = {c[0] for c in SMSMessage.MessageType.choices}
+    valid_types = {c[0] for c in SMSTemplate.TYPE_CHOICES}
 
     if not name or not content:
         return render(request, 'communications/partials/modal_template_form.html', {
             'error': 'Name and content are required.',
-            'type_choices': SMSMessage.MessageType.choices,
+            'type_choices': SMSTemplate.TYPE_CHOICES,
         })
 
     if message_type not in valid_types:
@@ -939,7 +939,7 @@ def template_edit(request, pk):
     if request.method == 'GET':
         return render(request, 'communications/partials/modal_template_form.html', {
             'template': template,
-            'type_choices': SMSMessage.MessageType.choices,
+            'type_choices': SMSTemplate.TYPE_CHOICES,
         })
 
     if request.method != 'POST':
@@ -948,13 +948,13 @@ def template_edit(request, pk):
     name = request.POST.get('name', '').strip()
     content = request.POST.get('content', '').strip()
     message_type = request.POST.get('message_type', template.message_type)
-    valid_types = {c[0] for c in SMSMessage.MessageType.choices}
+    valid_types = {c[0] for c in SMSTemplate.TYPE_CHOICES}
 
     if not name or not content:
         return render(request, 'communications/partials/modal_template_form.html', {
             'template': template,
             'error': 'Name and content are required.',
-            'type_choices': SMSMessage.MessageType.choices,
+            'type_choices': SMSTemplate.TYPE_CHOICES,
         })
 
     if message_type not in valid_types:

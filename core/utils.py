@@ -78,6 +78,21 @@ def get_client_ip(request):
     return request.META.get('REMOTE_ADDR')
 
 
+def rate_limit_exceeded(cache_key, limit, period_seconds):
+    """
+    Count one hit against ``cache_key`` and return True once more than
+    ``limit`` hits have been made within ``period_seconds``.
+    """
+    # Atomic increment using cache.add + cache.incr to prevent race conditions
+    cache.add(cache_key, 0, period_seconds)
+    try:
+        current = cache.incr(cache_key)
+    except ValueError:
+        current = 1
+        cache.set(cache_key, current, period_seconds)
+    return current > limit
+
+
 def ratelimit(key='user', rate='10/h', block=True):
     """
     Simple cache-based rate limiter decorator.
@@ -111,15 +126,7 @@ def ratelimit(key='user', rate='10/h', block=True):
             else:
                 cache_key = f"ratelimit:{view_func.__name__}:ip:{get_client_ip(request)}"
 
-            # Atomic increment using cache.add + cache.incr to prevent race conditions
-            cache.add(cache_key, 0, period_seconds)
-            try:
-                current = cache.incr(cache_key)
-            except ValueError:
-                current = 1
-                cache.set(cache_key, current, period_seconds)
-
-            if current > limit:
+            if rate_limit_exceeded(cache_key, limit, period_seconds):
                 logger.warning(f"Rate limit exceeded for {cache_key}")
                 if block:
                     # Return HTML for HTMX requests, JSON for API requests

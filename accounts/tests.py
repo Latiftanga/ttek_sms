@@ -689,3 +689,257 @@ class SchoolEmailSenderWarningTests(TenantTestCase):
 
         settings.email_from_address = 'head@gmail.com'
         self.assertEqual(settings.email_sender_mismatch, '')
+
+
+def _set_school_sms(enabled):
+    """Turn this school's SMS on or off, clearing cached settings and rate limits."""
+    from django.core.cache import cache
+
+    from core.models import SchoolSettings
+
+    cache.clear()
+    school_settings = SchoolSettings.load()
+    school_settings.sms_enabled = enabled
+    school_settings.save()
+    cache.clear()
+
+
+class PhoneResetCodeTests(TenantTestCase):
+    """Reset codes work once, expire, and stop working after too many guesses."""
+
+    def setUp(self):
+        from accounts.models import PhoneResetCode
+
+        self.Code = PhoneResetCode
+        self.user = User.objects.create_user(email='ama@school.com', password='x', phone='0241234567')
+
+    def test_correct_code_works_only_once(self):
+        record, code = self.Code.issue(self.user)
+
+        self.assertEqual(len(code), 6)
+        self.assertNotIn(code, record.code_hash)
+        self.assertTrue(record.verify(code))
+        self.assertFalse(record.verify(code))
+
+    def test_wrong_guesses_lock_the_code(self):
+        record, code = self.Code.issue(self.user)
+        wrong = '000000' if code != '000000' else '111111'
+
+        for _ in range(self.Code.MAX_ATTEMPTS):
+            self.assertFalse(record.verify(wrong))
+        self.assertFalse(record.verify(code))
+
+    def test_expired_code_fails(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        record, code = self.Code.issue(self.user)
+        record.expires_at = timezone.now() - timedelta(seconds=1)
+        record.save()
+
+        self.assertFalse(record.verify(code))
+
+    def test_new_code_retires_the_old_one(self):
+        old, old_code = self.Code.issue(self.user)
+        self.Code.issue(self.user)
+
+        old.refresh_from_db()
+        self.assertFalse(old.verify(old_code))
+
+    def test_codes_per_hour_are_capped(self):
+        for _ in range(self.Code.MAX_PER_HOUR):
+            self.assertTrue(self.Code.can_issue(self.user))
+            self.Code.issue(self.user)
+        self.assertFalse(self.Code.can_issue(self.user))
+
+
+class PhoneResetViewTests(TenantTestCase):
+    """People without email can reset their password with a texted code."""
+
+    CODE = '123456'
+
+    def setUp(self):
+        from django_tenants.test.client import TenantClient
+
+        _set_school_sms(True)
+        self.client = TenantClient(self.tenant)
+        self.user = User.objects.create_user(
+            email='ama@school.com', password='old-pass-123', phone='0241234567',
+            is_teacher=True, must_change_password=True,
+        )
+
+    def _request_code(self, phone='024 123 4567'):
+        from unittest.mock import patch
+
+        from django.urls import reverse
+
+        with patch('accounts.models.secrets.randbelow', return_value=int(self.CODE)), \
+                patch('accounts.services.send_communication_task.delay') as delay, \
+                self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(reverse('accounts:phone_reset'), {'phone': phone})
+        return response, delay
+
+    def _verify(self, code, password='Fresh-Pass-2026'):
+        from django.urls import reverse
+
+        return self.client.post(reverse('accounts:phone_reset_verify'), {
+            'code': code, 'new_password1': password, 'new_password2': password,
+        })
+
+    def test_texts_a_code_without_storing_it(self):
+        from django.urls import reverse
+
+        from communications.models import SMSMessage
+
+        response, delay = self._request_code()
+
+        self.assertRedirects(response, reverse('accounts:phone_reset_verify'), fetch_redirect_response=False)
+        self.assertIn(self.CODE, delay.call_args.args[2])
+        record = SMSMessage.objects.get(message_type=SMSMessage.MessageType.ACCOUNT)
+        self.assertEqual(record.recipient_phone, '+233241234567')
+        self.assertNotIn(self.CODE, record.message)
+
+    def test_code_resets_password(self):
+        from django.urls import reverse
+
+        self._request_code()
+        response = self._verify(self.CODE)
+
+        self.assertRedirects(response, reverse('accounts:password_reset_complete'), fetch_redirect_response=False)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('Fresh-Pass-2026'))
+        self.assertFalse(self.user.must_change_password)
+        self.assertNotIn('phone_reset_phone', self.client.session)
+
+    def test_wrong_code_is_rejected(self):
+        self._request_code()
+        response = self._verify('999999')
+
+        self.assertContains(response, 'That code is wrong or has expired')
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('old-pass-123'))
+
+    def test_weak_password_does_not_use_up_the_code(self):
+        self._request_code()
+        response = self._verify(self.CODE, password='123')
+        self.assertEqual(response.status_code, 200)
+
+        response = self._verify(self.CODE)
+        self.assertEqual(response.status_code, 302)
+
+    def test_unknown_number_looks_the_same_but_sends_nothing(self):
+        from communications.models import SMSMessage
+
+        response, delay = self._request_code(phone='0209999999')
+
+        self.assertEqual(response.status_code, 302)
+        delay.assert_not_called()
+        self.assertFalse(SMSMessage.objects.exists())
+
+    def test_school_admins_cannot_reset_by_sms(self):
+        from accounts.models import PhoneResetCode
+
+        self.user.is_school_admin = True
+        self.user.save()
+        self._request_code()
+
+        self.assertFalse(PhoneResetCode.objects.exists())
+        self.assertEqual(self._verify(self.CODE).status_code, 200)
+
+    def test_not_offered_when_school_sms_is_off(self):
+        from django.urls import reverse
+
+        from accounts.models import PhoneResetCode
+
+        _set_school_sms(False)
+        self.assertNotContains(self.client.get(reverse('accounts:password_reset')), 'Get a code by SMS')
+        response, _ = self._request_code()
+
+        self.assertContains(response, "isn't available at this school")
+        self.assertFalse(PhoneResetCode.objects.exists())
+
+    def test_requests_are_rate_limited_per_ip(self):
+        from accounts.views import PHONE_RESET_REQUESTS_PER_HOUR
+
+        for _ in range(PHONE_RESET_REQUESTS_PER_HOUR):
+            self._request_code(phone='0209999999')
+        response, _ = self._request_code()
+
+        self.assertContains(response, 'Too many attempts')
+
+    def test_verify_without_a_request_goes_back(self):
+        from django.urls import reverse
+
+        response = self.client.get(reverse('accounts:phone_reset_verify'))
+        self.assertRedirects(response, reverse('accounts:phone_reset'), fetch_redirect_response=False)
+
+
+class HandoverSmsTests(TenantTestCase):
+    """Admins can text an invite link or login details, without the log keeping the password."""
+
+    def setUp(self):
+        from datetime import date
+
+        from django_tenants.test.client import TenantClient
+
+        from teachers.models import Teacher
+
+        _set_school_sms(True)
+        self.client = TenantClient(self.tenant)
+        User.objects.create_user(email='admin@school.com', password='adminpass123', is_school_admin=True)
+        self.client.login(email='admin@school.com', password='adminpass123')
+        self.teacher = Teacher.objects.create(
+            first_name='Ama', last_name='Mensah', date_of_birth=date(1990, 6, 15),
+            gender='F', staff_id='TCH-300', email='ama@school.com', phone_number='0241234567',
+        )
+
+    def _url(self, name):
+        from django.urls import reverse
+        return reverse(f'teachers:{name}', args=[self.teacher.pk])
+
+    def test_option_shown_only_when_school_sms_is_on(self):
+        self.assertContains(self.client.get(self._url('create_account')), 'Also text the login details to 024 123 4567')
+
+        _set_school_sms(False)
+        self.assertNotContains(self.client.get(self._url('create_account')), 'Also text')
+
+    def test_texting_login_details_hides_the_password_in_the_log(self):
+        from unittest.mock import patch
+
+        from django.urls import reverse
+
+        from communications.models import SMSMessage
+
+        with patch('accounts.services.send_communication_task.delay') as delay, \
+                self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(self._url('create_account'), {'email': 'ama@school.com', 'send_sms': 'on'})
+
+        password = response.context['handover'].temp_password
+        self.assertEqual(response.context['sms_status'], 'queued')
+        self.assertIn(password, delay.call_args.args[2])
+        self.assertLessEqual(len(delay.call_args.args[2]), 306, 'should fit in two SMS parts')
+        record = SMSMessage.objects.get()
+        self.assertNotIn(password, record.message)
+
+        detail = self.client.get(reverse('teachers:teacher_detail', args=[self.teacher.pk]))
+        self.assertContains(detail, 'Text to +233241234567 is being sent')
+
+    def test_texting_an_invite_sends_the_link(self):
+        from unittest.mock import patch
+
+        with patch('accounts.services.send_communication_task.delay') as delay, \
+                self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(self._url('send_invitation'), {'email': 'ama@school.com', 'send_sms': 'on'})
+
+        self.assertIn(response.context['handover'].link, delay.call_args.args[2])
+
+    def test_sms_ignored_when_school_sms_is_off(self):
+        from communications.models import SMSMessage
+
+        _set_school_sms(False)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(self._url('create_account'), {'email': 'ama@school.com', 'send_sms': 'on'})
+
+        self.assertIsNone(response.context['sms_status'])
+        self.assertFalse(SMSMessage.objects.exists())

@@ -14,7 +14,7 @@ from accounts.models import User
 from accounts.services import (
     generate_temp_password, invitation_handover, password_handover,
     queue_account_email, queue_handover_email, renew_or_create_invitation,
-    set_temporary_password,
+    set_temporary_password, sms_target, text_handover_if_requested,
 )
 from gradebook.utils import get_school_context
 from teachers.models import Teacher, TeacherInvitation
@@ -48,16 +48,18 @@ def _invitation_handover(request, teacher, invitation):
 
 
 def _render_handover(request, handover, title, email_status=None, account_inactive=False):
+    """Show the hand-over, texting it too if the admin asked."""
     return render(request, HANDOVER_TEMPLATE, {
         'handover': handover,
         'title': title,
         'email_status': email_status,
+        'sms_status': text_handover_if_requested(request, handover),
         'account_inactive': account_inactive,
     })
 
 
 def _password_handover_response(request, teacher, user, password, title):
-    """Show a new temporary password, emailing it too if the admin asked."""
+    """Show a new temporary password, emailing or texting it too if the admin asked."""
     handover = password_handover(
         request, user, password, name=teacher.full_name, phone=teacher.phone_number,
     )
@@ -86,6 +88,7 @@ def create_account(request, pk):
     if request.method == 'GET':
         return render(request, 'teachers/partials/modal_create_account.html', {
             'teacher': teacher,
+            'sms_phone': sms_target(teacher.phone_number),
         })
 
     if request.method == 'POST':
@@ -98,6 +101,7 @@ def create_account(request, pk):
         if not email:
             return render(request, 'teachers/partials/modal_create_account.html', {
                 'teacher': teacher,
+                'sms_phone': sms_target(teacher.phone_number),
                 'error': 'Email address is required. Please provide an email.',
             })
 
@@ -131,6 +135,7 @@ def create_account(request, pk):
         except IntegrityError:
             return render(request, 'teachers/partials/modal_create_account.html', {
                 'teacher': teacher,
+                'sms_phone': sms_target(teacher.phone_number),
                 'error': f"An account with email '{email}' already exists.",
             })
 
@@ -222,6 +227,7 @@ def reset_password(request, pk):
         'target': '#modal-container',
         'modal_id': 'modal_form',
         'email': user.email,
+        'sms_phone': sms_target(teacher.phone_number),
     }
     if user == request.user:
         # Resetting your own password here would sign you out mid-request.
@@ -288,6 +294,7 @@ def send_invitation(request, pk):
             'teacher': teacher,
             'pending_invitation': _pending_invitation(teacher),
             'expiry_days': INVITATION_EXPIRY_DAYS,
+            'sms_phone': sms_target(teacher.phone_number),
         })
 
     if request.method != 'POST':
@@ -297,6 +304,7 @@ def send_invitation(request, pk):
     if not email:
         return render(request, 'teachers/partials/modal_send_invitation.html', {
             'teacher': teacher,
+            'sms_phone': sms_target(teacher.phone_number),
             'expiry_days': INVITATION_EXPIRY_DAYS,
             'error': 'An email address is required. It is the login the teacher will use.',
         })
@@ -304,6 +312,7 @@ def send_invitation(request, pk):
     if User.objects.filter(email__iexact=email).exists():
         return render(request, 'teachers/partials/modal_send_invitation.html', {
             'teacher': teacher,
+            'sms_phone': sms_target(teacher.phone_number),
             'expiry_days': INVITATION_EXPIRY_DAYS,
             'error': f"An account with email '{email}' already exists.",
         })

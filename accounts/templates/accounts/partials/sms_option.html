@@ -1,0 +1,14 @@
+{% comment %}
+"Also text it" checkbox for account hand-over forms. Renders nothing when the
+school has SMS off or the person has no valid phone number.
+
+Context:
+  sms_phone   formatted number from accounts.services.sms_target, or ''
+  what        what gets texted, e.g. "the login details"
+{% endcomment %}
+{% if sms_phone %}
+<label class="label cursor-pointer justify-start gap-3">
+    <input type="checkbox" name="send_sms" class="checkbox checkbox-sm">
+    <span class="label-text">Also text {{ what }} to {{ sms_phone }} <span class="text-base-content/50">(uses SMS credit)</span></span>
+</label>
+{% endif %}

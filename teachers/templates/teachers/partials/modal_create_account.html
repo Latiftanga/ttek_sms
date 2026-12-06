@@ -70,6 +70,7 @@
             <input type="checkbox" name="send_email" class="checkbox checkbox-sm">
             <span class="label-text">Also email the login details</span>
         </label>
+        {% include "accounts/partials/sms_option.html" with what="the login details" %}
     </div>
 
     <div class="modal-action">
