@@ -20,7 +20,6 @@ if SENTRY_DSN:
             RedisIntegration(),
         ],
         traces_sample_rate=float(os.getenv('SENTRY_TRACES_SAMPLE_RATE', '0.1')),
-        profiles_sample_rate=float(os.getenv('SENTRY_PROFILES_SAMPLE_RATE', '0.1')),
         environment=os.getenv('ENVIRONMENT', 'production'),
         send_default_pii=False,  # Don't send personally identifiable information
     )
