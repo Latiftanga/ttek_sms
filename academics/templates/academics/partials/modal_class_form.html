@@ -75,5 +75,19 @@
         <button type="submit" class="btn btn-sm btn-primary">{% if is_create %}Create{% else %}Save{% endif %}</button>
     </div>
 </form>
+{% if class and not is_create %}
+<div class="mt-6 pt-4 border-t border-base-200">
+    <p class="font-bold text-sm text-error mb-1"><i class="fa-solid fa-triangle-exclamation"></i> Delete Class</p>
+    <p class="text-xs text-base-content/60 mb-3">Only for classes added by mistake. A class with students, past enrollments, attendance or fees can't be deleted: untick "Active class" instead.</p>
+    {# Close this dialog either way: a refusal's message shows behind an open dialog. #}
+    <form hx-post="{% url 'academics:class_delete' class.pk %}"
+          hx-confirm="Delete {{ class.name }}? This action cannot be undone."
+          hx-on::after-request="this.closest('dialog')?.close()">
+        <button type="submit" class="btn btn-error btn-sm btn-outline w-full">
+            <i class="fa-solid fa-trash"></i> Delete Class
+        </button>
+    </form>
+</div>
+{% endif %}
 </div>
 {% endwith %}

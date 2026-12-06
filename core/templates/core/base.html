@@ -775,6 +775,7 @@
             },
 
             showToast(type, title, message, duration = 4000) {
+                this.networkProblemShown = false;
                 const toast = document.getElementById('network-toast');
                 const content = document.getElementById('network-toast-content');
                 if (!toast || !content) return;
@@ -825,10 +826,17 @@
                 if (toast) toast.classList.add('hidden');
             },
 
+            // A connection/server problem, cleared by the next request that works.
+            showNetworkProblem(type, title, message, duration) {
+                this.showToast(type, title, message, duration);
+                this.networkProblemShown = true;
+            },
+
             showRetryToast(element, error) {
                 const toast = document.getElementById('network-toast');
                 const content = document.getElementById('network-toast-content');
                 if (!toast || !content) return;
+                this.networkProblemShown = true;
 
                 content.className = 'alert alert-warning shadow-lg max-w-sm';
                 content.innerHTML = `
@@ -968,7 +976,7 @@
             document.body.addEventListener('htmx:timeout', function(e) {
                 console.warn('HTMX timeout:', e.detail);
                 e.detail.elt.classList.add('htmx-request-failed');
-                NetworkManager.showToast('warning', 'Request Timeout', 'The server is taking too long. Please try again.', 5000);
+                NetworkManager.showNetworkProblem('warning', 'Request Timeout', 'The server is taking too long. Please try again.', 5000);
             });
 
             // Handle server errors (5xx)
@@ -976,7 +984,7 @@
                 const status = e.detail.xhr?.status;
                 if (status >= 500) {
                     console.error('Server error:', status);
-                    NetworkManager.showToast('error', 'Server Error', 'Something went wrong. Please try again later.');
+                    NetworkManager.showNetworkProblem('error', 'Server Error', 'Something went wrong. Please try again later.');
                 } else if (status === 0) {
                     // Network error
                     NetworkManager.showRetryToast(e.detail.elt, 'Connection failed');
@@ -993,11 +1001,13 @@
                 }
             });
 
-            // Clear failed state on successful request
+            // Clear failed state on successful request. Only a connection
+            // problem is cleared: a message the server just sent with this
+            // reply (HX-Trigger showToast, handled before this event) stays.
             document.body.addEventListener('htmx:afterRequest', function(e) {
                 if (e.detail.successful) {
                     e.detail.elt.classList.remove('htmx-request-failed');
-                    NetworkManager.hideToast();
+                    if (NetworkManager.networkProblemShown) NetworkManager.hideToast();
                 }
             });
 
@@ -1013,7 +1023,7 @@
             document.body.addEventListener('htmx:beforeRequest', function(e) {
                 // If offline, show warning but let request proceed (it will fail and show retry option)
                 if (!navigator.onLine) {
-                    NetworkManager.showToast('warning', 'You appear to be offline', 'Request may fail.', 2000);
+                    NetworkManager.showNetworkProblem('warning', 'You appear to be offline', 'Request may fail.', 2000);
                 }
             });
         }

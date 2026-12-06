@@ -2197,8 +2197,19 @@ class ClassDeleteTests(AcademicsTestCase):
     def test_unused_class_is_deleted(self):
         cls = self.create_class(Class.LevelType.BASIC, 4)
 
-        self.assertIn('has been deleted', self._delete(cls))
+        response = self.client.post(reverse('academics:class_delete', args=[cls.pk]), HTTP_HX_REQUEST='true')
+
         self.assertFalse(Class.objects.filter(pk=cls.pk).exists())
+        self.assertEqual(response['HX-Redirect'], reverse('academics:classes'))
+        page = self.client.get(reverse('academics:classes'))
+        self.assertContains(page, 'has been deleted')
+
+    def test_class_settings_offers_delete(self):
+        cls = self.create_class(Class.LevelType.BASIC, 4)
+
+        response = self.client.get(reverse('academics:class_edit', args=[cls.pk]), HTTP_HX_REQUEST='true')
+
+        self.assertContains(response, reverse('academics:class_delete', args=[cls.pk]))
 
     def test_former_students_are_not_called_active(self):
         cls = self.create_class(Class.LevelType.BASIC, 4)

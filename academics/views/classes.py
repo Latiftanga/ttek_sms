@@ -305,17 +305,12 @@ def class_delete(request, pk):
         messages.error(request, block_message)
         return redirect('academics:classes')
 
+    # Shown on the class list, where both paths land.
+    messages.success(request, f'Class "{class_name}" has been deleted.')
     if request.htmx:
         response = HttpResponse(status=204)
-        response['HX-Trigger'] = json.dumps({
-            'showToast': {
-                'message': f'Class "{class_name}" has been deleted.',
-                'type': 'success',
-            }
-        })
         response['HX-Redirect'] = reverse('academics:classes')
         return response
-    messages.success(request, f'Class "{class_name}" has been deleted.')
     return redirect('academics:classes')
 
 
