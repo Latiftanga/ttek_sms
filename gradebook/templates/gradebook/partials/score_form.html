@@ -1,6 +1,6 @@
 {% load core_tags static %}
 
-<div id="score-form-container">
+<div id="score-form-container" data-reload-url="{% url 'gradebook:score_entry_form' class_obj.pk subject.pk %}">
 <div class="card bg-base-100 shadow-sm border border-base-200" x-data="{ adding: {% if assignments %}false{% else %}true{% endif %}, editing: null }">
     <div class="card-body p-2 sm:p-3 md:p-4">
         <!-- Header -->

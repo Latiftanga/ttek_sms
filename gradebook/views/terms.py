@@ -12,7 +12,7 @@ from django.views.decorators.http import require_POST
 
 from core.models import Term
 
-from ..term_scope import SESSION_KEY, scope_for_term, selectable_terms
+from ..term_scope import SESSION_KEY, scope_for_term, selectable_terms, parse_term_id
 from .base import admin_required, teacher_or_admin_required
 
 logger = logging.getLogger(__name__)
@@ -39,7 +39,8 @@ def _toast(message, kind='error'):
 @require_POST
 def select_term(request):
     """Remember which term this user's gradebook works on."""
-    term = selectable_terms().filter(pk=request.POST.get('term')).first()
+    picked = parse_term_id(request.POST.get('term'))
+    term = selectable_terms().filter(pk=picked).first() if picked else None
     if term is None:
         return _toast('That term is not available.')
     if term.is_current:

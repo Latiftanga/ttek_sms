@@ -7,7 +7,7 @@ from django.shortcuts import render, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpResponse
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 
 from .base import (
     teacher_or_admin_required, htmx_render, is_school_admin,
@@ -650,7 +650,12 @@ def _category_options(subject, term, moving=None):
         .values_list('assessment_category', 'n')
     )
     options = []
-    for cat in AssessmentCategory.objects.filter(is_active=True).order_by('order'):
+    # The assessment's own category is always listed, even if it has since
+    # been deactivated: otherwise the form would quietly post another one.
+    listed = Q(is_active=True)
+    if moving is not None:
+        listed |= Q(pk=moving.assessment_category_id)
+    for cat in AssessmentCategory.objects.filter(listed).order_by('order'):
         count = counts.get(cat.pk, 0)
         own = moving is not None and moving.assessment_category_id == cat.pk
         at_limit = cat.max_assessments > 0 and count >= cat.max_assessments and not own
@@ -658,6 +663,8 @@ def _category_options(subject, term, moving=None):
             label = f"{cat.name} ({count}/{cat.max_assessments})" + (' - Full' if at_limit else '')
         else:
             label = f"{cat.name} ({count})" if count else cat.name
+        if not cat.is_active:
+            label += ' - no longer used'
         attrs = {}
         if cat.default_max_marks is not None:
             attrs['data-default-marks'] = str(cat.default_max_marks)
@@ -691,6 +698,23 @@ def _assessment_name(category, subject, term, day, exclude=None):
         name = f"{base} {counter}"
         counter += 1
     return name
+
+
+def _record_id(value):
+    """A posted subject id as an int, or None when it isn't a number (filters then match nothing)."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _category_id(value):
+    """A posted category id (categories have UUID keys), or None when it isn't one."""
+    import uuid
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
 
 
 def _parse_points(value):
@@ -765,7 +789,7 @@ def assignment_create(request):
     if scope is None:
         return _inline_message('No current term set')
     term = scope.term
-    subject = Subject.objects.filter(pk=request.POST.get('subject_id') or None).first()
+    subject = Subject.objects.filter(pk=_record_id(request.POST.get('subject_id'))).first()
     if subject is None:
         return _inline_message('Missing required fields')
 
@@ -782,7 +806,7 @@ def assignment_create(request):
     # teachers on the same subject) both pass a category at its limit.
     with transaction.atomic():
         category = AssessmentCategory.objects.select_for_update().filter(
-            pk=request.POST['category_id'], is_active=True,
+            pk=_category_id(request.POST['category_id']), is_active=True,
         ).first()
         if category is None:
             return _inline_message('Choose a category and the day it was recorded.')
@@ -851,7 +875,7 @@ def assignment_edit(request, pk):
                 return _inline_message('Only an admin can move an assessment to another category.')
             # Moving in must respect the new category's limit, like adding.
             category = AssessmentCategory.objects.select_for_update().filter(
-                pk=new_category_id, is_active=True,
+                pk=_category_id(new_category_id), is_active=True,
             ).first()
             if category is None:
                 return _inline_message('Choose a category.')

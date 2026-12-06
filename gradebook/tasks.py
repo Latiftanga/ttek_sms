@@ -47,6 +47,9 @@ def generate_report_pdf(term_report, tenant_schema, shared_context=None):
 
         student = term_report.student
         current_term = term_report.term
+        # The class they were in that term, not today's (see report_class)
+        from .term_scope import report_class
+        term_class, term_class_teacher = report_class(student, current_term)
 
         # Get subject grades (use shared per-class prefetch if available -
         # bulk export passes one, a single-student download doesn't)
@@ -103,10 +106,7 @@ def generate_report_pdf(term_report, tenant_schema, shared_context=None):
             from .utils import encode_image_base64
 
             # Separate core and elective grades for SHS
-            is_shs_class = (
-                student.current_class
-                and student.current_class.level_type == 'shs'
-            )
+            is_shs_class = term_class and term_class.level_type == 'shs'
             show_core_elective = (
                 school and (
                     school.education_system == 'shs'
@@ -185,6 +185,8 @@ def generate_report_pdf(term_report, tenant_schema, shared_context=None):
             'rc_config': rc_config,
             'grading_system': grading_system,
             'next_term_date': next_term_date,
+            'term_class': term_class,
+            'term_class_teacher': term_class_teacher,
         }
 
         html_string = render_to_string('gradebook/report_card_pdf.html', context)
@@ -210,6 +212,8 @@ def build_feedback_context(term_report):
     """
     student = term_report.student
     term = term_report.term
+    from .term_scope import report_class
+    term_class, _ = report_class(student, term)
 
     # Get conduct display value
     conduct_display = ''
@@ -235,7 +239,7 @@ def build_feedback_context(term_report):
     return {
         'student_name': student.first_name,
         'full_name': str(student),
-        'class_name': student.current_class.name if student.current_class else '',
+        'class_name': term_class.name if term_class else '',
         'term': term.name if term else '',
         'position': term_report.position or '-',
         'out_of': term_report.out_of or '-',

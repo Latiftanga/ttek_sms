@@ -2074,6 +2074,22 @@ class PromotionReadinessTests(PromotionTestCase):
         self._promote()
         self.assertTrue(self._was_promoted())
 
+    def test_suspended_student_does_not_hold_up_the_class(self):
+        """Report cards are only made for active students, so a suspended one
+        can't be required to have one - but is still promoted with the class."""
+        from gradebook.models import TermReport
+
+        self._make_current(self.term3)
+        TermReport.objects.create(student=self.student, term=self.term3)
+        suspended, suspended_enrollment = self.create_student_with_enrollment('Kojo', 'STU-002', self.class_b1)
+        Student.objects.filter(pk=suspended.pk).update(status=Student.Status.SUSPENDED)
+
+        self._promote(**{f'action_{suspended.pk}': 'promote'})
+
+        self.assertTrue(self._was_promoted())
+        suspended_enrollment.refresh_from_db()
+        self.assertEqual(suspended_enrollment.status, Enrollment.Status.PROMOTED)
+
     def test_blocked_without_a_current_term(self):
         self.assertContains(self._promote(), 'No current term is set')
         self.assertFalse(self._was_promoted())
@@ -2547,6 +2563,41 @@ class YearSwitchTests(PromotionTestCase):
         self.assertIn('is_current', caught.exception.message_dict)
 
 
+class PromotionMovedStudentsTests(PromotionTestCase):
+    """Students recorded in a class but since moved to another are told apart
+    from those with no class, and their records can follow them."""
+
+    def setUp(self):
+        super().setUp()
+        self.class_b1_b = Class.objects.create(
+            level_type=Class.LevelType.BASIC, level_number=1, section='B', is_active=True,
+        )
+        self.moved, self.moved_enrollment = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        self.dropped, _ = self.create_student_with_enrollment('Kojo', 'STU-002', self.class_b1)
+        # Moved before records followed changes of class.
+        Student.objects.filter(pk=self.moved.pk).update(current_class=self.class_b1_b)
+        Student.objects.filter(pk=self.dropped.pk).update(current_class=None)
+
+    def test_warnings_tell_moved_and_classless_apart(self):
+        response = self.client.get(reverse('students:promotion_detail', args=[self.class_b1.pk]))
+
+        self.assertContains(response, '1 student moved to another class')
+        self.assertContains(response, '(now in B1-B)')
+        self.assertContains(response, '1 student needs a class')
+        self.assertContains(response, reverse('students:promotion_follow_moves', args=[self.class_b1.pk]))
+
+    def test_move_records_puts_them_in_their_class(self):
+        response = self.client.post(
+            reverse('students:promotion_follow_moves', args=[self.class_b1.pk]), HTTP_HX_REQUEST='true',
+        )
+
+        self.assertIn('Moved 1 record', response['HX-Trigger'])
+        self.moved_enrollment.refresh_from_db()
+        self.assertEqual(self.moved_enrollment.class_assigned, self.class_b1_b)
+        self.assertNotContains(response, 'moved to another class')
+        self.assertContains(response, '1 student needs a class')
+
+
 class CheckEnrollmentsCommandTests(PromotionTestCase):
     """The data check finds every kind of mismatch and fixes only the clear ones."""
 
@@ -2628,3 +2679,41 @@ class CurrentTermBelongsToCurrentYearTests(PromotionTestCase):
         self.assertIn('Add the terms for', self._toast(response))
         self.next_year.refresh_from_db()
         self.assertFalse(self.next_year.is_current)
+
+    def test_new_year_ticked_current_explains_instead_of_failing(self):
+        response = self.client.post(reverse('core:academic_year_create'), {
+            'name': '2026/2027', 'start_date': '2026-09-01', 'end_date': '2027-07-31', 'is_current': 'on',
+        }, HTTP_HX_REQUEST='true')
+
+        self.assertEqual(response.status_code, 422)
+        self.assertContains(response, 'without', status_code=422)
+        self.assertFalse(AcademicYear.objects.filter(name='2026/2027').exists())
+
+    def test_term_left_in_another_year_can_still_be_saved(self):
+        """Older data may have the current term outside the current year:
+        locking its grades (or any save) must not start failing."""
+        from core.models import Term
+
+        AcademicYear.objects.filter(pk=self.current_year.pk).update(is_current=False)
+        AcademicYear.objects.filter(pk=self.next_year.pk).update(is_current=True)
+        cache.clear()
+
+        self.old_term3.lock_grades(self.admin_user)
+
+        self.assertTrue(Term.objects.get(pk=self.old_term3.pk).grades_locked)
+
+    def test_switching_back_to_a_finished_year_lands_on_its_last_term(self):
+        """Going back to an earlier year (to promote students left there)
+        makes its last term current, where promotion happens."""
+        from core.models import Term
+
+        Term.objects.create(
+            academic_year=self.current_year, name='First Term', term_number=1,
+            start_date=date(2024, 9, 1), end_date=date(2024, 12, 15),
+        )
+        self.client.post(reverse('core:academic_year_set_current', args=[self.next_year.pk]), HTTP_HX_REQUEST='true')
+        self.assertEqual(Term.objects.get(is_current=True), self.new_term1)
+
+        self.client.post(reverse('core:academic_year_set_current', args=[self.current_year.pk]), HTTP_HX_REQUEST='true')
+
+        self.assertEqual(Term.objects.get(is_current=True), self.old_term3)

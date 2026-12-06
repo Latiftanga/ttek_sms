@@ -8,8 +8,8 @@
 <!-- Page Header -->
 <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 md:gap-4 mb-6">
     <div class="flex items-center gap-3 md:gap-4">
-        <a href="{% url 'gradebook:reports' %}?class={{ student.current_class.pk }}"
-           hx-get="{% url 'gradebook:reports' %}?class={{ student.current_class.pk }}"
+        <a href="{% url 'gradebook:reports' %}?class={{ term_class.pk }}"
+           hx-get="{% url 'gradebook:reports' %}?class={{ term_class.pk }}"
            hx-target="#main-content"
            hx-push-url="true"
            class="btn btn-ghost btn-sm btn-circle flex-shrink-0">
@@ -56,7 +56,7 @@
     </div>
     <div>
         <div class="text-xs text-base-content/60 uppercase">Class</div>
-        <div class="font-medium">{{ student.current_class.name }}</div>
+        <div class="font-medium">{{ term_class.name }}</div>
     </div>
     <div>
         <div class="text-xs text-base-content/60 uppercase">Term</div>

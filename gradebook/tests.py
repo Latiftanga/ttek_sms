@@ -2447,6 +2447,135 @@ class ChangeAssessmentFromColumnTests(PastTermTestCase):
         self.assertIn('closed', response['HX-Trigger'])
 
 
+class ReleaseReviewFixesTests(PastTermTestCase):
+    """Problems found reviewing the past-term gradebook before release."""
+
+    def test_student_promoted_this_year_counts_only_in_their_old_class(self):
+        """Recalculating the class a student was promoted into must not pull
+        them in (it would rewrite their old class's report card)."""
+        from gradebook.term_scope import scope_for_term
+
+        Enrollment.objects.filter(student=self.esi, academic_year=self.this_year).update(
+            status=Enrollment.Status.PROMOTED,
+        )
+        Student.objects.filter(pk=self.esi.pk).update(current_class=self.b5)
+        scope = scope_for_term(self.term)
+
+        self.assertIn(self.esi, scope.students(self.b4))
+        self.assertNotIn(self.esi, scope.students(self.b5))
+        self.assertIn(self.kofi, scope.students(self.b5))  # in B5 all this year
+        self.assertEqual(scope.class_of(Student.objects.get(pk=self.esi.pk)), self.b4)
+
+    def test_deactivated_category_stays_selected_when_changing_an_assessment(self):
+        from gradebook.views.scores import _category_options
+
+        quiz = AssessmentCategory.objects.create(name='Quiz', short_name='QZ', percentage=0, max_assessments=0)
+        quiz_test = Assignment.objects.create(
+            assessment_category=quiz, subject=self.maths, term=self.term,
+            name='QZ (Oct 01)', points_possible=20, date=date(2025, 10, 1),
+        )
+        AssessmentCategory.objects.filter(pk=quiz.pk).update(is_active=False)
+
+        options = _category_options(self.maths, self.term, moving=quiz_test)
+
+        own = [o for o in options if o['selected']]
+        self.assertEqual([o['value'] for o in own], [quiz.pk])
+        self.assertIn('no longer used', own[0]['label'])
+        self._login(self.admin)
+        self.client.post(reverse('gradebook:assignment_edit', args=[quiz_test.pk]),
+                         {'category_id': quiz.pk, 'points_possible': '25'}, HTTP_HX_REQUEST='true')
+        quiz_test.refresh_from_db()
+        self.assertEqual((quiz_test.assessment_category_id, quiz_test.points_possible), (quiz.pk, Decimal(25)))
+
+    def test_distribution_pdf_is_the_term_being_sent(self):
+        self._login(self.admin)
+        self._pick(self.past_term)
+
+        response = self.client.get(reverse('gradebook:report_distribution', args=[self.b4.pk]))
+
+        self.assertContains(response, f'?term={self.term.pk}')
+        self.assertNotContains(response, f'?term={self.past_term.pk}')
+
+    def test_standalone_sheet_reloads_itself_after_changes(self):
+        self._login(self.admin)
+        response = self.client.get(reverse('gradebook:score_entry_form', args=[self.b4.pk, self.maths.pk]))
+        self.assertContains(response, 'data-reload-url=')
+        self.assertContains(response, "addEventListener('assignmentsChanged'")
+
+    def test_malformed_ids_get_a_message_not_an_error(self):
+        self._login(self.admin)
+
+        response = self.client.post(reverse('gradebook:select_term'), {'term': 'abc'}, HTTP_HX_REQUEST='true')
+        self.assertIn('not available', response['HX-Trigger'])
+
+        response = self.client.get(reverse('gradebook:download_report_pdf', args=[self.esi.pk]) + '?term=abc')
+        self.assertEqual(response.status_code, 404)
+
+        response = self.client.post(reverse('gradebook:assignment_create'),
+                                    {'subject_id': 'x', 'category_id': 'y', 'date': '2025-10-01'},
+                                    HTTP_HX_REQUEST='true')
+        self.assertEqual(response.status_code, 204)
+        self.assertIn('Missing required fields', response['HX-Trigger'])
+
+        response = self.client.post(reverse('gradebook:assignment_create'),
+                                    {'subject_id': self.maths.pk, 'category_id': 'y', 'date': '2025-10-01'},
+                                    HTTP_HX_REQUEST='true')
+        self.assertIn('Choose a category', response['HX-Trigger'])
+
+        # A real category id still works (categories have UUID keys).
+        category = AssessmentCategory.objects.create(name='Quiz', short_name='QZ', percentage=0, max_assessments=0)
+        self.client.post(reverse('gradebook:assignment_create'),
+                         {'subject_id': self.maths.pk, 'category_id': str(category.pk), 'date': '2025-10-01'},
+                         HTTP_HX_REQUEST='true')
+        self.assertTrue(Assignment.objects.filter(assessment_category=category).exists())
+
+
+class ReportCardClassTests(PastTermTestCase):
+    """A report card names the class the student was in that term, and its
+    class teacher only for the current year (earlier years' aren't recorded)."""
+
+    def setUp(self):
+        super().setUp()
+        from gradebook.models import TermReport
+
+        Class.objects.filter(pk=self.b4.pk).update(class_teacher=self.teacher)
+        self.b4.refresh_from_db()
+        self.kofi_past = TermReport.objects.create(student=self.kofi, term=self.past_term)
+        self.esi_now = TermReport.objects.create(student=self.esi, term=self.term)
+        self._login(self.admin)
+
+    def _print(self, student, term):
+        return self.client.get(
+            reverse('gradebook:report_card_print', args=[student.pk]) + f'?term={term.pk}'
+        ).content.decode()
+
+    def test_last_years_report_names_last_years_class_without_a_teacher(self):
+        page = self._print(self.kofi, self.past_term)
+
+        self.assertIn(self.b4.name, page)
+        self.assertNotIn(f'>{self.b5.name}<', page)
+        self.assertNotIn('Ama Mensah', page)
+
+    def test_this_years_report_names_the_class_and_its_teacher(self):
+        from core.models import SchoolSettings
+
+        SchoolSettings.objects.update(rc_show_class_teacher=True)
+        page = self._print(self.esi, self.term)
+
+        self.assertIn(self.b4.name, page)
+        self.assertIn('Ama Mensah', page)
+
+    def test_on_screen_report_and_message_use_that_terms_class(self):
+        from gradebook.tasks import build_feedback_context
+
+        response = self.client.get(
+            reverse('gradebook:student_report', args=[self.kofi.pk]) + f'?term={self.past_term.pk}'
+        )
+        self.assertEqual(response.context['term_class'], self.b4)
+        self.assertIsNone(response.context['term_class_teacher'])
+        self.assertEqual(build_feedback_context(self.kofi_past)['class_name'], self.b4.name)
+
+
 class ScoreAuditRetentionTests(GradebookTenantTestCase):
     def test_audit_logs_are_kept_for_two_years(self):
         from django.utils import timezone

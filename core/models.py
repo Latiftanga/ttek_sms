@@ -222,6 +222,12 @@ class AcademicYear(models.Model):
         current_term = Term.objects.filter(is_current=True).first()
         if current_term is None or current_term.academic_year_id == self.pk:
             return ''
+        if self._state.adding:
+            # A year being created has no terms yet.
+            return (
+                f"Save {self.name or 'this year'} without \"Set as Current\", add its terms, "
+                f"then set it as current."
+            )
         if Term.objects.filter(academic_year=self).exists():
             return ''
         return f"Add the terms for {self} first, so the school has a term to work in."
@@ -229,14 +235,21 @@ class AcademicYear(models.Model):
     def _bring_current_term_along(self):
         """
         The current term always belongs to the current year: when this year
-        becomes current, its term covering today (or its first term) does too.
+        becomes current, its term covering today does too. Otherwise its last
+        term for a year that has ended (switching back to finish its
+        promotions), or its first term for one that hasn't started.
         """
         current_term = Term.objects.filter(is_current=True).first()
         if current_term is None or current_term.academic_year_id == self.pk:
             return
         today = timezone.localdate()
         terms = Term.objects.filter(academic_year=self)
-        term = terms.filter(start_date__lte=today, end_date__gte=today).first() or terms.order_by('term_number').first()
+        term = terms.filter(start_date__lte=today, end_date__gte=today).first()
+        if term is None:
+            if terms.filter(end_date__gte=today).exists():
+                term = terms.order_by('term_number').first()
+            else:
+                term = terms.order_by('-end_date').first()
         Term.objects.filter(pk=current_term.pk).update(is_current=False)
         if term is not None:
             Term.objects.filter(pk=term.pk).update(is_current=True)
@@ -461,10 +474,19 @@ class Term(models.Model):
                     'school_days': 'School days must be weekday numbers between 1 (Monday) and 7 (Sunday).'
                 })
 
-        if self.is_current:
+        # Checked only when a term is being made current, so a term that is
+        # already current (even one left in another year by older data) can
+        # still be saved - locking its grades, changing its dates.
+        if self.is_current and not self._was_current():
             reason = self.other_year_reason()
             if reason:
                 raise ValidationError({'is_current': reason})
+
+    def _was_current(self):
+        return (
+            not self._state.adding
+            and Term.objects.filter(pk=self.pk, is_current=True).exists()
+        )
 
     @property
     def school_days_set(self):

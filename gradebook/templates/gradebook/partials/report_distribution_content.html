@@ -182,7 +182,7 @@
                                 <i class="fa-solid fa-comment-sms text-warning text-xs"></i>
                             </button>
                             {% endif %}
-                            <a href="{% url 'gradebook:download_report_pdf' student.pk %}"
+                            <a href="{% url 'gradebook:download_report_pdf' student.pk %}?term={{ current_term.pk }}"
                                target="_blank"
                                class="btn btn-ghost btn-xs btn-square"
                                title="Download PDF">

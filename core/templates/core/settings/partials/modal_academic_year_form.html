@@ -17,6 +17,9 @@
                 <input type="checkbox" name="is_current" class="checkbox checkbox-sm checkbox-primary" {% if form.is_current.value %}checked{% endif %}>
                 <span class="label-text text-sm">Set as Current Academic Year</span>
             </label>
+            {% for error in form.is_current.errors %}
+            <p class="text-error text-xs">{{ error }}</p>
+            {% endfor %}
         </div>
         {% if form.errors %}
         <div class="alert alert-error mt-4">

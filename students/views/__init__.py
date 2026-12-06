@@ -53,6 +53,7 @@ from .promotion import (
     promotion_detail,
     promotion_process,
     promotion_revert,
+    promotion_follow_moves,
 )
 
 # House views
@@ -132,6 +133,7 @@ __all__ = [
     'promotion_detail',
     'promotion_process',
     'promotion_revert',
+    'promotion_follow_moves',
     # Houses
     'house_index',
     'house_create',

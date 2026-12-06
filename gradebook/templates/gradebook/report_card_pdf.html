@@ -618,7 +618,7 @@
                 </div>
                 <div class="student-info-cell">
                     <span class="info-label">Class</span>
-                    <span class="info-value">{{ student.current_class.name }}</span>
+                    <span class="info-value">{{ term_class.name }}</span>
                 </div>
                 <div class="student-info-cell">
                     <span class="info-label">Gender</span>
@@ -630,10 +630,10 @@
                     <span class="info-value">{{ student.house.name }}</span>
                 </div>
                 {% endif %}
-                {% if rc_config.rc_show_class_teacher and student.current_class.class_teacher %}
+                {% if rc_config.rc_show_class_teacher and term_class_teacher %}
                 <div class="student-info-cell">
                     <span class="info-label">Class Teacher</span>
-                    <span class="info-value">{{ student.current_class.class_teacher.full_name }}</span>
+                    <span class="info-value">{{ term_class_teacher.full_name }}</span>
                 </div>
                 {% endif %}
             </div>

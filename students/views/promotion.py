@@ -111,7 +111,9 @@ def _promotion_blockers(class_obj, current_year):
     if term.term_number < last_term:
         return [f'It\'s still {term.name}. Promote after the last term\'s report cards are done.']
 
-    students = _students_to_process(class_obj, current_year)
+    # Report cards are only made for active students; a suspended one is
+    # still promoted with the class but can't be expected to have one.
+    students = _students_to_process(class_obj, current_year).filter(status=Student.Status.ACTIVE)
     without_report = students.exclude(term_reports__term=term).count()
     if without_report:
         return [(
@@ -277,6 +279,8 @@ def _render_promotion_detail(request, class_obj):
     # Get students with active enrollment in this class for current year
     students = _students_to_process(class_obj, current_year).order_by('last_name', 'first_name')
     unplaced = list(_unplaced(class_obj, current_year).order_by('last_name', 'first_name'))
+    moved_elsewhere = [s for s in unplaced if s.current_class_id]
+    without_class = [s for s in unplaced if not s.current_class_id]
 
     # Students already promoted/repeated/graduated out of this class this
     # cycle - surfaced so an admin who mis-processed a class can revert it
@@ -315,7 +319,8 @@ def _render_promotion_detail(request, class_obj):
         'default_repeat_pk': str(class_obj.pk),
         'processed_count': processed_count,
         'blockers': _promotion_blockers(class_obj, current_year) if students else [],
-        'unplaced': unplaced,
+        'moved_elsewhere': moved_elsewhere,
+        'without_class': without_class,
     })
 
 
@@ -640,6 +645,34 @@ def promotion_process(request):
 
     messages.success(request, summary)
     return redirect('students:promotion')
+
+
+@admin_required
+def promotion_follow_moves(request, pk):
+    """
+    Move the yearly class records of students recorded in ``pk`` but now in
+    another class to the class they're in, so they're promoted from there.
+    (Records made before changes of class moved them along.)
+    """
+    if request.method != 'POST':
+        return HttpResponse(status=405)
+    class_obj = get_object_or_404(Class, pk=pk)
+    current_year = AcademicYear.get_current()
+    if not current_year:
+        return _htmx_toast_or_redirect(request, 'No current academic year set.')
+
+    with transaction.atomic():
+        moved = list(_unplaced(class_obj, current_year).exclude(current_class=None))
+        for student in moved:
+            Enrollment.sync_with_current_class(student)
+
+    response = _render_promotion_detail(request, class_obj)
+    response['HX-Trigger'] = json.dumps({'showToast': {
+        'message': f'Moved {len(moved)} record{"s" if len(moved) != 1 else ""} to the class '
+                   f'{"they are" if len(moved) != 1 else "the student is"} in now.',
+        'type': 'success',
+    }})
+    return response
 
 
 @admin_required

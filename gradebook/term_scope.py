@@ -26,6 +26,15 @@ from core.utils import is_school_admin
 
 SESSION_KEY = 'gradebook_term'
 
+
+def parse_term_id(value):
+    """``value`` as a term id (Term keys are UUIDs), or None if it isn't one."""
+    import uuid
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
 LOCKED_REASON = 'Grades are locked for this term. An admin can unlock them.'
 CLOSED_REASON = 'This term is closed. Ask an admin to open it for catch-up.'
 
@@ -85,12 +94,18 @@ class TermScope:
         )
         if not self.in_current_year:
             return Student.objects.filter(in_class_that_year).distinct()
-        moved_on = in_class_that_year & Q(enrollments__status__in=(
+        processed = (
             Enrollment.Status.PROMOTED, Enrollment.Status.REPEATED, Enrollment.Status.GRADUATED,
-        ))
-        return Student.objects.filter(
-            Q(current_class=class_obj, status=Student.Status.ACTIVE) | moved_on
-        ).distinct()
+        )
+        moved_on = in_class_that_year & Q(enrollments__status__in=processed)
+        # Promoted (or repeated) into this class from another this year:
+        # their term was spent in that class, so they count there, not here
+        # (or recalculating this class would rewrite their report cards).
+        arrived = Enrollment.objects.filter(
+            academic_year_id=self.term.academic_year_id, status__in=processed,
+        ).exclude(class_assigned=class_obj).values('student_id')
+        in_class_now = Q(current_class=class_obj, status=Student.Status.ACTIVE) & ~Q(pk__in=arrived)
+        return Student.objects.filter(in_class_now | moved_on).distinct()
 
     def subject_students(self, class_subject):
         """
@@ -141,6 +156,21 @@ class TermScope:
             student=student, academic_year_id=self.term.academic_year_id,
         ).select_related('class_assigned').first()
         return enrollment.class_assigned if enrollment else None
+
+
+def report_class(student, term):
+    """
+    (class, class teacher) to print on ``student``'s report for ``term``: the
+    class they were in that term (their class today if no record says), and
+    its teacher only for the current year - who taught a class in an earlier
+    year isn't recorded, and today's teacher would be the wrong name.
+    """
+    scope = scope_for_term(term) if term is not None else None
+    term_class = (scope.class_of(student) if scope else None) or student.current_class
+    teacher = None
+    if term_class is not None and (scope is None or scope.in_current_year):
+        teacher = term_class.class_teacher
+    return term_class, teacher
 
 
 def scope_for_term(term):

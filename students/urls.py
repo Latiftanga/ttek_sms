@@ -56,6 +56,7 @@ urlpatterns = [
     path('promotion/<int:pk>/', views.promotion_detail, name='promotion_detail'),
     path('promotion/process/', views.promotion_process, name='promotion_process'),
     path('promotion/<int:pk>/revert/', views.promotion_revert, name='promotion_revert'),
+    path('promotion/<int:pk>/follow-moves/', views.promotion_follow_moves, name='promotion_follow_moves'),
 
     # Houses
     path('houses/', views.house_index, name='houses'),

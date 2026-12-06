@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.views.decorators.cache import cache_control
 from django.views.decorators.http import require_GET
 from django.views.decorators.vary import vary_on_headers
+from django.core.exceptions import ValidationError
 from django.db import connection
 
 from .models import SchoolSettings, AcademicYear, Term
@@ -4481,7 +4482,7 @@ def my_results(request):
     if selected_term_id:
         try:
             selected_term = Term.objects.get(pk=selected_term_id)
-        except Term.DoesNotExist:
+        except (Term.DoesNotExist, ValidationError):  # unknown, or not a term id at all
             selected_term = current_term
     else:
         selected_term = current_term
@@ -4552,7 +4553,7 @@ def my_results_pdf(request):
     if selected_term_id:
         try:
             selected_term = Term.objects.get(pk=selected_term_id)
-        except Term.DoesNotExist:
+        except (Term.DoesNotExist, ValidationError):  # unknown, or not a term id at all
             messages.error(request, 'Invalid term selected.')
             return redirect('core:my_results')
     else:

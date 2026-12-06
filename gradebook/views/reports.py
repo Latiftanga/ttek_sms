@@ -24,7 +24,7 @@ from ..models import (
     ReportDistributionLog,
 )
 from ..utils import get_school_context, compute_report_category_scores, attach_category_scores
-from ..term_scope import scope_for_term, term_scope
+from ..term_scope import parse_term_id, report_class, scope_for_term, term_scope
 from academics.models import Class
 from students.models import Student, Enrollment
 from core.models import SchoolSettings, Term
@@ -52,9 +52,8 @@ def _report_scope(request):
     term's report) wins, else the term the user is working on. scope is
     None only when the school has no current term.
     """
-    term_id = request.GET.get('term')
-    if term_id:
-        term = get_object_or_404(Term, pk=term_id)
+    if request.GET.get('term'):
+        term = get_object_or_404(Term, pk=parse_term_id(request.GET['term']))
         return term, scope_for_term(term)
     scope = term_scope(request)
     return (scope.term if scope else None), scope
@@ -81,7 +80,8 @@ def _get_student_report_data(student, current_term):
 
     school_ctx = get_school_context()
     school = school_ctx.get('school')
-    is_shs_class = student.current_class and student.current_class.level_type == 'shs'
+    term_class, term_class_teacher = report_class(student, current_term)
+    is_shs_class = term_class and term_class.level_type == 'shs'
 
     if school:
         show_core_elective = school.education_system == 'shs' or (school.has_shs_levels and is_shs_class)
@@ -115,6 +115,8 @@ def _get_student_report_data(student, current_term):
         'grading_system': grading_system,
         'is_shs': show_core_elective,
         'school': school,
+        'term_class': term_class,
+        'term_class_teacher': term_class_teacher,
     }
 
 

@@ -64,4 +64,20 @@
         <button>close</button>
     </form>
 </dialog>
+
+<script>
+// Reload the table after an assessment is added, changed or deleted (the
+// score entry page with class/subject pickers has its own handler).
+(function () {
+    if (window._standaloneSheetReload) return;
+    window._standaloneSheetReload = true;
+    document.body.addEventListener('assignmentsChanged', function () {
+        var sheet = document.getElementById('score-form-container');
+        if (!sheet || !sheet.dataset.reloadUrl || document.getElementById('class-select')) return;
+        htmx.ajax('GET', sheet.dataset.reloadUrl, {
+            target: '#score-form-container', swap: 'outerHTML'
+        });
+    });
+})();
+</script>
 {% endblock %}
