@@ -1040,7 +1040,9 @@ class UsersAccessTests(TenantTestCase):
             )
 
         self.no_account = student(1, self.form1)
-        self.never = student(2, self.form1, User.objects.create_user(email=None, password='x', is_student=True))
+        self.never = student(2, self.form1, User.objects.create_user(
+            email=None, password='x', is_student=True, must_change_password=True,
+        ))
         active_user = User.objects.create_user(email=None, password='x', is_student=True)
         User.objects.filter(pk=active_user.pk).update(last_login='2026-01-01T00:00Z')
         self.active = student(3, self.form1, active_user)
@@ -1124,6 +1126,23 @@ class UsersAccessTests(TenantTestCase):
             self.assertTrue(student.user.must_change_password)
         self.assertIsNone(self.no_account.user.email)
         self.assertEqual(response.context['login_qr'][:22], 'data:image/png;base64,')
+
+    def test_slips_never_replace_a_password_the_person_chose(self):
+        from django.urls import reverse
+
+        from accounts.access import OWN_PASSWORD_REASON
+
+        own = User.objects.get(pk=self.active.user_id)
+        own.set_password('my-own-choice-1')
+        own.save()
+
+        response = self.client.post(reverse('accounts:users_access_slips', args=['students']), {'ids': [self.active.pk]})
+
+        self.assertEqual(response.context['batch'].slips, [])
+        self.assertEqual(response.context['batch'].skipped, [(self.active.full_name, OWN_PASSWORD_REASON)])
+        self.assertContains(response, 'Reset password on their page')
+        own.refresh_from_db()
+        self.assertTrue(own.check_password('my-own-choice-1'))
 
     def test_slips_for_teachers_and_guardians_without_email_use_their_phone(self):
         from django.urls import reverse

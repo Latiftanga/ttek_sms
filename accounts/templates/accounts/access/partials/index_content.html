@@ -81,7 +81,7 @@ activate/deactivate, so everything the page needs lives inside #access-page.
               toggleAll(on) { this.$el.querySelectorAll('input[name=ids]').forEach(c => c.checked = on); this.count() }
           }"
           @change="count()"
-          @submit="if (!confirm('Print login slips for ' + selected + ' selected?\n\nAnyone selected who already has an account gets a NEW temporary password; their old password stops working.')) { $event.preventDefault() } else { setTimeout(() => htmx.trigger(document.body, 'accessChanged'), 1500) }">
+          @submit="if (!confirm('Print login slips for ' + selected + ' selected?\n\nPeople who have already chosen their own password are skipped. Anyone still on a temporary password gets a new one, and their old slip stops working.')) { $event.preventDefault() } else { setTimeout(() => htmx.trigger(document.body, 'accessChanged'), 1500) }">
         {% csrf_token %}
         <input type="hidden" name="search" value="{{ search }}">
         <input type="hidden" name="status" value="{{ status_filter }}">
@@ -114,9 +114,9 @@ activate/deactivate, so everything the page needs lives inside #access-page.
                 </button>
             </div>
             <p class="px-3 pb-3 -mt-1 text-xs text-base-content/60">
-                Login slips create accounts for anyone without one and give everyone selected a temporary password
+                Login slips create accounts for anyone without one and give a new temporary password to anyone still on one
                 {% if kind.key == 'students' %}(students sign in with their admission number){% else %}(they sign in with their email or phone){% endif %}.
-                Each person chooses their own password after signing in.
+                People who have already chosen their own password are skipped, so their password is never changed.
             </p>
         </div>
 

@@ -20,6 +20,10 @@ from .services import generate_temp_password, password_handover, set_temporary_p
 
 logger = logging.getLogger(__name__)
 
+OWN_PASSWORD_REASON = (
+    "already chose their own password. If they've forgotten it, use Reset password on their page"
+)
+
 # Temporary passwords are hashed one by one, which takes a moment each, so
 # keep a single request to a class-sized batch.
 MAX_BATCH = 100
@@ -213,8 +217,10 @@ def prepare_login_slips(request, kind, pks):
     Give each selected person a working temporary password - creating their
     account if they have none - and return the hand-overs to print.
 
-    Existing passwords are replaced, so this is only done on an explicit
-    admin request. The admin's own account is never touched.
+    Only temporary passwords are ever replaced (accounts never signed into,
+    or a lost slip). Anyone who has chosen their own password is skipped:
+    resetting a forgotten password is a deliberate, per-person action on
+    their page. The admin's own account is never touched.
     """
     batch = SlipBatch()
     for person in kind.queryset().filter(pk__in=pks).order_by(*kind.order_by):
@@ -222,6 +228,11 @@ def prepare_login_slips(request, kind, pks):
         user = person.user
         if user == request.user:
             batch.skipped.append((name, "that's your own account"))
+            continue
+        if user is not None and not user.must_change_password:
+            # They signed in and chose their own password; a slip would
+            # replace it and lock them out.
+            batch.skipped.append((name, OWN_PASSWORD_REASON))
             continue
         try:
             if user is None:
