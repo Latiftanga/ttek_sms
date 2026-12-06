@@ -65,6 +65,32 @@
     <script defer src="{% static 'js/alpine.min.js' %}"></script>
 
     <style>
+        /* Page actions: a header's "more" menu (.dropdown.page-actions) shows its
+           items as buttons whenever they fit on the header line (fitPageActions
+           below adds .is-inline), and folds back into the menu when they don't. */
+        .page-actions.is-inline > :first-child { display: none !important; }
+        .page-actions.is-inline > .dropdown-content {
+            position: static !important; display: flex !important; flex-direction: row;
+            flex-wrap: nowrap; align-items: center; gap: .375rem;
+            opacity: 1 !important; scale: 1 !important; visibility: visible !important;
+            width: auto !important; max-height: none; margin: 0; padding: 0;
+            background: transparent; border: 0; box-shadow: none; animation: none; transition: none;
+        }
+        .page-actions.is-inline > .dropdown-content > li { margin: 0 !important; padding: 0 !important; border: 0 !important; }
+        .page-actions.is-inline > .dropdown-content > li.menu-title,
+        .page-actions.is-inline > .dropdown-content > li:empty,
+        .page-actions.is-inline > .dropdown-content > li > hr,
+        .page-actions.is-inline > .dropdown-content .divider { display: none; }
+        .page-actions.is-inline > .dropdown-content > li > :is(a, button, span, label) {
+            display: inline-flex; align-items: center; gap: .375rem; white-space: nowrap;
+            min-height: 2rem !important; height: 2rem; padding: 0 .75rem; font-size: .8125rem; font-weight: 500;
+            border: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent);
+            border-radius: var(--radius-field, .5rem); background: var(--color-base-100);
+        }
+        .page-actions.is-inline > .dropdown-content > li > :is(a, button, label):hover {
+            background: var(--color-base-200);
+        }
+
         /* FontAwesome: swap fonts to prevent invisible text on slow connections */
         @font-face { font-family: "Font Awesome 6 Free"; font-display: swap; }
         @font-face { font-family: "Font Awesome 6 Brands"; font-display: swap; }
@@ -1182,6 +1208,39 @@
             // ========================================
             // Flash messages (HX-Trigger: flashMessages)
             // ========================================
+            // Page actions: show a header menu's items as buttons when they fit
+            // beside the page title (keeping at least 10rem for the title),
+            // otherwise leave them in the menu. Re-checked on resize and after
+            // every htmx swap.
+            function fitPageActions() {
+                document.querySelectorAll('.page-actions').forEach(function (menu) {
+                    var header = menu.parentElement;
+                    while (header && !header.querySelector(':scope h1, :scope h2') && header !== document.body) {
+                        header = header.parentElement;
+                    }
+                    var heading = header && header.querySelector('h1, h2');
+                    var title = heading && heading.parentElement;
+                    var isDetails = menu.tagName === 'DETAILS';
+                    menu.classList.add('is-inline');
+                    if (isDetails) menu.open = true;
+                    var fits = window.innerWidth >= 640 && header &&
+                        header.scrollWidth <= header.clientWidth + 1 &&
+                        (!title || title.getBoundingClientRect().width >= 160);
+                    if (!fits) {
+                        menu.classList.remove('is-inline');
+                        if (isDetails) menu.open = false;
+                    }
+                });
+            }
+            window.fitPageActions = fitPageActions;
+            document.addEventListener('DOMContentLoaded', fitPageActions);
+            document.body.addEventListener('htmx:afterSettle', fitPageActions);
+            var fitTimer;
+            window.addEventListener('resize', function () {
+                clearTimeout(fitTimer);
+                fitTimer = setTimeout(fitPageActions, 100);
+            });
+
             function showFlash(message, type) {
                 const box = document.getElementById('flash-messages');
                 if (!box) return;

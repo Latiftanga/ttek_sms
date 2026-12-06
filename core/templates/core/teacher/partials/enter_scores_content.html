@@ -1,8 +1,10 @@
-{% load core_tags static %}
+{% load core_tags static gradebook_terms %}
 
 <div id="enter-scores-page"
      x-data="{ init() { localStorage.setItem('teacherScoreViewMode', '{% if view_mode == 'student' %}student{% else %}table{% endif %}'); } }"
      x-init="init()">
+{% gradebook_term_bar %}
+
 <!-- Page Header -->
 <div class="flex items-center gap-2 sm:gap-3 mb-4">
     <a href="{% url 'core:my_grading' %}"
@@ -16,13 +18,13 @@
     </a>
     <div class="flex-1 min-w-0">
         <h1 class="text-base sm:text-xl font-bold truncate">{{ subject.name }}</h1>
-        <p class="text-[10px] sm:text-xs text-base-content/60">{{ class_obj.name }}</p>
+        <p class="text-[10px] sm:text-xs text-base-content/60">{{ class_obj.name }}{% if current_term %} · {{ current_term.name }} {{ current_term.academic_year.name }}{% endif %}</p>
     </div>
     <div class="flex flex-wrap items-center gap-2 shrink-0">
-        {% if grades_locked %}
-        <span class="badge badge-warning badge-sm gap-1">
-            <i class="fa-solid fa-lock text-xs"></i>
-            <span class="hidden sm:inline">Locked</span>
+        {% if not editing_allowed %}
+        <span class="badge badge-warning badge-sm gap-1" title="{{ change_refusal }}">
+            <i class="fa-solid {% if grades_locked %}fa-lock{% else %}fa-eye{% endif %} text-xs"></i>
+            <span class="hidden sm:inline">{% if grades_locked %}Locked{% else %}View only{% endif %}</span>
         </span>
         {% endif %}
         <!-- View Toggle - DaisyUI swap -->
@@ -40,12 +42,12 @@
             <!-- swap-on: Student icon -->
             <i class="swap-on fa-solid fa-id-card {% if view_mode == 'student' %}text-primary{% endif %}"></i>
         </label>
-        <div class="dropdown dropdown-end">
+        <div class="dropdown page-actions dropdown-end">
             <button type="button" tabindex="0" class="btn btn-ghost btn-sm min-h-[44px] min-w-[44px] touch-action-manipulation" title="More options">
                 <i class="fa-solid fa-ellipsis-vertical"></i>
             </button>
             <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-50 w-64 p-2 shadow-lg border border-base-200 whitespace-nowrap">
-                {% if not grades_locked %}
+                {% if editing_allowed %}
                 <li>
                     <button class="min-h-[44px] touch-action-manipulation"
                             hx-get="{% url 'gradebook:assignments' subject.pk %}"
@@ -85,7 +87,7 @@
                         <i class="fa-solid fa-file-excel text-success"></i> Export Excel
                     </a>
                 </li>
-                {% if not grades_locked %}
+                {% if editing_allowed %}
                 <li class="border-t border-base-200 mt-1 pt-1">
                     <button class="min-h-[44px] touch-action-manipulation" onclick="document.getElementById('modal_import').showModal()">
                         <i class="fa-solid fa-upload text-primary"></i> Import Scores
@@ -104,10 +106,10 @@
      hx-select="#score-entry-container"
      hx-swap="outerHTML">
 
-{% if grades_locked %}
+{% if not editing_allowed %}
 <div class="alert alert-warning mb-4 py-2">
-    <i class="fa-solid fa-lock"></i>
-    <span class="text-sm">Grades locked - view only</span>
+    <i class="fa-solid {% if grades_locked %}fa-lock{% else %}fa-eye{% endif %}"></i>
+    <span class="text-sm">View only: {{ change_refusal }}</span>
 </div>
 {% endif %}
 
@@ -122,7 +124,7 @@
         <p class="text-sm text-base-content/60 mb-4">
             Create assignments (tests, quizzes) to start entering scores.
         </p>
-        {% if not grades_locked %}
+        {% if editing_allowed %}
         <button type="button" class="btn btn-primary"
                 onclick="document.getElementById('modal_assignments').showModal(); htmx.ajax('GET', '{% url "gradebook:assignments" subject.pk %}', {target: '#assignments-container', swap: 'outerHTML'});">
             <i class="fa-solid fa-plus"></i>

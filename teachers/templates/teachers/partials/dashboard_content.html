@@ -1,4 +1,4 @@
-{% load core_tags %}
+{% load core_tags gradebook_terms %}
 
 <!-- Welcome Header -->
 <div class="flex items-center gap-3 sm:gap-4 mb-6">
@@ -28,7 +28,7 @@
             {% endif %}
         </p>
     </div>
-    <div class="dropdown dropdown-end shrink-0">
+    <div class="dropdown page-actions dropdown-end shrink-0">
         <label tabindex="0" class="btn btn-ghost btn-sm btn-square">
             <i class="fa-solid fa-ellipsis-vertical"></i>
         </label>
@@ -77,6 +77,9 @@
         </ul>
     </div>
 </div>
+
+{% url 'core:my_grading' as my_grading_url %}
+{% gradebook_catch_up_notice next_url=my_grading_url %}
 
 <!-- Quick Actions - Grid on mobile, inline on tablet -->
 <div class="lg:hidden mb-6">

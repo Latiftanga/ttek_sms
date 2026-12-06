@@ -15,7 +15,7 @@ from django.views.decorators.vary import vary_on_headers
 from django.db import connection
 
 from .models import SchoolSettings, AcademicYear, Term
-from .utils import ratelimit, admin_required, htmx_render
+from .utils import ratelimit, admin_required, get_client_ip, htmx_render
 from .forms import (
     SchoolBasicInfoForm,
     SchoolBrandingForm,
@@ -3252,9 +3252,9 @@ def take_attendance(request, class_id):
 @login_required
 def my_grading(request):
     """Teacher's grading dashboard - view and enter scores for assigned classes."""
-    from django.db.models import Count, F
-    from academics.models import ClassSubject, StudentSubjectEnrollment
+    from academics.models import ClassSubject
     from gradebook.models import Assignment, Score, AssessmentCategory
+    from gradebook.term_scope import term_scope
 
     user = request.user
 
@@ -3264,7 +3264,8 @@ def my_grading(request):
         return redirect('core:index')
 
     teacher = user.teacher_profile
-    current_term = Term.get_current()
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
 
     # Get teacher's class-subject assignments
     assignments = ClassSubject.objects.filter(
@@ -3274,78 +3275,26 @@ def my_grading(request):
         'class_assigned__level_number', 'class_assigned__name', 'subject__name'
     )
 
-    # Pre-compute enrollment, assignment, and score counts efficiently
-    assignment_counts = {}
-    enrollment_counts = {}
-    enrolled_ids_by_cs = {}
-
-    if current_term and assignments.exists():
-        cs_ids = list(assignments.values_list('id', flat=True))
-        subject_ids = list(assignments.values_list('subject_id', flat=True).distinct())
-
-        # Get enrolled student counts per ClassSubject
-        for row in StudentSubjectEnrollment.objects.filter(
-            class_subject_id__in=cs_ids,
-            is_active=True,
-            student__current_class_id=F('class_subject__class_assigned_id'),
-        ).values('class_subject_id', 'student_id'):
-            enrolled_ids_by_cs.setdefault(row['class_subject_id'], set()).add(row['student_id'])
-
-        enrollment_counts = {cs_id: len(ids) for cs_id, ids in enrolled_ids_by_cs.items()}
-
-        # Get assignment counts per subject in one query
-        assignment_counts = dict(
-            Assignment.objects.filter(
-                subject_id__in=subject_ids,
-                term=current_term
-            ).values('subject_id').annotate(
-                count=Count('id')
-            ).values_list('subject_id', 'count')
-        )
-
-        # Get score counts per (class, subject, student) for per-subject filtering
-        score_data = Score.objects.filter(
-            assignment__term=current_term,
-            assignment__subject_id__in=subject_ids,
-        ).values(
-            'student__current_class_id',
-            'assignment__subject_id',
-            'student_id',
-        ).annotate(count=Count('id'))
-
-        # Build lookup: {(class_id, subject_id): {student_id: count}}
-        score_by_cs_student = {}
-        for item in score_data:
-            key = (item['student__current_class_id'], item['assignment__subject_id'])
-            score_by_cs_student.setdefault(key, {})[item['student_id']] = item['count']
-
-    # Build class data using pre-computed values (no additional queries)
+    # Progress per class/subject for the selected term, counted over who was
+    # in the class during it (last year's class list for an earlier term).
     class_data = []
     for cs in assignments:
-        cls_id = cs.class_assigned_id
-        subj_id = cs.subject_id
-        enrolled = enrollment_counts.get(cs.id, 0)
-
-        term_assignments = assignment_counts.get(subj_id, 0)
-
-        # Only count scores from enrolled students
-        per_student = score_by_cs_student.get((cls_id, subj_id), {})
-        enrolled_ids = enrolled_ids_by_cs.get(cs.id, set())
-        scores_entered = sum(cnt for sid, cnt in per_student.items() if sid in enrolled_ids)
-
-        if term_assignments > 0 and enrolled > 0:
-            total_possible = term_assignments * enrolled
-            progress = round((scores_entered / total_possible) * 100)
-        else:
-            progress = 0
+        student_ids = set(scope.subject_students(cs).values_list('pk', flat=True)) if scope else set()
+        term_assignment_ids = list(Assignment.objects.filter(
+            subject_id=cs.subject_id, term=current_term,
+        ).values_list('pk', flat=True)) if scope else []
+        scores_entered = Score.objects.filter(
+            assignment_id__in=term_assignment_ids, student_id__in=student_ids,
+        ).count() if student_ids and term_assignment_ids else 0
+        total_possible = len(term_assignment_ids) * len(student_ids)
 
         class_data.append({
             'class': cs.class_assigned,
             'subject': cs.subject,
-            'student_count': enrolled,
-            'assignments': term_assignments,
+            'student_count': len(student_ids),
+            'assignments': len(term_assignment_ids),
             'scores_entered': scores_entered,
-            'progress': progress,
+            'progress': round(scores_entered / total_possible * 100) if total_possible else 0,
         })
 
     # Get categories for reference
@@ -3365,10 +3314,11 @@ def my_grading(request):
 @login_required
 def enter_scores(request, class_id, subject_id):
     """Teacher enters scores for a specific class/subject."""
-    from academics.models import Class, ClassSubject, StudentSubjectEnrollment, Subject
+    from academics.models import Class, ClassSubject, Subject
     from gradebook.models import Assignment, Score, AssessmentCategory
-    from students.models import Student
     from collections import defaultdict
+
+    from gradebook.term_scope import term_scope
 
     user = request.user
 
@@ -3380,7 +3330,8 @@ def enter_scores(request, class_id, subject_id):
     teacher = user.teacher_profile
     class_obj = get_object_or_404(Class, pk=class_id)
     subject = get_object_or_404(Subject, pk=subject_id)
-    current_term = Term.get_current()
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
 
     # Check permission: must be assigned to teach this subject in this class
     class_subject = ClassSubject.objects.filter(
@@ -3393,19 +3344,14 @@ def enter_scores(request, class_id, subject_id):
         messages.error(request, 'You are not assigned to teach this subject in this class.')
         return redirect('core:my_grading')
 
-    # Check if grades are locked
+    # Locked, or an earlier term not open for catch-up: view only
     grades_locked = current_term.grades_locked if current_term else True
+    change_refusal = scope.change_refusal(user) if scope else 'No current term set.'
 
-    # Only show students enrolled in this subject
-    enrolled_student_ids = list(StudentSubjectEnrollment.objects.filter(
-        class_subject=class_subject,
-        is_active=True
-    ).values_list('student_id', flat=True))
-
-    students = list(Student.objects.filter(
-        id__in=enrolled_student_ids,
-        current_class=class_obj
-    ).only('id', 'first_name', 'last_name', 'admission_number', 'photo').order_by('last_name', 'first_name')) if enrolled_student_ids else []
+    # Students taking this subject in this class during the term
+    students = list(scope.subject_students(class_subject).only(
+        'id', 'first_name', 'last_name', 'admission_number', 'photo'
+    ).order_by('last_name', 'first_name')) if scope else []
 
     # Get assignments for this subject/term
     assignments_list = list(Assignment.objects.filter(
@@ -3492,9 +3438,10 @@ def enter_scores(request, class_id, subject_id):
         'scores_dict': dict(scores_dict),
         'student_totals': student_totals,
         'grades_locked': grades_locked,
-        'can_edit': not grades_locked,
+        'change_refusal': change_refusal,
+        'can_edit': not change_refusal,
         'is_class_teacher': is_class_teacher,
-        'editing_allowed': not grades_locked,
+        'editing_allowed': not change_refusal,
         # Student view context
         'view_mode': view_mode,
         'current_student': current_student,
@@ -3516,9 +3463,10 @@ def enter_scores(request, class_id, subject_id):
 @login_required
 def enter_scores_student(request, class_id, subject_id, student_id):
     """HTMX endpoint for per-student score entry (mobile-optimized)."""
-    from academics.models import Class, ClassSubject, StudentSubjectEnrollment, Subject
+    from academics.models import Class, ClassSubject, Subject
     from gradebook.models import Assignment, Score
-    from students.models import Student
+
+    from gradebook.term_scope import term_scope
 
     user = request.user
 
@@ -3529,7 +3477,8 @@ def enter_scores_student(request, class_id, subject_id, student_id):
     teacher = user.teacher_profile
     class_obj = get_object_or_404(Class, pk=class_id)
     subject = get_object_or_404(Subject, pk=subject_id)
-    current_term = Term.get_current()
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
 
     # Check permission
     class_subject = ClassSubject.objects.filter(
@@ -3542,22 +3491,16 @@ def enter_scores_student(request, class_id, subject_id, student_id):
         return HttpResponse('Not authorized', status=403)
 
     grades_locked = current_term.grades_locked if current_term else True
+    change_refusal = scope.change_refusal(user) if scope else 'No current term set.'
 
-    # Only show enrolled students for navigation
-    enrolled_student_ids = list(StudentSubjectEnrollment.objects.filter(
-        class_subject=class_subject,
-        is_active=True
-    ).values_list('student_id', flat=True))
+    # Students taking this subject in this class during the term, for navigation
+    students = list(scope.subject_students(class_subject).only(
+        'id', 'first_name', 'last_name', 'admission_number', 'photo'
+    ).order_by('last_name', 'first_name')) if scope else []
 
-    students = list(Student.objects.filter(
-        id__in=enrolled_student_ids,
-        current_class=class_obj
-    ).only('id', 'first_name', 'last_name', 'admission_number', 'photo').order_by('last_name', 'first_name')) if enrolled_student_ids else []
-
-    # Get specific student and verify enrollment
-    student = get_object_or_404(Student, pk=student_id, current_class=class_obj)
-    enrolled_student_id_set = set(enrolled_student_ids)
-    if student.id not in enrolled_student_id_set:
+    # The student must be on that list
+    student = next((s for s in students if s.pk == student_id), None)
+    if student is None:
         messages.error(request, 'Student is not enrolled in this subject.')
         return redirect('core:enter_scores', class_id=class_id, subject_id=subject_id)
 
@@ -3593,6 +3536,8 @@ def enter_scores_student(request, class_id, subject_id, student_id):
         'assignments': assignments,
         'scores_dict': scores_dict,
         'grades_locked': grades_locked,
+        'change_refusal': change_refusal,
+        'editing_allowed': not change_refusal,
     }
 
     return render(request, 'core/teacher/partials/enter_scores_student.html', context)
@@ -3608,6 +3553,8 @@ def export_scores(request, class_id, subject_id):
     from gradebook.models import Assignment, Score
     from students.models import Student
 
+    from gradebook.term_scope import term_scope
+
     user = request.user
 
     # Must be a teacher
@@ -3618,24 +3565,24 @@ def export_scores(request, class_id, subject_id):
     teacher = user.teacher_profile
     class_obj = get_object_or_404(Class, pk=class_id)
     subject = get_object_or_404(Subject, pk=subject_id)
-    current_term = Term.get_current()
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
 
     # Check permission
-    is_assigned = ClassSubject.objects.filter(
+    class_subject = ClassSubject.objects.filter(
         class_assigned=class_obj,
         subject=subject,
         teacher=teacher
-    ).exists()
+    ).first()
 
-    if not is_assigned:
+    if not class_subject:
         messages.error(request, 'You are not assigned to teach this subject.')
         return redirect('core:my_grading')
 
     # Get students
-    students = Student.objects.filter(
-        current_class=class_obj,
-        status='active'
-    ).order_by('last_name', 'first_name')
+    students = scope.subject_students(class_subject).order_by(
+        'last_name', 'first_name'
+    ) if scope else Student.objects.none()
 
     # Get assignments
     assignments = Assignment.objects.filter(
@@ -3742,7 +3689,8 @@ def import_scores(request, class_id, subject_id):
     from django.http import HttpResponse
     from academics.models import Class, ClassSubject, Subject
     from gradebook.models import Assignment
-    from students.models import Student
+
+    from gradebook.term_scope import term_scope
 
     user = request.user
 
@@ -3753,21 +3701,23 @@ def import_scores(request, class_id, subject_id):
     teacher = user.teacher_profile
     class_obj = get_object_or_404(Class, pk=class_id)
     subject = get_object_or_404(Subject, pk=subject_id)
-    current_term = Term.get_current()
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
 
     # Check permission
-    is_assigned = ClassSubject.objects.filter(
+    class_subject = ClassSubject.objects.filter(
         class_assigned=class_obj,
         subject=subject,
         teacher=teacher
-    ).exists()
+    ).first()
 
-    if not is_assigned:
+    if not class_subject:
         return HttpResponse('<div class="alert alert-error">You are not assigned to teach this subject.</div>')
 
-    # Check if grades locked
-    if current_term and current_term.grades_locked:
-        return HttpResponse('<div class="alert alert-warning">Grades are locked for this term.</div>')
+    # Locked, or an earlier term not open for catch-up
+    refusal = scope.change_refusal(user) if scope else 'No current term set.'
+    if refusal:
+        return HttpResponse(f'<div class="alert alert-warning">{html.escape(refusal)}</div>')
 
     if request.method != 'POST':
         return HttpResponse('<div class="alert alert-error">Invalid request.</div>')
@@ -3790,10 +3740,7 @@ def import_scores(request, class_id, subject_id):
     ).select_related('assessment_category').order_by('assessment_category__order', 'name'))
 
     # Get students for validation
-    students = {s.admission_number: s for s in Student.objects.filter(
-        current_class=class_obj,
-        status='active'
-    )}
+    students = {s.admission_number: s for s in scope.subject_students(class_subject)}
 
     # Parse file
     rows = []
@@ -4000,6 +3947,8 @@ def import_scores_confirm(request, class_id, subject_id):
     from academics.models import Class, Subject, ClassSubject
     from gradebook.models import Score
 
+    from gradebook.term_scope import term_scope
+
     user = request.user
 
     # Must be a teacher
@@ -4009,21 +3958,23 @@ def import_scores_confirm(request, class_id, subject_id):
     teacher = user.teacher_profile
     class_obj = get_object_or_404(Class, pk=class_id)
     subject = get_object_or_404(Subject, pk=subject_id)
-    current_term = Term.get_current()
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
 
     # Check permission
-    is_assigned = ClassSubject.objects.filter(
+    class_subject = ClassSubject.objects.filter(
         class_assigned=class_obj,
         subject=subject,
         teacher=teacher
-    ).exists()
+    ).first()
 
-    if not is_assigned:
+    if not class_subject:
         return HttpResponse('<div class="alert alert-error">You are not assigned to teach this subject.</div>')
 
-    # Check if grades locked
-    if current_term and current_term.grades_locked:
-        return HttpResponse('<div class="alert alert-warning">Grades are locked for this term.</div>')
+    # Locked, or an earlier term not open for catch-up
+    refusal = scope.change_refusal(user) if scope else 'No current term set.'
+    if refusal:
+        return HttpResponse(f'<div class="alert alert-warning">{html.escape(refusal)}</div>')
 
     # Get session data
     session_key = f'import_scores_{class_id}_{subject_id}'
@@ -4037,22 +3988,45 @@ def import_scores_confirm(request, class_id, subject_id):
     except json.JSONDecodeError:
         return HttpResponse('<div class="alert alert-error">Invalid session data.</div>')
 
-    # Import scores
+    # Only students on this term's class list and assessments of this
+    # term/subject (the term picked may have changed since the upload).
+    from gradebook.models import Assignment, ScoreAuditLog
+    valid_students = set(scope.subject_students(class_subject).values_list('pk', flat=True))
+    valid_assignments = {
+        str(pk): pk for pk in Assignment.objects.filter(
+            subject=subject, term=current_term,
+        ).values_list('pk', flat=True)
+    }
+
+    # Import scores, logging every change like single-score saves do
     saved_count = 0
     updated_count = 0
+    client_ip = get_client_ip(request)
+    user_agent = request.META.get('HTTP_USER_AGENT', '')[:255]
 
     from django.db import transaction
     with transaction.atomic():
         for row in import_data:
             student_id = row['student_id']
+            if student_id not in valid_students:
+                continue
             for score_data in row['scores']:
-                assignment_id = score_data['assignment_id']
+                assignment_id = valid_assignments.get(str(score_data['assignment_id']))
+                if assignment_id is None:
+                    continue
                 value = score_data['value']
 
+                existing = Score.objects.filter(student_id=student_id, assignment_id=assignment_id).first()
+                old_value = existing.points if existing else None
                 score, created = Score.objects.update_or_create(
                     student_id=student_id,
                     assignment_id=assignment_id,
                     defaults={'points': value}
+                )
+                ScoreAuditLog.objects.create(
+                    score=score, student_id=student_id, assignment_id=assignment_id, user=user,
+                    action='CREATE' if created else 'UPDATE', old_value=old_value, new_value=score.points,
+                    ip_address=client_ip, user_agent=user_agent,
                 )
 
                 if created:
@@ -4064,7 +4038,7 @@ def import_scores_confirm(request, class_id, subject_id):
     del request.session[session_key]
 
     # Return success message
-    html = f'''
+    result_html = f'''
     <div class="text-center py-8">
         <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-success/20 flex items-center justify-center">
             <i class="fa-solid fa-check text-success text-3xl"></i>
@@ -4079,7 +4053,7 @@ def import_scores_confirm(request, class_id, subject_id):
     </div>
     '''
 
-    return HttpResponse(html)
+    return HttpResponse(result_html)
 
 
 @login_required

@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal
 from datetime import date, timedelta
 
@@ -1933,7 +1934,7 @@ class ReportCardConfigUpdateHeadTeacherMessageTests(ReportCardsStatusFilterTestC
         self.assertEqual(response.status_code, 200)
 
 
-class PastTermGradebookTests(GradebookTenantTestCase):
+class PastTermTestCase(GradebookTenantTestCase):
     """
     Working on an earlier term to clear a backlog: last year's class lists,
     view-only for teachers unless an admin opens the term for catch-up
@@ -2040,6 +2041,11 @@ class PastTermGradebookTests(GradebookTenantTestCase):
         self.assertEqual(response.status_code, 200)
         return [s.first_name for s in response.context['students']]
 
+
+
+class PastTermGradebookTests(PastTermTestCase):
+    """Gradebook pages working on an earlier term."""
+
     # Picking a term
 
     def test_default_is_current_term_and_earlier_terms_can_be_picked(self):
@@ -2089,7 +2095,7 @@ class PastTermGradebookTests(GradebookTenantTestCase):
         self._login(self.teacher_user)
         response = self._save()
         self.assertNotIn('HX-Trigger', response)
-        self.assertEqual(Score.objects.get().points, Decimal('70'))
+        self.assertEqual(Score.objects.get().points, Decimal(70))
         self.assertTrue(ScoreAuditLog.objects.filter(user=self.teacher_user, assignment=self.past_assignment).exists())
 
     def test_catch_up_closes_by_itself_after_the_date(self):
@@ -2211,6 +2217,82 @@ class PastTermGradebookTests(GradebookTenantTestCase):
         self.assertEqual(response.status_code, 204, response.content[:300])
         self.assertTrue(SubjectTermGrade.objects.filter(student=self.kofi, term=self.past_term).exists())
         self.assertFalse(SubjectTermGrade.objects.filter(student=self.esi, term=self.past_term).exists())
+
+
+class PastTermTeacherPortalTests(PastTermTestCase):
+    """The teacher's own pages (My Grading, enter scores, import) follow the same rules."""
+
+    def _enter(self):
+        return self.client.get(reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk]))
+
+    def test_enter_scores_lists_last_years_class_view_only(self):
+        self._login(self.teacher_user)
+        self._pick(self.past_term)
+        response = self._enter()
+        self.assertEqual([s.first_name for s in response.context['students']], ['Kofi'])
+        self.assertFalse(response.context['editing_allowed'])
+        self.assertContains(response, 'View only')
+        self.assertContains(response, 'Working on')
+
+    def test_enter_scores_editable_while_open_for_catch_up(self):
+        self._open_catch_up(self.today + timedelta(days=5))
+        self._login(self.teacher_user)
+        self._pick(self.past_term)
+        self.assertTrue(self._enter().context['editing_allowed'])
+
+    def test_my_grading_counts_the_picked_terms_class(self):
+        self._login(self.teacher_user)
+        self._pick(self.past_term)
+        response = self.client.get(reverse('core:my_grading'))
+        row = next(r for r in response.context['class_data'] if r['class'] == self.b4)
+        self.assertEqual((row['student_count'], row['assignments']), (1, 1))
+
+    def test_dashboard_tells_teachers_a_term_is_open_and_switches_to_it(self):
+        self._open_catch_up(self.today + timedelta(days=5))
+        self._login(self.teacher_user)
+        response = self.client.get(reverse('core:index'))
+        self.assertContains(response, 'is open for catch-up until')
+        response = self.client.post(reverse('gradebook:select_term'), {
+            'term': str(self.past_term.pk), 'next': reverse('core:my_grading'),
+        }, HTTP_HX_REQUEST='true')
+        self.assertEqual(response['HX-Redirect'], reverse('core:my_grading'))
+        self.assertEqual(self.client.session['gradebook_term'], str(self.past_term.pk))
+
+    def test_select_term_ignores_an_outside_next_url(self):
+        self._login(self.teacher_user)
+        response = self.client.post(reverse('gradebook:select_term'), {
+            'term': str(self.past_term.pk), 'next': 'https://evil.example/',
+        }, HTTP_HX_REQUEST='true')
+        self.assertNotIn('HX-Redirect', response)
+
+    def _confirm_import(self, rows):
+        session = self.client.session
+        session[f'import_scores_{self.b4.pk}_{self.maths.pk}'] = json.dumps(rows)
+        session.save()
+        return self.client.post(reverse('core:import_scores_confirm', args=[self.b4.pk, self.maths.pk]))
+
+    def test_import_into_a_closed_past_term_is_refused(self):
+        self._login(self.teacher_user)
+        self._pick(self.past_term)
+        response = self._confirm_import([
+            {'student_id': self.kofi.pk, 'scores': [{'assignment_id': str(self.past_assignment.pk), 'value': 60}]},
+        ])
+        self.assertContains(response, 'closed')
+        self.assertFalse(Score.objects.exists())
+
+    def test_import_during_catch_up_saves_logs_and_skips_strangers(self):
+        from gradebook.models import ScoreAuditLog
+
+        self._open_catch_up(self.today + timedelta(days=5))
+        self._login(self.teacher_user)
+        self._pick(self.past_term)
+        self._confirm_import([
+            {'student_id': self.kofi.pk, 'scores': [{'assignment_id': str(self.past_assignment.pk), 'value': 60}]},
+            # Esi wasn't in B4 last year
+            {'student_id': self.esi.pk, 'scores': [{'assignment_id': str(self.past_assignment.pk), 'value': 50}]},
+        ])
+        self.assertEqual(list(Score.objects.values_list('student_id', flat=True)), [self.kofi.pk])
+        self.assertTrue(ScoreAuditLog.objects.filter(student=self.kofi, user=self.teacher_user).exists())
 
 
 class ScoreAuditRetentionTests(GradebookTenantTestCase):

@@ -7,6 +7,7 @@ from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from core.models import Term
@@ -45,6 +46,11 @@ def select_term(request):
         request.session.pop(SESSION_KEY, None)
     else:
         request.session[SESSION_KEY] = str(term.pk)
+    next_url = request.POST.get('next', '')
+    if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+        response = HttpResponse(status=200)
+        response['HX-Redirect'] = next_url
+        return response
     return _refresh()
 
 

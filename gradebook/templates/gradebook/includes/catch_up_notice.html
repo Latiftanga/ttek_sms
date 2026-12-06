@@ -1,0 +1,17 @@
+{% for t in open_terms %}
+<div class="alert alert-warning mb-4 py-2 flex flex-wrap items-center gap-2">
+    <i class="fa-solid fa-door-open"></i>
+    <span class="flex-1 min-w-0 text-sm">
+        <strong>{{ t.name }} {{ t.academic_year.name }}</strong> is open for catch-up until
+        <strong>{{ t.catch_up_until|date:"j M Y" }}</strong>. Enter any missing scores for it before then.
+    </span>
+    <form hx-post="{% url 'gradebook:select_term' %}" hx-swap="none">
+        <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}">
+        <input type="hidden" name="term" value="{{ t.pk }}">
+        {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+        <button type="submit" class="btn btn-sm btn-warning">
+            <i class="fa-solid fa-pen-to-square"></i> Work on {{ t.name }}
+        </button>
+    </form>
+</div>
+{% endfor %}

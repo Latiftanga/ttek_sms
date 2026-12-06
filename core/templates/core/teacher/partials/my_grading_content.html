@@ -1,5 +1,7 @@
-{% load core_tags %}
+{% load core_tags gradebook_terms %}
 <div id="my-grading-content">
+{% gradebook_term_bar %}
+
 <!-- Page Header -->
 <div class="flex items-center gap-2 sm:gap-3 mb-4">
     <a href="{% url 'core:index' %}"
@@ -13,7 +15,7 @@
     <div class="flex-1 min-w-0">
         <h1 class="text-base sm:text-xl font-bold">My Grading</h1>
         {% if current_term %}
-        <p class="text-[10px] sm:text-xs text-base-content/60">{{ current_term.name }}</p>
+        <p class="text-[10px] sm:text-xs text-base-content/60">{{ current_term.name }} {{ current_term.academic_year.name }}</p>
         {% endif %}
     </div>
     {% if current_term.grades_locked %}
