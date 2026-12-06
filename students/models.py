@@ -201,6 +201,36 @@ class StudentGuardian(models.Model):
             super().save(*args, **kwargs)
 
 
+# Below this age, months are worth showing (creche, nursery and KG).
+AGE_WITH_MONTHS_UNTIL = 6
+
+
+def _plural(n, word):
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def format_age(date_of_birth, today):
+    """
+    A readable age on ``today``: weeks for newborns, months under a year,
+    years and months for young children, whole years after that. "—" when
+    the date of birth is missing or in the future.
+    """
+    if not date_of_birth or date_of_birth > today:
+        return "—"
+    months = (today.year - date_of_birth.year) * 12 + today.month - date_of_birth.month
+    if today.day < date_of_birth.day:
+        months -= 1
+    if months < 1:
+        weeks = (today - date_of_birth).days // 7
+        return _plural(weeks, 'week') if weeks else "under a week"
+    years, months = divmod(months, 12)
+    if not years:
+        return _plural(months, 'month')
+    if years >= AGE_WITH_MONTHS_UNTIL or not months:
+        return _plural(years, 'year')
+    return f"{_plural(years, 'year')} {_plural(months, 'month')}"
+
+
 class Student(models.Model):
     """
     Represents a student enrolled in the school.
@@ -360,12 +390,18 @@ class Student(models.Model):
 
     @property
     def age(self):
-        """Calculate student's age."""
+        """Calculate student's age in whole years."""
         from datetime import date
         today = date.today()
         return today.year - self.date_of_birth.year - (
             (today.month, today.day) < (self.date_of_birth.month, self.date_of_birth.day)
         )
+
+    @property
+    def age_display(self):
+        """Age for people to read: "8 months", "1 year 2 months", "12 years"."""
+        from datetime import date
+        return format_age(self.date_of_birth, date.today())
 
     def get_primary_guardian(self):
         """Return the primary guardian for this student. Caches result to avoid repeated queries."""

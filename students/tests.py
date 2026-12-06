@@ -2319,3 +2319,46 @@ class PromotionProgressLabelTests(PromotionTestCase):
         self.assertEqual(self._labels()['B1-A'], 'B1-A (all 2 done ✓)')
 
         self.assertEqual(self._labels()['B2-A'], 'B2-A (no students) - Empty')
+
+
+class FormatAgeTests(TestCase):
+    """Ages read naturally at every stage, from newborns to SHS."""
+
+    def test_ages(self):
+        from students.models import format_age
+
+        today = date(2026, 12, 6)
+        cases = [
+            (date(2026, 12, 4), 'under a week'),
+            (date(2026, 11, 20), '2 weeks'),
+            (date(2026, 11, 6), '1 month'),
+            (date(2026, 4, 10), '7 months'),
+            (date(2026, 4, 6), '8 months'),
+            (date(2025, 12, 6), '1 year'),
+            (date(2025, 10, 1), '1 year 2 months'),
+            (date(2021, 1, 15), '5 years 10 months'),
+            (date(2020, 6, 1), '6 years'),
+            (date(2012, 12, 7), '13 years'),
+            (date(2012, 12, 6), '14 years'),
+        ]
+        for born, expected in cases:
+            with self.subTest(born=born):
+                self.assertEqual(format_age(born, today), expected)
+
+    def test_month_ends_and_leap_days(self):
+        from students.models import format_age
+
+        self.assertEqual(format_age(date(2024, 1, 31), date(2024, 2, 29)), '4 weeks')
+        self.assertEqual(format_age(date(2024, 1, 31), date(2024, 3, 1)), '1 month')
+        self.assertEqual(format_age(date(2024, 2, 29), date(2025, 2, 28)), '11 months')
+        self.assertEqual(format_age(date(2024, 2, 29), date(2025, 3, 1)), '1 year')
+
+    def test_missing_or_future_birth_date(self):
+        from students.models import format_age
+
+        self.assertEqual(format_age(None, date(2026, 12, 6)), '—')
+        self.assertEqual(format_age(date(2027, 1, 1), date(2026, 12, 6)), '—')
+
+    def test_whole_year_age_unchanged(self):
+        student = Student(date_of_birth=date(date.today().year - 10, 1, 1))  # 1 Jan has always passed
+        self.assertEqual(student.age, 10)
