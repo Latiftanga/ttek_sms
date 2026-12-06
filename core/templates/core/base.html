@@ -667,6 +667,26 @@
         </div>
     </div>
 
+    <!-- Flash messages (Django messages): rendered here on full page loads, and
+         added by the flashMessages HX-Trigger for HTMX responses. Successes fade;
+         warnings and errors stay until closed. Skipped if the page already showed them. -->
+    <div id="flash-messages" class="toast toast-end toast-bottom z-50 max-w-sm" aria-live="polite">
+        {% if messages and not messages.used %}
+        {% for message in messages %}
+        {% with kind=message.level_tag|default:"info" %}
+        <div class="alert shadow-lg alert-{% if kind == 'error' %}error{% elif kind == 'warning' %}warning{% elif kind == 'success' %}success{% else %}info{% endif %} text-sm items-start"
+             x-data="{ show: true }" x-show="show" x-transition.opacity
+             {% if kind == 'success' or kind == 'info' %}x-init="setTimeout(() => show = false, 6000)"{% endif %}>
+            <span class="whitespace-pre-line break-words">{{ message }}</span>
+            <button type="button" class="btn btn-ghost btn-xs btn-circle" @click="show = false" aria-label="Dismiss">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+        {% endwith %}
+        {% endfor %}
+        {% endif %}
+    </div>
+
     <!-- Offline banner (shown at top when offline) -->
     <div id="offline-banner" class="fixed top-0 left-0 right-0 z-[100] hidden">
         <div class="bg-warning text-warning-content text-center py-2 px-4 text-sm offline-pulse">
@@ -748,16 +768,23 @@
                 };
 
                 content.className = `alert shadow-lg max-w-sm ${colors[type] || ''}`;
-                content.innerHTML = `
-                    <i class="fa-solid ${icons[type] || icons.info}"></i>
-                    <div>
-                        <h3 class="font-bold text-sm">${title}</h3>
-                        <p class="text-xs">${message}</p>
-                    </div>
-                    <button onclick="NetworkManager.hideToast()" class="btn btn-ghost btn-xs btn-circle">
-                        <i class="fa-solid fa-xmark"></i>
-                    </button>
-                `;
+                // Built with textContent: messages often contain names people typed.
+                content.replaceChildren();
+                const icon = document.createElement('i');
+                icon.className = `fa-solid ${icons[type] || icons.info}`;
+                const body = document.createElement('div');
+                const heading = document.createElement('h3');
+                heading.className = 'font-bold text-sm';
+                heading.textContent = title || '';
+                const text = document.createElement('p');
+                text.className = 'text-xs';
+                text.textContent = message || '';
+                body.append(heading, text);
+                const close = document.createElement('button');
+                close.className = 'btn btn-ghost btn-xs btn-circle';
+                close.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+                close.addEventListener('click', () => NetworkManager.hideToast());
+                content.append(icon, body, close);
 
                 toast.classList.remove('hidden');
 
@@ -1150,6 +1177,34 @@
                 const message = detail.message || 'Operation completed';
                 const type = detail.type || 'success';
                 NetworkManager.showToast(type, '', message);
+            });
+
+            // ========================================
+            // Flash messages (HX-Trigger: flashMessages)
+            // ========================================
+            function showFlash(message, type) {
+                const box = document.getElementById('flash-messages');
+                if (!box) return;
+                const kind = ['success', 'error', 'warning', 'info'].includes(type) ? type : 'info';
+                const alert = document.createElement('div');
+                alert.className = `alert shadow-lg alert-${kind} text-sm items-start`;
+                const text = document.createElement('span');
+                text.className = 'whitespace-pre-line break-words';
+                text.textContent = message;  // never HTML: messages contain names people typed
+                const close = document.createElement('button');
+                close.type = 'button';
+                close.className = 'btn btn-ghost btn-xs btn-circle';
+                close.setAttribute('aria-label', 'Dismiss');
+                close.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+                close.addEventListener('click', () => alert.remove());
+                alert.append(text, close);
+                box.append(alert);
+                if (kind === 'success' || kind === 'info') {
+                    setTimeout(() => alert.remove(), 6000);
+                }
+            }
+            document.body.addEventListener('flashMessages', function(e) {
+                (Array.isArray(e.detail?.value) ? e.detail.value : []).forEach(m => showFlash(m.message, m.type));
             });
 
             // ========================================

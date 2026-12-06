@@ -851,3 +851,109 @@ class SchoolEmailSendingTests(TenantTestCase):
         self.assertIn('Sent by the system', html)
         self.assertIn('Willgif School &lt;noreply@ttek.test&gt;', html)
         self.assertIn('willgif@gmail.com', html)
+
+
+class HtmxMessagesMiddlewareTests(TestCase):
+    """Django messages queued in an HTMX request reach the page straight away."""
+
+    def _run(self, view, *, htmx=True):
+        from django.contrib.messages.middleware import MessageMiddleware
+        from django.contrib.sessions.middleware import SessionMiddleware
+        from django.test import RequestFactory
+        from django_htmx.middleware import HtmxMiddleware
+
+        from core.middleware import HtmxMessagesMiddleware
+
+        headers = {'HTTP_HX_REQUEST': 'true'} if htmx else {}
+        request = RequestFactory().post('/x/', **headers)
+        handler = SessionMiddleware(MessageMiddleware(HtmxMiddleware(HtmxMessagesMiddleware(view))))
+        return handler(request)
+
+    @staticmethod
+    def _view(*messages, **headers):
+        from django.contrib import messages as django_messages
+        from django.http import HttpResponse
+
+        def view(request):
+            for level, text in messages:
+                django_messages.add_message(request, level, text)
+            response = HttpResponse('ok')
+            for name, value in headers.items():
+                response[name] = value
+            return response
+        return view
+
+    def _flashes(self, response):
+        import json
+        return json.loads(response['HX-Trigger'])['flashMessages']
+
+    def test_messages_become_a_trigger_with_their_type(self):
+        from django.contrib import messages
+
+        response = self._run(self._view((messages.SUCCESS, 'Saved <b>Ama</b>'), (messages.ERROR, 'Oops')))
+
+        self.assertEqual(self._flashes(response), [
+            {'message': 'Saved <b>Ama</b>', 'type': 'success'},
+            {'message': 'Oops', 'type': 'error'},
+        ])
+
+    def test_existing_triggers_are_kept(self):
+        import json
+
+        from django.contrib import messages
+
+        json_view = self._view((messages.INFO, 'Hi'), **{'HX-Trigger': json.dumps({'showToast': {'message': 'x'}})})
+        names_view = self._view((messages.INFO, 'Hi'), **{'HX-Trigger': 'closeModal, accessChanged'})
+
+        triggers = json.loads(self._run(json_view)['HX-Trigger'])
+        self.assertEqual(triggers['showToast'], {'message': 'x'})
+        self.assertIn('flashMessages', triggers)
+        triggers = json.loads(self._run(names_view)['HX-Trigger'])
+        self.assertEqual(set(triggers), {'closeModal', 'accessChanged', 'flashMessages'})
+
+    def test_left_for_the_next_page_when_the_page_changes_or_not_htmx(self):
+        from django.contrib import messages
+
+        for response in (
+            self._run(self._view((messages.SUCCESS, 'Saved')), htmx=False),
+            self._run(self._view((messages.SUCCESS, 'Saved'), **{'HX-Redirect': '/next/'})),
+            self._run(self._view((messages.SUCCESS, 'Saved'), **{'HX-Refresh': 'true'})),
+        ):
+            self.assertFalse(response.has_header('HX-Trigger'))
+
+    def test_no_trigger_without_messages(self):
+        self.assertFalse(self._run(self._view()).has_header('HX-Trigger'))
+
+
+class FlashMessagesOnPageTests(TenantTestCase):
+    """Full page loads show queued messages, escaped, unless the page already did."""
+
+    def _render(self, body=''):
+        from django.contrib import messages
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        from django.contrib.sessions.backends.db import SessionStore
+        from django.template import engines
+        from django.test import RequestFactory
+
+        request = RequestFactory().get('/')
+        request.user = get_user_model().objects.create_user(
+            email='flash-admin@test.com', password='pass-12345', is_school_admin=True,
+        )
+        request.session = SessionStore()
+        request._messages = FallbackStorage(request)
+        request.htmx = False
+        messages.warning(request, 'Check <Ama>')
+        template = engines['django'].from_string(
+            '{% extends "core/base.html" %}{% block content %}' + body + '{% endblock %}'
+        )
+        return template.render({}, request)
+
+    def test_queued_message_is_shown_escaped(self):
+        html = self._render()
+        self.assertIn('id="flash-messages"', html)
+        self.assertIn('alert-warning', html)
+        self.assertIn('Check &lt;Ama&gt;', html)
+
+    def test_not_shown_twice_when_the_page_already_showed_it(self):
+        html = self._render('{% for m in messages %}<p class="shown">{{ m }}</p>{% endfor %}')
+        self.assertEqual(html.count('Check &lt;Ama&gt;'), 1)

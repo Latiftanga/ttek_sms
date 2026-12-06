@@ -135,6 +135,7 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'django_htmx.middleware.HtmxMiddleware',
+    'core.middleware.HtmxMessagesMiddleware',  # Must follow MessageMiddleware and HtmxMiddleware
 ]
 
 if DEBUG:

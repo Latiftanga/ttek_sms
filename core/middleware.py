@@ -1,3 +1,4 @@
+import json
 import logging
 from django.http import JsonResponse
 from django.shortcuts import render
@@ -239,3 +240,62 @@ class HealthCheckMiddleware:
             'app': os.getenv('APP_VERSION', 'unknown'),
             'commit': os.getenv('GIT_COMMIT', 'unknown')[:8] if os.getenv('GIT_COMMIT') else 'unknown',
         }
+
+
+class HtmxMessagesMiddleware:
+    """
+    Deliver Django messages queued during an HTMX request as a
+    ``flashMessages`` HX-Trigger event, so they show straight away instead
+    of on some later full page load. Must come after MessageMiddleware and
+    HtmxMiddleware.
+
+    Left alone (to show on the next full page): responses that refresh or
+    redirect the page, and responses whose template already displayed them.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        if not getattr(request, 'htmx', False) or self._page_will_change(response):
+            return response
+
+        from django.contrib.messages import get_messages
+
+        storage = get_messages(request)
+        if storage.used or not len(storage):
+            return response
+        flashes = [{'message': str(m), 'type': self._type(m)} for m in storage]
+        triggers = self._existing_triggers(response.get('HX-Trigger'))
+        triggers['flashMessages'] = flashes
+        response['HX-Trigger'] = json.dumps(triggers)
+        return response
+
+    @staticmethod
+    def _page_will_change(response):
+        return (
+            300 <= response.status_code < 400
+            or response.has_header('HX-Refresh')
+            or response.has_header('HX-Redirect')
+            or response.has_header('HX-Location')
+        )
+
+    @staticmethod
+    def _type(message):
+        tags = message.tags.split()
+        for kind in ('error', 'warning', 'success', 'info'):
+            if kind in tags:
+                return kind
+        return 'info'
+
+    @staticmethod
+    def _existing_triggers(header):
+        """HX-Trigger may already hold JSON or comma-separated event names."""
+        if not header:
+            return {}
+        try:
+            value = json.loads(header)
+        except ValueError:
+            return {name.strip(): None for name in header.split(',') if name.strip()}
+        return value if isinstance(value, dict) else {}
