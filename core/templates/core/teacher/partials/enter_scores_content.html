@@ -115,20 +115,19 @@
 
 {% if not assignments %}
 <!-- No Assignments -->
-<div class="card bg-base-100 shadow-sm border border-base-200">
+<div class="card bg-base-100 shadow-sm border border-base-200" x-data="{ adding: true }">
+    {% if editing_allowed %}{% include "gradebook/includes/add_assessment_form.html" %}{% endif %}
     <div class="card-body py-8 text-center">
         <div class="w-14 h-14 mx-auto mb-3 rounded-full bg-warning/10 flex items-center justify-center">
             <i class="fa-solid fa-clipboard-list text-warning text-xl"></i>
         </div>
-        <h3 class="font-semibold mb-2">No Assignments Yet</h3>
+        <h3 class="font-semibold mb-2">No assessments yet</h3>
         <p class="text-sm text-base-content/60 mb-4">
-            Create assignments (tests, quizzes) to start entering scores.
+            {% if editing_allowed %}Add the first one above: choose its category and the day it was recorded.{% else %}Nothing has been recorded for this term.{% endif %}
         </p>
         {% if editing_allowed %}
-        <button type="button" class="btn btn-primary"
-                onclick="document.getElementById('modal_assignments').showModal(); htmx.ajax('GET', '{% url "gradebook:assignments" subject.pk %}', {target: '#assignments-container', swap: 'outerHTML'});">
-            <i class="fa-solid fa-plus"></i>
-            Create Assignments
+        <button type="button" class="btn btn-primary btn-sm" x-show="!adding" @click="adding = true">
+            <i class="fa-solid fa-plus"></i> Add assessment
         </button>
         {% endif %}
     </div>
@@ -310,8 +309,9 @@
             Switch <i class="fa-solid fa-arrow-right ml-1"></i>
         </a>
     </div>
-    <div class="card bg-base-100 shadow-sm border border-base-200">
+    <div class="card bg-base-100 shadow-sm border border-base-200" x-data="{ adding: false }">
         <div class="card-body p-0">
+            {% if editing_allowed %}{% include "gradebook/includes/add_assessment_form.html" %}{% endif %}
             <!-- Category Legend -->
             <div class="flex flex-wrap items-center gap-3 p-3 border-b border-base-200 bg-base-200/30">
                 <span class="text-xs font-medium">Categories:</span>
@@ -336,6 +336,15 @@
                                 <div class="text-xs font-normal text-base-content/40">/ {{ assignment.points_possible }}</div>
                             </th>
                             {% endfor %}
+                            {% if editing_allowed %}
+                            <th class="text-center w-12">
+                                <button type="button" class="btn btn-circle btn-sm btn-primary btn-outline"
+                                        title="Add an assessment" aria-label="Add an assessment"
+                                        @click="adding = !adding">
+                                    <i class="fa-solid fa-plus"></i>
+                                </button>
+                            </th>
+                            {% endif %}
                             <th class="text-center bg-base-200 min-w-[60px]">Total</th>
                         </tr>
                     </thead>
@@ -382,6 +391,7 @@
                                 {% endwith %}
                             </td>
                             {% endfor %}
+                            {% if editing_allowed %}<td></td>{% endif %}
                             <td class="text-center bg-base-100 font-bold text-xs">
                                 <span class="student-total" data-student="{{ student.id }}">{% with total=student_totals|get_item:student.id %}{{ total|default:"-" }}{% endwith %}</span>
                             </td>

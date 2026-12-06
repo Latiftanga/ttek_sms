@@ -132,6 +132,7 @@ def _get_score_entry_base_context(request, class_id, subject_id):
         'can_edit': can_edit,
         'editing_allowed': editing_allowed,
         'is_class_teacher': is_class_teacher,
+        **add_assessment_context(subject, current_term),
     }
 
 
@@ -684,6 +685,21 @@ def _get_assignments_context(subject, term, error=None):
     }
 
 
+def add_assessment_context(subject, term):
+    """Choices for the "+" (add assessment) beside a score table."""
+    from django.utils import timezone
+
+    if subject is None or term is None:
+        return {}
+    today = timezone.localdate()
+    in_term = term.start_date <= today <= term.end_date
+    return {
+        'new_assessment_categories': _get_assignments_context(subject, term)['category_options'],
+        # Today, or the nearest day of the term when working on another term
+        'new_assessment_date': today if in_term else (term.start_date if today < term.start_date else term.end_date),
+    }
+
+
 @login_required
 @teacher_or_admin_required
 def assignments(request, subject_id):
@@ -710,8 +726,15 @@ def assignment_create(request):
 
     subject_id = request.POST.get('subject_id')
     subject = get_object_or_404(Subject, pk=subject_id) if subject_id else None
+    # From the "+" beside the score table rather than the assignments dialog:
+    # answer with a toast (and a table refresh on success) instead of the list.
+    inline = request.POST.get('inline') == '1'
 
     def _error(message, status=200):
+        if inline:
+            response = HttpResponse(status=204)
+            response['HX-Trigger'] = json.dumps({'showToast': {'message': message, 'type': 'error'}})
+            return response
         # Re-render the list with the error inline instead of a bare 400/403
         # response - htmx only surfaces a toast for 5xx responses (see
         # htmx:responseError in base.html), so a plain error status here
@@ -811,6 +834,14 @@ def assignment_create(request):
             points_possible=points,
             date=assignment_date,
         )
+
+    if inline:
+        response = HttpResponse(status=204)
+        response['HX-Trigger'] = json.dumps({
+            'assignmentsChanged': {'subject_id': subject.pk},
+            'showToast': {'message': f'Added {name}', 'type': 'success'},
+        })
+        return response
 
     # Return updated assignments list
     context = _get_assignments_context(subject, current_term)

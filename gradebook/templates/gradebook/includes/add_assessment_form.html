@@ -1,0 +1,41 @@
+{% comment %}
+Adds an assessment (a new column) from beside a score table. Shown while the
+surrounding Alpine scope has `adding` true; the "+" in the table header sets
+it. On success the page's assignmentsChanged handler reloads the table with
+the new column. Needs: subject, new_assessment_categories, new_assessment_date.
+{% endcomment %}
+<form x-show="adding" x-cloak
+      class="flex flex-wrap items-end gap-2 sm:gap-3 p-3 border-b border-primary/20 bg-primary/5 rounded-t-box"
+      hx-post="{% url 'gradebook:assignment_create' %}" hx-swap="none"
+      x-data="{ marks: '' }">
+    <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}">
+    <input type="hidden" name="subject_id" value="{{ subject.pk }}">
+    <input type="hidden" name="inline" value="1">
+    <div class="w-full text-sm font-semibold"><i class="fa-solid fa-plus text-primary"></i> New assessment</div>
+    <label class="form-control">
+        <span class="label-text text-xs mb-1">Category</span>
+        <select name="category_id" required class="select select-bordered select-sm"
+                x-ref="category"
+                x-init="$watch('adding', open => open && $nextTick(() => $refs.category.focus()))"
+                @change="marks = $event.target.selectedOptions[0].dataset.defaultMarks || marks">
+            <option value="">Choose…</option>
+            {% for opt in new_assessment_categories %}
+            <option value="{{ opt.value }}"{% for key, val in opt.attrs.items %} {{ key }}="{{ val }}"{% endfor %}>{{ opt.label }}</option>
+            {% endfor %}
+        </select>
+    </label>
+    <label class="form-control">
+        <span class="label-text text-xs mb-1">Day recorded</span>
+        <input type="date" name="date" required class="input input-bordered input-sm"
+               value="{{ new_assessment_date|date:'Y-m-d' }}">
+    </label>
+    <label class="form-control">
+        <span class="label-text text-xs mb-1">Marked out of</span>
+        <input type="number" name="points_possible" required min="1" max="9999" step="0.5"
+               class="input input-bordered input-sm w-24" x-model="marks">
+    </label>
+    <div class="flex gap-2">
+        <button type="submit" class="btn btn-primary btn-sm"><i class="fa-solid fa-check"></i> Add</button>
+        <button type="button" class="btn btn-ghost btn-sm" @click="adding = false">Cancel</button>
+    </div>
+</form>

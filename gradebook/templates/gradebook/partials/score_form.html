@@ -1,7 +1,7 @@
 {% load core_tags static %}
 
 <div id="score-form-container">
-<div class="card bg-base-100 shadow-sm border border-base-200">
+<div class="card bg-base-100 shadow-sm border border-base-200" x-data="{ adding: {% if assignments %}false{% else %}true{% endif %} }">
     <div class="card-body p-2 sm:p-3 md:p-4">
         <!-- Header -->
         <div class="mb-3" id="table-sticky-header">
@@ -82,10 +82,13 @@
         </div>
         {% endif %}
 
+        {% if editing_allowed %}
+        <div class="mb-3">{% include "gradebook/includes/add_assessment_form.html" %}</div>
+        {% endif %}
         {% if not assignments %}
         <div class="alert alert-info mb-3 py-2">
             <i class="fa-solid fa-circle-info text-sm"></i>
-            <span class="text-sm">No assignments yet. Tap the menu to add some.</span>
+            <span class="text-sm">No assessments yet for this term.{% if editing_allowed %} Add the first one above.{% endif %}</span>
         </div>
         {% endif %}
 
@@ -116,6 +119,15 @@
                             <div class="text-xs font-normal text-base-content/40">/ {{ assign.points_possible }}</div>
                         </th>
                         {% endfor %}
+                        {% if editing_allowed %}
+                        <th class="text-center w-12">
+                            <button type="button" class="btn btn-circle btn-sm btn-primary btn-outline"
+                                    title="Add an assessment" aria-label="Add an assessment"
+                                    @click="adding = !adding">
+                                <i class="fa-solid fa-plus"></i>
+                            </button>
+                        </th>
+                        {% endif %}
                     </tr>
                 </thead>
                 <tbody>
@@ -157,6 +169,7 @@
                                    {% else %}disabled{% endif %}>
                         </td>
                         {% endfor %}
+                        {% if editing_allowed %}<td></td>{% endif %}
                     </tr>
                     {% endfor %}
                 </tbody>

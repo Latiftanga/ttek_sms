@@ -3318,6 +3318,7 @@ def enter_scores(request, class_id, subject_id):
     from gradebook.models import Assignment, Score, AssessmentCategory
     from collections import defaultdict
 
+    from gradebook.views.scores import add_assessment_context
     from gradebook.term_scope import term_scope
 
     user = request.user
@@ -3452,6 +3453,7 @@ def enter_scores(request, class_id, subject_id):
         'assignments_by_category': assignments_by_category if view_mode == 'student' else {},
         'filled_scores': filled_scores if view_mode == 'student' else 0,
         'total_assignments': len(assignments_list),
+        **add_assessment_context(subject, current_term),
     }
 
     return htmx_render(

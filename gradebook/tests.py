@@ -2316,6 +2316,58 @@ class PastTermTeacherPortalTests(PastTermTestCase):
         self.assertTrue(ScoreAuditLog.objects.filter(student=self.kofi, user=self.teacher_user).exists())
 
 
+class AddAssessmentBesideTableTests(PastTermTestCase):
+    """The "+" beside the score table adds an assessment from category and day."""
+
+    def setUp(self):
+        super().setUp()
+        AssessmentCategory.objects.filter(short_name='EX').update(percentage=70)
+        self.class_test = AssessmentCategory.objects.create(
+            name='Class Test', short_name='CT', percentage=30, max_assessments=0,
+        )
+
+    def _add(self, **data):
+        category = self.class_test
+        payload = {'subject_id': self.maths.pk, 'category_id': category.pk, 'date': '2025-10-01',
+                   'points_possible': '50', 'inline': '1'}
+        payload.update(data)
+        return self.client.post(reverse('gradebook:assignment_create'), payload, HTTP_HX_REQUEST='true')
+
+    def test_sheet_shows_the_plus_and_its_form(self):
+        self._login(self.teacher_user)
+        response = self.client.get(reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk]))
+        self.assertContains(response, 'aria-label="Add an assessment"', count=0)  # no assessments: form is open instead
+        self.assertContains(response, 'Day recorded')
+        self.assertContains(response, 'value="2025-12-19"')  # the term has ended: its last day
+
+    def test_adding_creates_the_column_and_refreshes_the_table(self):
+        self._login(self.teacher_user)
+        response = self._add()
+        self.assertEqual(response.status_code, 204)
+        self.assertIn('assignmentsChanged', response['HX-Trigger'])
+        added = Assignment.objects.get(term=self.term, subject=self.maths)
+        self.assertEqual((added.date, added.points_possible), (date(2025, 10, 1), Decimal(50)))
+
+        response = self.client.get(reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk]))
+        self.assertContains(response, 'aria-label="Add an assessment"')
+
+    def test_problems_come_back_as_a_message(self):
+        self._login(self.teacher_user)
+        response = self._add(date='')
+        self.assertEqual(response.status_code, 204)
+        self.assertIn('showToast', response['HX-Trigger'])
+        self.assertFalse(Assignment.objects.filter(term=self.term).exists())
+
+    def test_closed_past_term_refuses_and_open_one_accepts(self):
+        self._login(self.teacher_user)
+        self._pick(self.past_term)
+        response = self._add(date='2025-05-10')
+        self.assertIn('closed', response['HX-Trigger'])
+        self._open_catch_up(self.today + timedelta(days=3))
+        self._add(date='2025-05-10')
+        self.assertEqual(Assignment.objects.filter(term=self.past_term).count(), 2)
+
+
 class ScoreAuditRetentionTests(GradebookTenantTestCase):
     def test_audit_logs_are_kept_for_two_years(self):
         from django.utils import timezone
