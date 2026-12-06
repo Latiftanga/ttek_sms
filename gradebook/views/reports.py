@@ -177,10 +177,11 @@ def report_cards(request):
                 )
 
         if status_filter == 'active' and scope:
-            # Everyone in the class during the selected term (last year's
-            # class list for an earlier year). For classes with subject
-            # enrollments (SHS), leave out students taking no subjects.
-            qs = scope.students_taking_subjects(class_obj)
+            # Active students in the class during the selected term (last
+            # year's class list for an earlier year); graduated and other
+            # leavers are under their own status filter. For classes with
+            # subject enrollments (SHS), leave out students taking no subjects.
+            qs = scope.students_taking_subjects(class_obj).filter(status=Student.Status.ACTIVE)
 
             students = list(qs.only(
                 'id', 'first_name', 'last_name', 'admission_number', 'status'
