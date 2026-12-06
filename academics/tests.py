@@ -560,8 +560,11 @@ class EnrollmentIntegrationTests(AcademicsTestCase):
         )
         self.assertEqual(b1_enrollments.count(), 2)
 
-        # 2. Create enrollment record
-        self.create_enrollment(student, b1)
+        # 2. Enrolling from the class page also created this year's class record
+        self.assertTrue(Enrollment.objects.filter(
+            student=student, academic_year=self.current_year, class_assigned=b1,
+            status=Enrollment.Status.ACTIVE,
+        ).exists())
 
         # 3. Static bucket promote: B1-A students → B2-A
         next_year = AcademicYear.objects.filter(is_current=False).first()
