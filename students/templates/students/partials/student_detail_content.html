@@ -513,9 +513,9 @@
                     </h3>
                     <div class="bg-error/5 border border-error/20 rounded-xl p-4">
                         <p class="font-bold text-sm text-error mb-1">Delete Student</p>
-                        <p class="text-xs text-base-content/60 mb-3">This will permanently remove this student and all related records.</p>
+                        <p class="text-xs text-base-content/60 mb-3">Only for students added by mistake. Anyone with records (scores, attendance, fees, class history) can't be deleted: set their status to Withdrawn or Transferred instead.</p>
                         <form hx-post="{% url 'students:student_delete' student.pk %}"
-                              hx-confirm="Delete {{ student.full_name|escapejs }}? This action cannot be undone.">
+                              hx-confirm="Delete {{ student.full_name }}? Their login is removed too. This action cannot be undone.">
                             {% csrf_token %}
                             <button type="submit" class="btn btn-error btn-sm btn-outline w-full">
                                 <i class="fa-solid fa-trash"></i> Delete Student

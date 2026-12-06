@@ -238,17 +238,28 @@ def class_delete(request, pk):
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    from students.models import Enrollment
+    from django.db.models import ProtectedError
+
     from finance.models import FeeStructure
+    from gradebook.models import TermReport
+    from students.models import Enrollment
 
     cls = get_object_or_404(Class, pk=pk)
     class_name = cls.name
 
-    student_count = Student.objects.filter(current_class=cls).count()
-    if student_count > 0:
+    assigned = Student.objects.filter(current_class=cls)
+    active_count = assigned.filter(status=Student.Status.ACTIVE).count()
+    former_count = assigned.exclude(status=Student.Status.ACTIVE).count()
+    if active_count:
         block_message = (
-            f'Cannot delete "{class_name}" — {student_count} student(s) '
-            f'are currently assigned. Reassign or remove students first.'
+            f'Cannot delete "{class_name}" — {active_count} active student(s) '
+            f'are in this class. Move them to another class first.'
+        )
+    elif former_count:
+        block_message = (
+            f'Cannot delete "{class_name}" — {former_count} withdrawn, transferred or '
+            f'suspended student(s) still have it as their class on record. Deactivate '
+            f'the class instead (Class Settings).'
         )
     elif Enrollment.objects.filter(class_assigned=cls).exists():
         block_message = (
@@ -267,8 +278,23 @@ def class_delete(request, pk):
             f'Cannot delete "{class_name}" — it has fee structures configured. '
             f'Remove those first, or deactivate the class instead (Class Settings).'
         )
+    elif TermReport.objects.filter(promoted_to=cls).exists():
+        block_message = (
+            f'Cannot delete "{class_name}" — report cards name it as the class '
+            f'students were promoted to. Deactivate it instead (Class Settings).'
+        )
     else:
         block_message = None
+
+    if block_message is None:
+        try:
+            cls.delete()
+        except ProtectedError:
+            # A student or enrollment was added between the checks and now.
+            block_message = (
+                f'Cannot delete "{class_name}" — students were just added to it. '
+                f'Refresh the page and try again.'
+            )
 
     if block_message:
         if request.htmx:
@@ -279,8 +305,6 @@ def class_delete(request, pk):
             return response
         messages.error(request, block_message)
         return redirect('academics:classes')
-
-    cls.delete()
 
     if request.htmx:
         response = HttpResponse(status=204)

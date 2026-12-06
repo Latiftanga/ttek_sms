@@ -4,17 +4,17 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponse
 from django.db import transaction
 from django.urls import reverse
-from django.db.models import Count, Q
+from django.db.models import Count, Max, Q
 from django.contrib import messages
 from django.utils.html import escape
 
 from academics.models import Class, ClassSubject, StudentSubjectEnrollment
-from core.models import AcademicYear
+from core.models import AcademicYear, Term
 from students.models import Student, Enrollment
 from .utils import admin_required, htmx_render
 
 
-# Max level_number per level_type (when promoted past this → final year / graduation)
+# Highest level_number of each stage.
 MAX_LEVEL = {
     'creche': 2,
     'nursery': 2,
@@ -23,20 +23,114 @@ MAX_LEVEL = {
     'shs': 3,
 }
 
+# Stages run into each other: Creche 2 -> Nursery 1 -> ... -> KG 2 -> Basic 1.
+# Basic 9 and SHS 3 leave the school.
+NEXT_STAGE = {
+    'creche': 'nursery',
+    'nursery': 'kg',
+    'kg': 'basic',
+}
 
-def _is_final_level(class_obj):
-    """Check if a class is at the final level for its level_type."""
-    return class_obj.level_number >= MAX_LEVEL.get(class_obj.level_type, 99)
+# Basic 6 ends primary: a primary-only school (no Basic 7-9) graduates it.
+PRIMARY_END = 6
+
+
+def _active_levels():
+    """(level_type, level_number) of every active class in the school."""
+    return set(Class.objects.filter(is_active=True).values_list('level_type', 'level_number'))
+
+
+def _next_level(class_obj, levels=None):
+    """
+    The (level_type, level_number) students in ``class_obj`` move up to, or
+    None when they leave the school (graduate). Pass ``levels`` from
+    _active_levels() when checking many classes.
+
+    The top of a stage moves on to the next stage only if the school has
+    that stage (a kindergarten-only school graduates KG 2), and Basic 6
+    graduates in a school without Basic 7-9.
+    """
+    if levels is None:
+        levels = _active_levels()
+    level_type, number = class_obj.level_type, class_obj.level_number
+
+    if level_type == 'basic' and number == PRIMARY_END:
+        has_jhs = any(t == 'basic' and n > PRIMARY_END for t, n in levels)
+        return ('basic', number + 1) if has_jhs else None
+    if number < MAX_LEVEL.get(level_type, number):
+        return (level_type, number + 1)
+    next_stage = NEXT_STAGE.get(level_type)
+    if next_stage and (next_stage, 1) in levels:
+        return (next_stage, 1)
+    return None
+
+
+def _is_final_level(class_obj, levels=None):
+    """True when students in ``class_obj`` graduate instead of moving up."""
+    return _next_level(class_obj, levels) is None
+
+
+def _target_classes(class_obj):
+    """Active classes students in ``class_obj`` can be promoted into."""
+    nxt = _next_level(class_obj)
+    if nxt is None:
+        return Class.objects.none()
+    return Class.objects.filter(level_type=nxt[0], level_number=nxt[1], is_active=True)
+
+
+def _next_year_after(current_year):
+    """The academic year promotions move students into."""
+    return AcademicYear.objects.filter(
+        start_date__gt=current_year.end_date
+    ).order_by('start_date').first()
+
+
+def _promotion_blockers(class_obj, current_year):
+    """
+    Reasons it's too early to promote ``class_obj``, or [] when it's ready.
+
+    Grading, remarks and report cards find students by their current class,
+    and promotion moves them out of it (graduation out of every class). So a
+    class promoted before its last-term report cards are done can't get them
+    any more. Schools that don't use report cards can promote anyway.
+    """
+    term = Term.get_current()
+    if term is None or term.academic_year_id != current_year.pk:
+        return [(
+            f'No current term is set for {current_year}, so it can\'t be checked that '
+            f'the last term\'s report cards are done.'
+        )]
+
+    last_term = Term.objects.filter(academic_year=current_year).aggregate(n=Max('term_number'))['n']
+    if term.term_number < last_term:
+        return [f'It\'s still {term.name}. Promote after the last term\'s report cards are done.']
+
+    students = _active_students(class_obj, current_year)
+    without_report = students.exclude(term_reports__term=term).count()
+    if without_report:
+        return [(
+            f'{without_report} student{"s" if without_report != 1 else ""} in {class_obj.name} '
+            f'{"have" if without_report != 1 else "has"} no {term.name} report card yet. '
+            f'Generate and print or send report cards first (Gradebook → Reports).'
+        )]
+    return []
+
+
+def _active_students(class_obj, current_year):
+    """Students still to be processed in ``class_obj`` this year."""
+    return Student.objects.filter(
+        enrollments__class_assigned=class_obj,
+        enrollments__academic_year=current_year,
+        enrollments__status=Enrollment.Status.ACTIVE,
+        status=Student.Status.ACTIVE,
+    )
 
 
 def _find_natural_target(class_obj):
-    """Find the natural next-level class (same type, level+1, same programme, same section)."""
-    return Class.objects.filter(
-        level_type=class_obj.level_type,
-        level_number=class_obj.level_number + 1,
+    """The next-level class with the same section (and programme), e.g. KG2-A -> B1-A."""
+    return _target_classes(class_obj).filter(
         programme=class_obj.programme,
         section=class_obj.section,
-        is_active=True,
     ).first()
 
 
@@ -57,9 +151,7 @@ def promotion(request):
             'back_url': '/students/',
         })
 
-    next_year = AcademicYear.objects.filter(
-        start_date__gt=current_year.end_date
-    ).order_by('start_date').first()
+    next_year = _next_year_after(current_year)
 
     # Get active classes with enrolled student counts for current year
     classes = Class.objects.filter(is_active=True).annotate(
@@ -77,10 +169,11 @@ def promotion(request):
 
     # Build flat options list for select_input: [(url, label), ...]
     class_options = []
+    levels = _active_levels()
     for c in classes:
         count = c.enrolled_count
         label = f"{c.name} ({count} student{'s' if count != 1 else ''})"
-        if _is_final_level(c):
+        if _is_final_level(c, levels):
             label += " - Final year"
         if count == 0:
             label += " - Empty"
@@ -121,9 +214,7 @@ def _render_promotion_detail(request, class_obj):
             '<div class="alert alert-error">No current academic year set.</div>'
         )
 
-    next_year = AcademicYear.objects.filter(
-        start_date__gt=current_year.end_date
-    ).order_by('start_date').first()
+    next_year = _next_year_after(current_year)
 
     if not next_year:
         return HttpResponse(
@@ -137,19 +228,10 @@ def _render_promotion_detail(request, class_obj):
     target_classes = Class.objects.none()
     if not is_final:
         natural_target = _find_natural_target(class_obj)
-        target_classes = Class.objects.filter(
-            level_type=class_obj.level_type,
-            level_number=class_obj.level_number + 1,
-            is_active=True,
-        ).select_related('programme').order_by('name')
+        target_classes = _target_classes(class_obj).select_related('programme').order_by('name')
 
     # Get students with active enrollment in this class for current year
-    students = Student.objects.filter(
-        enrollments__class_assigned=class_obj,
-        enrollments__academic_year=current_year,
-        enrollments__status=Enrollment.Status.ACTIVE,
-        status=Student.Status.ACTIVE
-    ).order_by('last_name', 'first_name')
+    students = _active_students(class_obj, current_year).order_by('last_name', 'first_name')
 
     # Students already promoted/repeated/graduated out of this class this
     # cycle - surfaced so an admin who mis-processed a class can revert it
@@ -191,6 +273,7 @@ def _render_promotion_detail(request, class_obj):
         'repeat_options': repeat_options,
         'default_repeat_pk': str(class_obj.pk),
         'processed_count': processed_count,
+        'blockers': _promotion_blockers(class_obj, current_year) if students else [],
     })
 
 
@@ -202,7 +285,7 @@ def _htmx_toast_or_redirect(request, message, toast_type='error'):
         response = HttpResponse(
             f'<div class="alert alert-{alert_type} shadow-sm">'
             f'<i class="fa-solid fa-{icon}"></i>'
-            f'<span>{message}</span></div>'
+            f'<span>{escape(message)}</span></div>'
         )
         response['HX-Trigger'] = json.dumps({
             'showToast': {'message': message, 'type': toast_type}
@@ -233,6 +316,8 @@ def promotion_process(request):
 
     if not current_year:
         return _htmx_toast_or_redirect(request, 'No current academic year set.')
+    if next_year.start_date <= current_year.end_date:
+        return _htmx_toast_or_redirect(request, f'{next_year} doesn\'t come after {current_year}.')
 
     is_final = _is_final_level(class_obj)
 
@@ -254,22 +339,21 @@ def promotion_process(request):
             'warning'
         )
 
+    blockers = _promotion_blockers(class_obj, current_year)
+    if blockers and request.POST.get('promote_anyway') != '1':
+        return _htmx_toast_or_redirect(request, ' '.join(blockers), 'warning')
+
     # Resolve target class for non-final promotions. Validated against the
-    # source class's level (same way repeat_class is validated below) - the
-    # dropdown only ever offers same-level_type/level_number+1 active classes,
-    # but without this check a tampered or buggy request could promote
-    # students into an unrelated or inactive class.
+    # source class's next level (same way repeat_class is validated below) -
+    # the dropdown only ever offers those classes, but without this check a
+    # tampered or buggy request could promote students into an unrelated or
+    # inactive class.
     target_class = None
     if not is_final:
         if not target_class_id:
             return _htmx_toast_or_redirect(request, 'No target class selected.')
         try:
-            target_class = Class.objects.get(
-                pk=target_class_id,
-                level_type=class_obj.level_type,
-                level_number=class_obj.level_number + 1,
-                is_active=True,
-            )
+            target_class = _target_classes(class_obj).get(pk=target_class_id)
         except Class.DoesNotExist:
             return _htmx_toast_or_redirect(request, 'Invalid target class selected.')
 
@@ -295,6 +379,7 @@ def promotion_process(request):
     repeated_count = 0
     graduated_count = 0
     skipped_count = 0
+    unseen_count = 0
     errors = []
 
     # Auto-enroll subjects are looked up once per destination class rather
@@ -313,8 +398,13 @@ def promotion_process(request):
         for enrollment in enrollments:
             student = enrollment.student
             sid = str(student.pk)
-            action_data = student_actions.get(sid, {})
-            action = action_data.get('action', 'promote')
+            action_data = student_actions.get(sid)
+            if action_data is None:
+                # Not on the form the admin submitted (e.g. added to the class
+                # since the page was opened): never move someone unseen.
+                unseen_count += 1
+                continue
+            action = action_data['action']
 
             if action == 'skip':
                 skipped_count += 1
@@ -366,14 +456,16 @@ def promotion_process(request):
                             remarks='Repeated',
                         )
 
-                        # Deactivate old subject enrollments, enroll in new class subjects
-                        StudentSubjectEnrollment.objects.filter(
-                            student=student,
-                            class_subject__class_assigned=class_obj,
-                        ).update(is_active=False)
-                        StudentSubjectEnrollment.enroll_student_in_class_subjects(
-                            student, repeat_class, class_subjects=_class_subjects(repeat_class)
-                        )
+                        # Repeating in the same class keeps every subject,
+                        # electives included; a different class gets its own.
+                        if repeat_class.pk != class_obj.pk:
+                            StudentSubjectEnrollment.objects.filter(
+                                student=student,
+                                class_subject__class_assigned=class_obj,
+                            ).update(is_active=False)
+                            StudentSubjectEnrollment.enroll_student_in_class_subjects(
+                                student, repeat_class, class_subjects=_class_subjects(repeat_class)
+                            )
 
                         repeated_count += 1
                         continue
@@ -457,6 +549,11 @@ def promotion_process(request):
         parts.append(f'{graduated_count} graduated')
     if skipped_count:
         parts.append(f'{skipped_count} skipped')
+    if unseen_count:
+        parts.append(
+            f'{unseen_count} not on your list left in place (added since you opened the page; '
+            f'open the class again to process them)'
+        )
 
     summary = f'{class_obj.name}: ' + ', '.join(parts) + '.'
     toast_type = 'warning' if errors else 'success'
@@ -480,7 +577,7 @@ def promotion_process(request):
         response = HttpResponse(
             f'<div class="alert alert-success shadow-sm">'
             f'<i class="fa-solid fa-circle-check"></i>'
-            f'<div><span>{summary}</span>{revert_button}</div></div>'
+            f'<div><span>{escape(summary)}</span>{revert_button}</div></div>'
         )
         response['HX-Trigger'] = json.dumps({
             'showToast': {'message': summary, 'type': toast_type}
@@ -592,6 +689,8 @@ def promotion_revert(request, pk):
                         # subject enrollments the promotion activated in the
                         # destination class, restore the ones it deactivated
                         # here (including manually-assigned electives).
+                        # For a same-class repeat this nets out to every
+                        # subject here active again.
                         StudentSubjectEnrollment.objects.filter(
                             student=student,
                             class_subject__class_assigned=moved_to_class,
