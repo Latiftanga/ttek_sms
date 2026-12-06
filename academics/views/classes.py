@@ -1617,7 +1617,7 @@ def bulk_subject_import(request):
         subject_map = {s.name.lower(): s for s in Subject.objects.filter(is_active=True)}
         subject_map.update({s.short_name.lower(): s for s in Subject.objects.filter(is_active=True)})
         teacher_map = {t.user.email.lower(): t for t in Teacher.objects.filter(
-            status='active', user__isnull=False
+            status='active', user__isnull=False, user__email__isnull=False,
         ).select_related('user')}
 
         # Get existing class-subject combinations

@@ -794,7 +794,7 @@ def bulk_export(request):
             'NHIS Number': student.nhis_number or '',
             'Mother Tongue': student.mother_tongue or '',
             'Other Languages': student.other_languages or '',
-            'Student Email': student.user.email if student.user_id else '',
+            'Student Email': (student.user.email or '') if student.user_id else '',
         }
 
         # SHS-specific columns

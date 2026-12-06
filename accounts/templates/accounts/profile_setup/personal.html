@@ -27,7 +27,7 @@
                     {% elif is_parent and guardian %}
                         {{ guardian.full_name }}
                     {% else %}
-                        {{ request.user.email }}
+                        {{ request.user.login_id }}
                     {% endif %}
                     <span class="text-xs text-base-content/40 ml-2">(from your profile)</span>
                 </div>

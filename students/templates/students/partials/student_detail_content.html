@@ -471,7 +471,7 @@
                             </div>
                             <div class="min-w-0">
                                 <p class="font-bold text-sm">Account Linked</p>
-                                <p class="text-xs text-base-content/60 truncate">Login: {{ student.user.email }}</p>
+                                <p class="text-xs text-base-content/60 truncate">Login: {{ student.admission_number }}</p>
                                 <p class="text-xs text-base-content/60">
                                     {% if student.user.last_login %}
                                     Last login: {{ student.user.last_login|date:"M j, Y g:i A" }}

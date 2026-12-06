@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django_tenants.utils import get_tenant_model
 
-from .phone import normalize_login_phone
+from .phone import format_local_phone, normalize_login_phone
 
 
 class UserManager(BaseUserManager):
@@ -35,10 +35,15 @@ class UserManager(BaseUserManager):
         return self.get(**{f'{self.model.USERNAME_FIELD}__iexact': username})
 
     def create_user(self, email, password=None, **extra_fields):
-        """Base method for creating a generic user."""
-        if not email:
+        """
+        Base method for creating a generic user.
+
+        Student accounts may have no email: students sign in with their
+        admission number (see accounts.backends.IdentifierBackend).
+        """
+        if not (email or '').strip() and not extra_fields.get('is_student'):
             raise ValueError(_('The Email must be set'))
-        email = self.normalize_email(email)
+        email = self.normalize_email(email) or None
         user = self.model(email=email, **extra_fields)
         user.set_password(password)
         user.save(using=self._db)
@@ -144,7 +149,8 @@ class User(AbstractUser):
     
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     username = None
-    email = models.EmailField(_('email address'), unique=True)
+    # Optional for students, who sign in with their admission number.
+    email = models.EmailField(_('email address'), unique=True, null=True, blank=True)
 
     # --- SCHOOL ROLES (Tenant-specific only) ---
     is_school_admin = models.BooleanField(
@@ -203,7 +209,17 @@ class User(AbstractUser):
         ]
 
     def __str__(self):
-        return self.email
+        return self.login_id or self.get_full_name() or str(self.pk)
+
+    @property
+    def login_id(self):
+        """What this person types to sign in: email, else admission number, else phone."""
+        if self.email:
+            return self.email
+        student = getattr(self, 'student_profile', None)
+        if student is not None:
+            return student.admission_number
+        return format_local_phone(self.phone) if self.phone else ''
     
     @property
     def is_in_public_schema(self):
@@ -318,8 +334,8 @@ class User(AbstractUser):
         """
         from django.db import connection
 
-        if self.email:
-            self.email = UserManager.normalize_email(self.email)
+        # Store a missing email as NULL, not '', so the unique constraint allows many.
+        self.email = UserManager.normalize_email(self.email) or None
         self.phone = normalize_login_phone(self.phone)
 
         # Prevent superusers from being created in tenant schemas

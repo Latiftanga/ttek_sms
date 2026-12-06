@@ -98,7 +98,7 @@
                             </div>
                         </div>
                         <div class="min-w-0">
-                            <p class="font-medium truncate">{{ guardian.user.email }}</p>
+                            <p class="font-medium truncate">{{ guardian.user.login_id }}</p>
                             <p class="text-xs {% if guardian.user.is_active %}text-success{% else %}text-error{% endif %}">
                                 {% if guardian.user.is_active %}
                                 <i class="fa-solid fa-circle-check"></i> Active

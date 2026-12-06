@@ -943,3 +943,67 @@ class HandoverSmsTests(TenantTestCase):
 
         self.assertIsNone(response.context['sms_status'])
         self.assertFalse(SMSMessage.objects.exists())
+
+
+class OptionalEmailTests(TenantTestCase):
+    """Students can have accounts without an email and sign in with their admission number."""
+
+    def _student(self, admission_number, user=None):
+        from datetime import date
+
+        from students.models import Student
+
+        return Student.objects.create(
+            first_name='Esi', last_name='Owusu', date_of_birth=date(2010, 1, 1), gender='F',
+            admission_number=admission_number, admission_date=date(2024, 1, 1), user=user,
+        )
+
+    def test_many_students_without_email(self):
+        first = User.objects.create_user(email=None, password='x', is_student=True)
+        second = User.objects.create_user(email='  ', password='x', is_student=True)
+
+        self.assertIsNone(first.email)
+        self.assertIsNone(second.email)
+
+    def test_other_accounts_still_need_an_email(self):
+        with self.assertRaises(ValueError):
+            User.objects.create_user(email='', password='x', is_teacher=True)
+
+    def test_login_id_falls_back_to_admission_number_then_phone(self):
+        student_user = User.objects.create_user(email=None, password='x', is_student=True)
+        self._student('STU-2024-200', user=student_user)
+        phone_user = User.objects.create_user(email=None, password='x', is_student=True, phone='0241234567')
+
+        self.assertEqual(User.objects.get(pk=student_user.pk).login_id, 'STU-2024-200')
+        self.assertEqual(str(User.objects.get(pk=student_user.pk)), 'STU-2024-200')
+        self.assertEqual(phone_user.login_id, '024 123 4567')
+
+    def test_student_without_email_signs_in_with_admission_number(self):
+        from accounts.backends import IdentifierBackend
+
+        user = User.objects.create_user(email=None, password='pass-12345', is_student=True)
+        self._student('STU-2024-201', user=user)
+
+        self.assertEqual(
+            IdentifierBackend().authenticate(None, username='stu-2024-201', password='pass-12345'), user,
+        )
+
+    def test_admin_creates_student_account_without_email(self):
+        from django.urls import reverse
+        from django_tenants.test.client import TenantClient
+
+        User.objects.create_user(email='admin@school.com', password='adminpass123', is_school_admin=True)
+        client = TenantClient(self.tenant)
+        client.login(email='admin@school.com', password='adminpass123')
+        student = self._student('STU-2024-202')
+
+        response = client.post(reverse('students:student_create_account', args=[student.pk]), {'email': ''})
+
+        student.refresh_from_db()
+        self.assertIsNotNone(student.user)
+        self.assertIsNone(student.user.email)
+        self.assertEqual(response.context['handover'].login_id, 'STU-2024-202')
+
+        bad = client.post(reverse('students:student_create_account', args=[self._student('STU-2024-203').pk]),
+                          {'email': 'not-an-email'})
+        self.assertContains(bad, 'Enter a valid email address')

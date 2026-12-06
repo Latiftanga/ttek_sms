@@ -29,8 +29,8 @@
                     <span class="font-medium">{{ request.user.first_name }} {{ request.user.last_name }}</span>
                 </div>
                 <div class="flex justify-between">
-                    <span class="text-base-content/60">Email</span>
-                    <span class="font-medium truncate max-w-[180px]">{{ request.user.email }}</span>
+                    <span class="text-base-content/60">Sign in with</span>
+                    <span class="font-medium truncate max-w-[180px]">{{ request.user.login_id }}</span>
                 </div>
                 {% if request.user.phone %}
                 <div class="flex justify-between">

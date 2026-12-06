@@ -245,7 +245,7 @@
                                     </div>
                                     <div class="min-w-0">
                                         <p class="font-medium text-sm">Account Active</p>
-                                        <p class="text-xs text-base-content/60 truncate">{{ request.user.email }}</p>
+                                        <p class="text-xs text-base-content/60 truncate">{{ request.user.login_id }}</p>
                                     </div>
                                 </div>
                                 <button hx-get="{% url 'accounts:password_change' %}"

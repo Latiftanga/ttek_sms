@@ -8,9 +8,11 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q, Prefetch
 from django.views.decorators.http import require_POST
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.template.loader import render_to_string
 from django.core.paginator import Paginator
+from django.core.validators import validate_email
 
 from accounts.models import User
 from accounts.services import (
@@ -694,7 +696,11 @@ def student_detail_pdf(request, pk):
 
 @admin_required
 def student_create_account(request, pk):
-    """Create a user account for a student - Admin only."""
+    """
+    Create a student account with a temporary password - Admin only.
+
+    The student signs in with their admission number; an email is optional.
+    """
     student = get_object_or_404(Student, pk=pk)
 
     # If student already has an account, redirect
@@ -704,27 +710,24 @@ def student_create_account(request, pk):
         response['HX-Refresh'] = 'true'
         return response
 
-    # Get primary guardian for email
-    primary_guardian = student.get_primary_guardian()
-    guardian_email = primary_guardian.email if primary_guardian else None
-
-    if request.method == 'GET':
+    def render_form(**extra):
         return render(request, 'students/partials/modal_create_account.html', {
             'student': student,
-            'guardian_email': guardian_email,
             'sms_phone': sms_target(_handover_phone(student)),
+            **extra,
         })
 
-    if request.method == 'POST':
-        email = request.POST.get('email', '').strip()
+    if request.method == 'GET':
+        return render_form()
 
-        if not email:
-            return render(request, 'students/partials/modal_create_account.html', {
-                'student': student,
-                'guardian_email': guardian_email,
-                'sms_phone': sms_target(_handover_phone(student)),
-                'error': 'Email address is required.',
-            })
+    if request.method == 'POST':
+        # Optional: students sign in with their admission number.
+        email = request.POST.get('email', '').strip() or None
+        if email:
+            try:
+                validate_email(email)
+            except ValidationError:
+                return render_form(email=email, error='Enter a valid email address, or leave it blank.')
 
         # Generate temporary password
         temp_password = generate_temp_password()
@@ -752,12 +755,7 @@ def student_create_account(request, pk):
                 student.user = user
                 student.save(update_fields=['user'])
         except IntegrityError:
-            return render(request, 'students/partials/modal_create_account.html', {
-                'student': student,
-                'guardian_email': guardian_email,
-                'sms_phone': sms_target(_handover_phone(student)),
-                'error': f"An account with email '{email}' already exists.",
-            })
+            return render_form(email=email, error=f"An account with email '{email}' already exists.")
 
         return _password_handover_response(
             request, student, user, temp_password,

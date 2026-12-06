@@ -36,7 +36,7 @@
             <div class="space-y-4 text-sm">
                 <div>
                     <span class="text-base-content/50">Email</span>
-                    <p class="font-medium">{{ user.email }}</p>
+                    <p class="font-medium">{{ user.email|default:"Not set" }}</p>
                 </div>
                 <div>
                     <span class="text-base-content/50">Name</span>
