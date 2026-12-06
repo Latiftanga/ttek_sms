@@ -26,16 +26,16 @@
     </div>
 
     <!-- Current Academic Session -->
-    {% if current_academic_year or current_term %}
+    {% if school_year or school_term %}
     <div class="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-base-200/50 rounded-lg border border-base-300/50 ml-2">
         <i class="fa-solid fa-calendar-alt text-primary text-sm"></i>
         <div class="text-sm">
-            {% if current_academic_year %}
-            <span class="font-medium">{{ current_academic_year.name }}</span>
+            {% if school_year %}
+            <span class="font-medium">{{ school_year.name }}</span>
             {% endif %}
-            {% if current_term %}
+            {% if school_term %}
             <span class="text-base-content/60">|</span>
-            <span class="text-primary font-medium">{{ current_term.name }}</span>
+            <span class="text-primary font-medium">{{ school_term.name }}</span>
             {% else %}
             <span class="text-base-content/60">| No term</span>
             {% endif %}

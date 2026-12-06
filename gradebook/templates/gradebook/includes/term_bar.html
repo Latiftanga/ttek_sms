@@ -29,10 +29,11 @@
     <p class="text-xs">
         {% if scope.term.grades_locked %}
         <i class="fa-solid fa-lock"></i> Locked: nobody can change scores for this term until an admin unlocks it.
+        {% if is_admin %}<br><strong>To let teachers enter missing scores, unlock this term first, then open it for catch-up here.</strong>{% endif %}
         {% elif scope.catch_up_open %}
         <i class="fa-solid fa-door-open"></i> Open for catch-up until <strong>{{ scope.term.catch_up_until|date:"j M Y" }}</strong>. Teachers can enter and change scores until then; every change is recorded.
         {% elif is_admin %}
-        <i class="fa-solid fa-user-shield"></i> Closed to teachers. As an admin you can change it; every change is recorded.
+        <i class="fa-solid fa-user-shield"></i> Closed to teachers. You can change it yourself (every change is recorded), or open it to teachers until a date:
         {% else %}
         <i class="fa-solid fa-eye"></i> View only. {{ refusal }}
         {% endif %}

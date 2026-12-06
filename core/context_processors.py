@@ -50,7 +50,7 @@ def academic_session(request):
     # Check if we're on a tenant schema
     schema_name = getattr(connection, 'schema_name', 'public')
     if schema_name == 'public':
-        return {'current_academic_year': None, 'current_term': None}
+        return {'current_academic_year': None, 'current_term': None, 'school_year': None, 'school_term': None}
 
     current_academic_year = None
     current_term = None
@@ -84,4 +84,9 @@ def academic_session(request):
     return {
         'current_academic_year': current_academic_year,
         'current_term': current_term,
+        # The school's session for the header, under names pages don't
+        # override (gradebook pages pass the term they're working on as
+        # current_term).
+        'school_year': current_academic_year,
+        'school_term': current_term,
     }
