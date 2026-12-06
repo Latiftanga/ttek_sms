@@ -42,16 +42,27 @@
                     Enabled
                 </span>
                 {% else %}
-                <span class="badge badge-ghost badge-sm gap-1">
+                <span class="badge badge-success badge-sm gap-1">
                     <i class="fa-solid fa-circle text-[6px]"></i>
-                    Using Global
+                    Sent by the system
                 </span>
                 {% endif %}
             </div>
+            {% if school_settings.email_enabled %}
             <div class="flex justify-between">
                 <span class="text-base-content/60">Provider</span>
                 <span class="font-medium">{{ school_settings.get_email_backend_display }}</span>
             </div>
+            {% else %}
+            <div class="flex justify-between gap-2">
+                <span class="text-base-content/60 shrink-0">Sent as</span>
+                <span class="font-medium text-xs text-right break-all">{{ school_settings.platform_email_sender }}</span>
+            </div>
+            <div class="flex justify-between gap-2">
+                <span class="text-base-content/60 shrink-0">Replies go to</span>
+                <span class="font-medium text-xs text-right break-all">{{ school_settings.email_reply_to|default:"(no school email set)" }}</span>
+            </div>
+            {% endif %}
             {% if school_settings.email_enabled and school_settings.email_backend == 'smtp' %}
             <div class="flex justify-between">
                 <span class="text-base-content/60">SMTP Host</span>
@@ -64,17 +75,36 @@
                 </span>
             </div>
             {% endif %}
+            {% if school_settings.email_enabled %}
             <div class="flex justify-between">
                 <span class="text-base-content/60">From Address</span>
                 <span class="font-medium text-xs">
-                    {% if school_settings.email_from_address %}
-                        {{ school_settings.email_from_address }}
-                    {% else %}
-                        <span class="text-base-content/40">(uses default)</span>
-                    {% endif %}
+                    {{ school_settings.email_from_address|default:school_settings.email_host_user|default:"(not set)" }}
                 </span>
             </div>
+            {% endif %}
         </div>
+
+        {% if not school_settings.email_enabled %}
+        <p class="mt-3 text-xs text-base-content/60">
+            No setup needed: the system sends your school's emails, and changing your school's
+            own email password never affects them.
+        </p>
+        {% endif %}
+
+        {% if school_settings.own_email_failing_since %}
+        <div class="mt-3 p-2 bg-error/10 rounded-lg border border-error/30">
+            <p class="text-xs text-error flex items-start gap-1">
+                <i class="fa-solid fa-triangle-exclamation mt-0.5"></i>
+                <span>
+                    Your email provider is rejecting {{ school_settings.email_host_user }}: its app password
+                    stopped working, usually because the account password changed. Emails are being sent
+                    by the system instead, so nothing is lost. Turn off "use our own email" to stop this
+                    (recommended), or enter a new app password.
+                </span>
+            </p>
+        </div>
+        {% endif %}
 
         {% if school_settings.email_enabled and school_settings.email_backend == 'smtp' and not school_settings.email_host %}
         <div class="mt-3 p-2 bg-warning/10 rounded-lg border border-warning/30">

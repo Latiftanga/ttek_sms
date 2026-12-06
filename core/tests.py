@@ -699,3 +699,155 @@ class WardDetailAttendanceStatsTests(TenantTestCase):
         self.assertEqual(stats['excused'], 1)
         self.assertEqual(stats['late'], 1)
         self.assertEqual(stats['total'], len(valid_days))
+
+
+class _FakeSMTP:
+    """Stands in for the SMTP backend: records the login each email went through."""
+
+    sent = []          # (login, message)
+    rejected = set()   # logins whose app password no longer works
+
+    def __init__(self, username=None, **kwargs):
+        self.username = username
+
+    def send_messages(self, messages):
+        from smtplib import SMTPAuthenticationError
+
+        if self.username in self.rejected:
+            raise SMTPAuthenticationError(535, b'Username and Password not accepted')
+        self.sent.extend((self.username, m) for m in messages)
+        return len(messages)
+
+
+class SchoolEmailSendingTests(TenantTestCase):
+    """
+    Schools' email goes out through the platform by default, shown as coming
+    from the school; a school's own account (e.g. Gmail) can't silently stop
+    email when its app password breaks.
+    """
+
+    PLATFORM = {
+        'DEFAULT_EMAIL_BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+        'EMAIL_HOST': 'smtp.platform.test',
+        'EMAIL_HOST_USER': 'platform-login',
+        'DEFAULT_FROM_EMAIL': 'TTEK SMS <noreply@ttek.test>',
+    }
+
+    def setUp(self):
+        from unittest.mock import patch
+
+        from django.db import connection
+        from django.test import override_settings
+
+        cache.clear()
+        _FakeSMTP.sent, _FakeSMTP.rejected = [], set()
+        smtp = patch('core.email_backend.DjangoSMTPBackend', _FakeSMTP)
+        smtp.start()
+        self.addCleanup(smtp.stop)
+        platform = override_settings(**self.PLATFORM)
+        platform.enable()
+        self.addCleanup(platform.disable)
+        from schools.models import School
+
+        tenant = connection.tenant
+        self._saved_tenant = (tenant.name, tenant.short_name, tenant.email)
+        tenant.name, tenant.short_name, tenant.email = 'Willgif School', '', 'willgif@gmail.com'
+        School.objects.filter(pk=tenant.pk).update(name=tenant.name, short_name='', email=tenant.email)
+        self.addCleanup(self._restore_tenant)
+        self.admin = User.objects.create_user(email='head@willgif.test', password='x', is_school_admin=True)
+
+    def _restore_tenant(self):
+        from django.db import connection
+        connection.tenant.name, connection.tenant.short_name, connection.tenant.email = self._saved_tenant
+
+    def _use_own_gmail(self):
+        school_settings = SchoolSettings.load()
+        school_settings.email_enabled = True
+        school_settings.email_backend = 'smtp'
+        school_settings.email_host = 'smtp.gmail.com'
+        school_settings.email_host_user = 'willgif@gmail.com'
+        school_settings.email_host_password = 'app-password'
+        school_settings.email_from_address = ''
+        school_settings.save()
+        cache.clear()
+
+    def _send(self, **kwargs):
+        from django.conf import settings
+        from django.core.mail import EmailMessage
+
+        from core.email_backend import TenantEmailBackend
+
+        message = EmailMessage('Hi', 'Body', settings.DEFAULT_FROM_EMAIL, ['teacher@x.test'], **kwargs)
+        TenantEmailBackend().send_messages([message])
+        return message
+
+    def test_platform_sends_as_the_school_with_replies_to_the_school(self):
+        message = self._send()
+
+        self.assertEqual(_FakeSMTP.sent[0][0], 'platform-login')
+        self.assertEqual(message.from_email, 'Willgif School <noreply@ttek.test>')
+        self.assertEqual(message.reply_to, ['willgif@gmail.com'])
+
+    def test_background_tasks_also_send_as_the_school(self):
+        from django_tenants.utils import schema_context
+
+        # Celery tasks run inside schema_context, where the tenant is only a stand-in.
+        with schema_context(self.tenant.schema_name):
+            message = self._send()
+
+        self.assertEqual(message.from_email, 'Willgif School <noreply@ttek.test>')
+        self.assertEqual(message.reply_to, ['willgif@gmail.com'])
+
+    def test_explicit_reply_to_is_kept(self):
+        message = self._send(reply_to=['office@willgif.test'])
+        self.assertEqual(message.reply_to, ['office@willgif.test'])
+
+    def test_own_account_sends_from_its_own_address(self):
+        self._use_own_gmail()
+        message = self._send()
+
+        self.assertEqual(_FakeSMTP.sent[0][0], 'willgif@gmail.com')
+        # Not the platform address: Yahoo and Outlook reject that, Gmail rewrites it.
+        self.assertEqual(message.from_email, 'Willgif School <willgif@gmail.com>')
+
+    def test_rejected_own_account_falls_back_to_platform_and_alerts_admins_once(self):
+        from core.models import Notification
+
+        self._use_own_gmail()
+        _FakeSMTP.rejected.add('willgif@gmail.com')
+
+        first = self._send()
+        self._send()
+
+        self.assertEqual([login for login, _ in _FakeSMTP.sent], ['platform-login', 'platform-login'])
+        self.assertEqual(first.from_email, 'Willgif School <noreply@ttek.test>')
+        self.assertEqual(Notification.objects.filter(user=self.admin).count(), 1)
+        self.assertIsNotNone(SchoolSettings.load().own_email_failing_since)
+
+        # Once a new app password works, the warning clears.
+        _FakeSMTP.rejected.clear()
+        self._send()
+        self.assertIsNone(SchoolSettings.load().own_email_failing_since)
+
+    def test_no_fallback_when_testing_the_account(self):
+        from smtplib import SMTPAuthenticationError
+
+        from django.core.mail import EmailMessage
+
+        from core.email_backend import TenantEmailBackend
+
+        self._use_own_gmail()
+        _FakeSMTP.rejected.add('willgif@gmail.com')
+
+        with self.assertRaises(SMTPAuthenticationError):
+            TenantEmailBackend(platform_fallback=False).send_messages([EmailMessage('Hi', 'Body', to=['a@x.test'])])
+        self.assertEqual(_FakeSMTP.sent, [])
+
+    def test_settings_card_explains_platform_sending(self):
+        from django.template.loader import render_to_string
+
+        html = render_to_string('core/settings/partials/card_email.html', {'school_settings': SchoolSettings.load()})
+
+        self.assertIn('Sent by the system', html)
+        self.assertIn('Willgif School &lt;noreply@ttek.test&gt;', html)
+        self.assertIn('willgif@gmail.com', html)

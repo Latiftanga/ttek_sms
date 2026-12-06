@@ -1848,8 +1848,16 @@ def settings_test_email(request):
             '</div>' + auto_dismiss
         )
 
+    from django.core.mail import get_connection
+    from django.utils.html import escape
+
+    from core.email_backend import get_from_email
+
     school_settings = SchoolSettings.load()
-    from_email = school_settings.email_from_address or None
+    via = (
+        f"your own account ({school_settings.email_host_user})" if school_settings.email_enabled
+        else f"the system as {school_settings.platform_email_sender}"
+    )
 
     try:
         send_mail(
@@ -1858,13 +1866,15 @@ def settings_test_email(request):
                 'This is a test email to verify your email configuration is working correctly.\n\n'
                 'If you received this email, your email settings are configured properly.'
             ),
-            from_email=from_email,
+            from_email=get_from_email(),
             recipient_list=[recipient],
             fail_silently=False,
+            # Test the school's own account itself, without falling back to the platform.
+            connection=get_connection(platform_fallback=False),
         )
         return HttpResponse(
             '<div class="alert alert-success text-sm py-2">'
-            f'<i class="fa-solid fa-circle-check"></i> Test email sent to {recipient}'
+            f'<i class="fa-solid fa-circle-check"></i> Test email sent to {escape(recipient)} through {escape(via)}'
             '</div>' + auto_dismiss
         )
     except Exception as e:
@@ -1874,7 +1884,7 @@ def settings_test_email(request):
             error_msg = error_msg[:100] + '...'
         return HttpResponse(
             f'<div class="alert alert-error text-sm py-2">'
-            f'<i class="fa-solid fa-circle-xmark"></i> Failed: {error_msg}'
+            f'<i class="fa-solid fa-circle-xmark"></i> Failed: {escape(error_msg)}'
             f'</div>' + auto_dismiss
         )
 

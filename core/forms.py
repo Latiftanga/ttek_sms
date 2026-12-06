@@ -183,7 +183,7 @@ class EmailSettingsForm(forms.ModelForm):
             'email_host_password', 'email_from_address', 'email_from_name'
         ]
         labels = {
-            'email_enabled': 'Enable Custom Email',
+            'email_enabled': 'Send from our own email account (advanced)',
             'email_backend': 'Email Provider',
             'email_host': 'SMTP Host',
             'email_port': 'SMTP Port',

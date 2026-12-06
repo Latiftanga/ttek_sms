@@ -334,7 +334,7 @@
             {% csrf_token %}
             <div class="space-y-3">
                 <!-- Enable Toggle -->
-                {% toggle_input "email_enabled" checked=school_settings.email_enabled label="Enable Custom Email" help_text="When disabled, emails won't be sent" onchange="toggleEmailFields(this.checked)" %}
+                {% toggle_input "email_enabled" checked=school_settings.email_enabled label="Send from our own email account (advanced)" help_text="Off (recommended): the system sends your emails and there is nothing to maintain. On: you must keep this account's app password up to date; it stops working whenever the account password changes." onchange="toggleEmailFields(this.checked)" %}
 
                 <div id="email-config-fields" class="space-y-3 {% if not school_settings.email_enabled %}opacity-50 pointer-events-none{% endif %}">
                     <!-- Quick Setup -->

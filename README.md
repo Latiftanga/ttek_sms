@@ -94,23 +94,35 @@ docker compose exec web python manage.py shell -c \
 
 ## Email delivery
 
+**By default the platform sends every school's email**, through the account
+in `.env.prod` (`EMAIL_HOST`, `DEFAULT_FROM_EMAIL`). Each email shows the
+school's name - `"Willgif School" <noreply@your-domain.com>` - and replies go
+to the school's own email address (the School's `email`). Schools have
+nothing to set up, and changing a school's own email password never affects
+the system.
+
+A school can still choose to **send from its own account** (Settings > Email >
+"Send from our own email account", e.g. Gmail with an app password). Those app
+passwords stop working whenever the account password changes, so if the
+school's account is rejected the email is sent by the platform instead, and the
+school's admins get a notification and a warning on the email settings card.
+"Send test email" tests the school's own account without that fallback.
+
 Account emails (invitations, login details) are sent in the background by
 Celery, with retries for temporary failures. Each teacher, student and guardian
 page shows whether the last account email was queued, handed to the mail
 server, or failed and why. Admins can always share access directly (WhatsApp,
-QR code, copy) without email.
+SMS, QR code, printed login slips) without email.
 
-For mail to actually arrive rather than land in spam:
+Setting up the platform account (once, for all schools):
 
-1. **Use a transactional email service** (Brevo, Mailgun, Amazon SES,
-   Postmark) instead of a personal Gmail account. Gmail limits daily sends and
-   rewrites the sender address.
-2. **Send from your own domain** and add the service's **SPF** and **DKIM**
-   DNS records for it (each provider has a step-by-step guide). Add a DMARC
-   record (`v=DMARC1; p=none;` to start).
-3. **Keep the From address on the domain the SMTP account sends for.**
-   `manage.py check` warns about a mismatch in the platform settings, and the
-   school email settings card warns about one in a school's own SMTP settings.
+1. **Use a transactional email service** (e.g. Brevo, Amazon SES, Postmark,
+   Mailgun) rather than a personal Gmail account, which limits daily sends and
+   whose app password breaks when its password changes.
+2. **Authenticate your domain with it:** add the **SPF** and **DKIM** DNS records
+   the service gives you, plus a DMARC record (`v=DMARC1; p=none;` to start).
+3. **Set `DEFAULT_FROM_EMAIL` to an address on that domain**
+   (`manage.py check` warns if it doesn't match the SMTP login's domain).
 4. Make sure the **Celery worker** is running; emails stuck in the queue are
    flagged on the account pages after 20 minutes.
 

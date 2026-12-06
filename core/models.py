@@ -615,6 +615,24 @@ class SchoolSettings(models.Model):
         return self.sms_webhook_secret
 
     @property
+    def platform_email_sender(self):
+        """How this school's mail appears when sent by the platform."""
+        from core.email_backend import platform_sender
+        return platform_sender(self)
+
+    @property
+    def email_reply_to(self):
+        """Where replies to platform-sent mail go."""
+        from core.email_backend import school_reply_to
+        return school_reply_to(self)
+
+    @property
+    def own_email_failing_since(self):
+        """Set while the school's own email account is being rejected (e.g. its password changed)."""
+        from core.email_backend import own_account_failing_since
+        return own_account_failing_since() if self.email_enabled else None
+
+    @property
     def email_sender_mismatch(self):
         """
         Warning text when this school's emails are likely to be marked as spam
