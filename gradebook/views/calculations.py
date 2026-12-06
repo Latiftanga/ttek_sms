@@ -18,10 +18,10 @@ from ..models import (
 from ..signals import signals_disabled
 from ..utils import calculate_category_scores, determine_grade_from_scales
 from .. import config
+from ..term_scope import term_scope
 from django.db import connection
 
 from academics.models import Class, ClassSubject, StudentSubjectEnrollment
-from students.models import Student
 from core.models import Term
 
 logger = logging.getLogger(__name__)
@@ -29,16 +29,17 @@ logger = logging.getLogger(__name__)
 
 # ============ Grade Calculation Helpers ============
 
-def _prefetch_grade_data(class_obj, current_term):
+def _prefetch_grade_data(class_obj, scope):
     """
     Phase 1: Bulk prefetch all data needed for grade calculation.
 
     Returns a dict with students, subjects, enrollments, assignments,
-    scores, and categories — all fetched in minimal queries.
+    scores, and categories — all fetched in minimal queries. Students are
+    those in the class during the scope's term (last year's class list for
+    an earlier year).
     """
-    students = list(Student.objects.filter(
-        current_class=class_obj, status='active'
-    ).order_by('last_name', 'first_name'))
+    current_term = scope.term
+    students = list(scope.students(class_obj).order_by('last_name', 'first_name'))
 
     if not students:
         return None
@@ -60,10 +61,14 @@ def _prefetch_grade_data(class_obj, current_term):
     enrollments = StudentSubjectEnrollment.objects.filter(
         student_id__in=student_ids,
         class_subject__class_assigned=class_obj,
-        is_active=True
     ).select_related('class_subject__subject')
+    # Students still in the class count their active subjects; promotion
+    # switched off the subjects of those who've moved on, so all of theirs count.
+    still_here = {s.id for s in students if s.current_class_id == class_obj.pk} if scope.in_current_year else set()
 
     for enrollment in enrollments:
+        if enrollment.student_id in still_here and not enrollment.is_active:
+            continue
         sid = enrollment.student_id
         subj_id = enrollment.class_subject.subject_id
         if sid not in student_subject_map:
@@ -491,7 +496,8 @@ def _detect_missing_scores(data, students_with_subjects):
 @admin_required
 def calculate_grades(request):
     """Calculate grades page - select class (Admin only)."""
-    current_term = Term.get_current()
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
     classes = Class.objects.filter(is_active=True).order_by('level_number', 'name')
     grading_systems = GradingSystem.objects.filter(is_active=True)
 
@@ -538,9 +544,13 @@ def calculate_class_grades(request, class_id):
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    current_term = Term.get_current()
-    if not current_term:
+    scope = term_scope(request)
+    if scope is None:
         return HttpResponse('No current term set', status=400)
+    current_term = scope.term
+    refusal = scope.change_refusal(request.user)
+    if refusal:
+        return HttpResponse(refusal, status=403)
 
     class_obj = get_object_or_404(Class, pk=class_id)
 
@@ -566,7 +576,7 @@ def calculate_class_grades(request, class_id):
     try:
         with signals_disabled(), transaction.atomic():
             # Phase 1: Bulk prefetch
-            data = _prefetch_grade_data(class_obj, current_term)
+            data = _prefetch_grade_data(class_obj, scope)
             if data is None:
                 return HttpResponse('No students or subjects in this class', status=400)
 

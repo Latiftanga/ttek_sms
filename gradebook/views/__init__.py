@@ -8,3 +8,4 @@ from .analytics import *  # noqa: F403
 from .remarks import *  # noqa: F403
 from .transcripts import *  # noqa: F403
 from .import_export import *  # noqa: F403
+from .terms import *  # noqa: F403

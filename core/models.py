@@ -292,11 +292,15 @@ class AcademicYear(models.Model):
             self._purge_old_audit_logs()
 
     def _purge_old_audit_logs(self):
-        """Delete score audit logs older than 6 months."""
+        """
+        Delete score audit logs older than two years. Past terms can be
+        reopened for catch-up, so changes to them must stay traceable well
+        after the year they belong to.
+        """
         from datetime import timedelta
         try:
             from gradebook.models import ScoreAuditLog
-            cutoff = timezone.now() - timedelta(days=180)
+            cutoff = timezone.now() - timedelta(days=730)
             deleted, _ = ScoreAuditLog.objects.filter(created_at__lt=cutoff).delete()
             if deleted:
                 logger.info(f'Purged {deleted} old score audit log(s) for {connection.schema_name}')
@@ -393,6 +397,23 @@ class Term(models.Model):
         blank=True,
         related_name='locked_terms',
         help_text="User who locked the grades"
+    )
+
+    # Catch-up: a past term is closed to teachers unless an admin opens it
+    # until a date (inclusive), so a backlog of assessments can be entered
+    # while the school carries on in the current term.
+    catch_up_until = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Teachers may enter and change scores for this past term until this date."
+    )
+    catch_up_opened_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='catch_up_terms',
+        help_text="Admin who opened this term for catch-up"
     )
 
     created_at = models.DateTimeField(auto_now_add=True)

@@ -21,7 +21,7 @@
             </span>
             {% endif %}
         </label>
-        <form hx-post="{% url 'gradebook:report_remarks' student.pk %}"
+        <form hx-post="{% url 'gradebook:report_remarks' student.pk %}{% if current_term %}?term={{ current_term.pk }}{% endif %}"
               hx-swap="none"
               class="flex gap-2">
             {% csrf_token %}
@@ -50,7 +50,7 @@
             </span>
             {% endif %}
         </label>
-        <form hx-post="{% url 'gradebook:report_remarks' student.pk %}"
+        <form hx-post="{% url 'gradebook:report_remarks' student.pk %}{% if current_term %}?term={{ current_term.pk }}{% endif %}"
               hx-swap="none"
               class="flex gap-2">
             {% csrf_token %}

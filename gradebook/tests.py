@@ -1931,3 +1931,315 @@ class ReportCardConfigUpdateHeadTeacherMessageTests(ReportCardsStatusFilterTestC
 
         response = self._post(head_teacher_message='Should be ignored, no current term')
         self.assertEqual(response.status_code, 200)
+
+
+class PastTermGradebookTests(GradebookTenantTestCase):
+    """
+    Working on an earlier term to clear a backlog: last year's class lists,
+    view-only for teachers unless an admin opens the term for catch-up
+    (closing by itself after the date), locked terms closed to everyone.
+    """
+
+    def setUp(self):
+        super().setUp()
+        from django.utils import timezone
+
+        from core.models import Term as TermModel
+        from teachers.models import Teacher
+
+        cache.clear()
+        self.today = timezone.localdate()
+        self.last_year = AcademicYear.objects.create(
+            name='2024/2025', start_date=date(2024, 9, 1), end_date=date(2025, 7, 31),
+        )
+        self.past_term = TermModel.objects.create(
+            academic_year=self.last_year, name='Third Term', term_number=3,
+            start_date=date(2025, 4, 20), end_date=date(2025, 7, 25),
+        )
+        self.this_year = AcademicYear.objects.create(
+            name='2025/2026', start_date=date(2025, 9, 1), end_date=date(2026, 7, 31), is_current=True,
+        )
+        self.term = TermModel.objects.create(
+            academic_year=self.this_year, name='First Term', term_number=1,
+            start_date=date(2025, 9, 8), end_date=date(2025, 12, 19), is_current=True,
+        )
+        self.later_term = TermModel.objects.create(
+            academic_year=self.this_year, name='Second Term', term_number=2,
+            start_date=date(2026, 1, 6), end_date=date(2026, 4, 2),
+        )
+
+        self.b4 = Class.objects.create(level_type='basic', level_number=4, section='A', is_active=True)
+        self.b5 = Class.objects.create(level_type='basic', level_number=5, section='A', is_active=True)
+        self.maths = Subject.objects.create(name='Mathematics', short_name='MTH')
+
+        self.admin = User.objects.create_user(email='admin@school.com', password='pw', is_school_admin=True)
+        self.teacher_user = User.objects.create_user(email='ama@school.com', password='pw', is_teacher=True)
+        self.teacher = Teacher.objects.create(
+            first_name='Ama', last_name='Mensah', date_of_birth=date(1990, 6, 15), gender='F',
+            staff_id='TCH-1', phone_number='024 123 4567', user=self.teacher_user,
+        )
+        self.cs_b4 = ClassSubject.objects.create(class_assigned=self.b4, subject=self.maths, teacher=self.teacher)
+        self.cs_b5 = ClassSubject.objects.create(class_assigned=self.b5, subject=self.maths)
+
+        # Kofi was in B4 last year and has been promoted to B5.
+        self.kofi = Student.objects.create(
+            first_name='Kofi', last_name='Boateng', admission_number='S-1',
+            date_of_birth=date(2015, 1, 1), admission_date=date(2022, 9, 1),
+            current_class=self.b5, status=Student.Status.ACTIVE,
+        )
+        Enrollment.objects.create(
+            student=self.kofi, academic_year=self.last_year, class_assigned=self.b4,
+            status=Enrollment.Status.PROMOTED,
+        )
+        Enrollment.objects.create(
+            student=self.kofi, academic_year=self.this_year, class_assigned=self.b5,
+            status=Enrollment.Status.ACTIVE,
+        )
+        StudentSubjectEnrollment.objects.update_or_create(
+            student=self.kofi, class_subject=self.cs_b4, defaults={'is_active': False},
+        )
+        StudentSubjectEnrollment.objects.update_or_create(
+            student=self.kofi, class_subject=self.cs_b5, defaults={'is_active': True},
+        )
+        # Esi is in B4 this year.
+        self.esi = Student.objects.create(
+            first_name='Esi', last_name='Owusu', admission_number='S-2',
+            date_of_birth=date(2016, 1, 1), admission_date=date(2025, 9, 1),
+            current_class=self.b4, status=Student.Status.ACTIVE,
+        )
+        Enrollment.objects.create(
+            student=self.esi, academic_year=self.this_year, class_assigned=self.b4,
+            status=Enrollment.Status.ACTIVE,
+        )
+        StudentSubjectEnrollment.objects.update_or_create(
+            student=self.esi, class_subject=self.cs_b4, defaults={'is_active': True},
+        )
+
+        category = AssessmentCategory.objects.create(name='Exam', short_name='EX', percentage=100)
+        self.past_assignment = Assignment.objects.create(
+            assessment_category=category, subject=self.maths, term=self.past_term,
+            name='Exam', points_possible=100, date=date(2025, 7, 1),
+        )
+
+    def _login(self, user):
+        self.client.force_login(user)
+
+    def _pick(self, term):
+        return self.client.post(reverse('gradebook:select_term'), {'term': str(term.pk)}, HTTP_HX_REQUEST='true')
+
+    def _save(self, points='70'):
+        return self.client.post(reverse('gradebook:score_save'), {
+            'student_id': self.kofi.pk, 'assignment_id': self.past_assignment.pk, 'points': points,
+        }, HTTP_HX_REQUEST='true')
+
+    def _open_catch_up(self, until):
+        Term.objects.filter(pk=self.past_term.pk).update(catch_up_until=until)
+
+    def _sheet_names(self, class_obj):
+        response = self.client.get(reverse('gradebook:score_entry_form', args=[class_obj.pk, self.maths.pk]))
+        self.assertEqual(response.status_code, 200)
+        return [s.first_name for s in response.context['students']]
+
+    # Picking a term
+
+    def test_default_is_current_term_and_earlier_terms_can_be_picked(self):
+        self._login(self.teacher_user)
+        self.assertEqual(self._sheet_names(self.b4), ['Esi'])
+        response = self._pick(self.past_term)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.session['gradebook_term'], str(self.past_term.pk))
+
+    def test_future_term_cannot_be_picked(self):
+        self._login(self.teacher_user)
+        self._pick(self.later_term)
+        self.assertNotIn('gradebook_term', self.client.session)
+
+    def test_term_bar_shows_on_score_entry(self):
+        self._login(self.teacher_user)
+        self._pick(self.past_term)
+        response = self.client.get(reverse('gradebook:score_entry'))
+        self.assertContains(response, 'Working on')
+        self.assertContains(response, 'View only')
+
+    # Last year's class list
+
+    def test_past_term_sheet_lists_last_years_class(self):
+        self._login(self.teacher_user)
+        self._pick(self.past_term)
+        self.assertEqual(self._sheet_names(self.b4), ['Kofi'])
+
+    def test_past_term_sheet_is_view_only_for_teachers(self):
+        self._login(self.teacher_user)
+        self._pick(self.past_term)
+        response = self.client.get(reverse('gradebook:score_entry_form', args=[self.b4.pk, self.maths.pk]))
+        self.assertFalse(response.context['editing_allowed'])
+
+    # Who can change a past term
+
+    def test_teacher_cannot_save_to_a_closed_past_term(self):
+        self._login(self.teacher_user)
+        response = self._save()
+        self.assertIn('term_closed', response['HX-Trigger'])
+        self.assertFalse(Score.objects.exists())
+
+    def test_teacher_can_save_while_open_for_catch_up_and_it_is_logged(self):
+        from gradebook.models import ScoreAuditLog
+
+        self._open_catch_up(self.today + timedelta(days=5))
+        self._login(self.teacher_user)
+        response = self._save()
+        self.assertNotIn('HX-Trigger', response)
+        self.assertEqual(Score.objects.get().points, Decimal('70'))
+        self.assertTrue(ScoreAuditLog.objects.filter(user=self.teacher_user, assignment=self.past_assignment).exists())
+
+    def test_catch_up_closes_by_itself_after_the_date(self):
+        self._open_catch_up(self.today - timedelta(days=1))
+        self._login(self.teacher_user)
+        response = self._save()
+        self.assertIn('term_closed', response['HX-Trigger'])
+        self.assertFalse(Score.objects.exists())
+
+    def test_catch_up_is_open_on_the_closing_date(self):
+        self._open_catch_up(self.today)
+        self._login(self.teacher_user)
+        self._save()
+        self.assertTrue(Score.objects.exists())
+
+    def test_admin_can_save_to_a_closed_past_term_and_it_is_logged(self):
+        from gradebook.models import ScoreAuditLog
+
+        self._login(self.admin)
+        self._save()
+        self.assertTrue(Score.objects.exists())
+        self.assertTrue(ScoreAuditLog.objects.filter(user=self.admin).exists())
+
+    def test_locked_past_term_is_closed_even_when_open_for_catch_up(self):
+        self._open_catch_up(self.today + timedelta(days=5))
+        Term.objects.filter(pk=self.past_term.pk).update(grades_locked=True)
+        for user in (self.teacher_user, self.admin):
+            self._login(user)
+            response = self._save()
+            self.assertIn('grades_locked', response['HX-Trigger'])
+        self.assertFalse(Score.objects.exists())
+
+    def test_current_term_teacher_cannot_save_for_last_years_class_they_do_not_teach(self):
+        """Kofi's B5 maths teacher isn't Ama: she taught him in B4, which is what counts."""
+        self._open_catch_up(self.today + timedelta(days=5))
+        ClassSubject.objects.filter(pk=self.cs_b4.pk).update(teacher=None)
+        self._login(self.teacher_user)
+        response = self._save()
+        self.assertIn('unauthorized', response['HX-Trigger'])
+
+    # Opening and closing catch-up
+
+    def test_admin_opens_and_closes_catch_up(self):
+        self._login(self.admin)
+        until = self.today + timedelta(days=14)
+        self.client.post(
+            reverse('gradebook:catch_up', args=[self.past_term.pk]),
+            {'action': 'open', 'until': until.isoformat()}, HTTP_HX_REQUEST='true',
+        )
+        self.past_term.refresh_from_db()
+        self.assertEqual(self.past_term.catch_up_until, until)
+        self.assertEqual(self.past_term.catch_up_opened_by, self.admin)
+
+        self.client.post(
+            reverse('gradebook:catch_up', args=[self.past_term.pk]), {'action': 'close'}, HTTP_HX_REQUEST='true',
+        )
+        self.past_term.refresh_from_db()
+        self.assertIsNone(self.past_term.catch_up_until)
+
+    def test_catch_up_rejects_a_past_date_and_the_current_term(self):
+        self._login(self.admin)
+        self.client.post(
+            reverse('gradebook:catch_up', args=[self.past_term.pk]),
+            {'action': 'open', 'until': (self.today - timedelta(days=1)).isoformat()}, HTTP_HX_REQUEST='true',
+        )
+        self.client.post(
+            reverse('gradebook:catch_up', args=[self.term.pk]),
+            {'action': 'open', 'until': (self.today + timedelta(days=3)).isoformat()}, HTTP_HX_REQUEST='true',
+        )
+        self.assertFalse(Term.objects.exclude(catch_up_until=None).exists())
+
+    def test_teacher_cannot_open_catch_up(self):
+        self._login(self.teacher_user)
+        self.client.post(
+            reverse('gradebook:catch_up', args=[self.past_term.pk]),
+            {'action': 'open', 'until': (self.today + timedelta(days=3)).isoformat()}, HTTP_HX_REQUEST='true',
+        )
+        self.past_term.refresh_from_db()
+        self.assertIsNone(self.past_term.catch_up_until)
+
+    # Other pages follow the picked term
+
+    def test_report_cards_list_last_years_class(self):
+        self._login(self.admin)
+        self._pick(self.past_term)
+        response = self.client.get(reverse('gradebook:reports'), {'class': self.b4.pk})
+        self.assertEqual([s.first_name for s in response.context['students']], ['Kofi'])
+
+    def test_form_teacher_of_last_years_class_can_view_their_report(self):
+        Class.objects.filter(pk=self.b4.pk).update(class_teacher=self.teacher)
+        self._login(self.teacher_user)
+        response = self.client.get(
+            reverse('gradebook:student_report', args=[self.kofi.pk]), {'term': self.past_term.pk},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['current_term'], self.past_term)
+
+    def test_teacher_cannot_save_remarks_for_a_closed_past_term(self):
+        Class.objects.filter(pk=self.b4.pk).update(class_teacher=self.teacher)
+        self._login(self.teacher_user)
+        self._pick(self.past_term)
+        self.client.post(reverse('gradebook:bulk_remark_save'), {
+            'student_id': self.kofi.pk, 'field': 'class_teacher_remark', 'value': 'Good work',
+        })
+        self.assertFalse(TermReport.objects.filter(term=self.past_term).exists())
+
+        self._open_catch_up(self.today + timedelta(days=5))
+        self.client.post(reverse('gradebook:bulk_remark_save'), {
+            'student_id': self.kofi.pk, 'field': 'class_teacher_remark', 'value': 'Good work',
+        })
+        self.assertEqual(TermReport.objects.get(term=self.past_term).class_teacher_remark, 'Good work')
+
+    def test_calculating_a_past_term_uses_last_years_class(self):
+        self._login(self.admin)
+        Score.objects.create(student=self.kofi, assignment=self.past_assignment, points=80)
+        GradingSystem.objects.create(name='Basic', level='BASIC', is_active=True)
+        self._pick(self.past_term)
+        response = self.client.post(reverse('gradebook:calculate_class', args=[self.b4.pk]), HTTP_HX_REQUEST='true')
+        self.assertEqual(response.status_code, 204, response.content[:300])
+        self.assertTrue(SubjectTermGrade.objects.filter(student=self.kofi, term=self.past_term).exists())
+        self.assertFalse(SubjectTermGrade.objects.filter(student=self.esi, term=self.past_term).exists())
+
+
+class ScoreAuditRetentionTests(GradebookTenantTestCase):
+    def test_audit_logs_are_kept_for_two_years(self):
+        from django.utils import timezone
+
+        from gradebook.models import ScoreAuditLog
+
+        year = AcademicYear.objects.create(name='2025/2026', start_date=date(2025, 9, 1), end_date=date(2026, 7, 31))
+        term = Term.objects.create(
+            academic_year=year, name='First Term', term_number=1,
+            start_date=date(2025, 9, 8), end_date=date(2025, 12, 19),
+        )
+        subject = Subject.objects.create(name='Science', short_name='SCI')
+        category = AssessmentCategory.objects.create(name='Exam', short_name='EX', percentage=100)
+        assignment = Assignment.objects.create(
+            assessment_category=category, subject=subject, term=term, name='Exam', points_possible=100,
+            date=date(2025, 10, 1),
+        )
+        student = Student.objects.create(
+            first_name='Abena', last_name='Asare', admission_number='S-9',
+            date_of_birth=date(2015, 1, 1), admission_date=date(2022, 9, 1),
+        )
+        recent = ScoreAuditLog.objects.create(student=student, assignment=assignment, action='CREATE', new_value=1)
+        old = ScoreAuditLog.objects.create(student=student, assignment=assignment, action='CREATE', new_value=2)
+        ScoreAuditLog.objects.filter(pk=recent.pk).update(created_at=timezone.now() - timedelta(days=400))
+        ScoreAuditLog.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(days=800))
+
+        year._purge_old_audit_logs()
+
+        self.assertTrue(ScoreAuditLog.objects.filter(pk=recent.pk).exists())
+        self.assertFalse(ScoreAuditLog.objects.filter(pk=old.pk).exists())

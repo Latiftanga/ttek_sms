@@ -127,6 +127,12 @@
             <span class="text-sm">Grades are locked for this term.</span>
         </div>
         {% endif %}
+        {% if can_edit and change_refusal and not grades_locked %}
+        <div class="alert alert-info mb-4 py-2">
+            <i class="fa-solid fa-eye text-sm"></i>
+            <span class="text-sm">View only: {{ change_refusal }}</span>
+        </div>
+        {% endif %}
 
         <!-- Offline warning banner -->
         <div id="offline-banner-mobile" class="alert alert-warning py-2 mb-3 hidden">

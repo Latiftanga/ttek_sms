@@ -24,9 +24,9 @@ from ..models import (
 )
 from ..signals import signals_disabled
 from .. import config
-from academics.models import Class, ClassSubject, StudentSubjectEnrollment, Subject
+from ..term_scope import term_scope
+from academics.models import Class, ClassSubject, Subject
 from students.models import Student
-from core.models import Term
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,8 @@ logger = logging.getLogger(__name__)
 @teacher_or_admin_required
 def score_import_template(request, class_id, subject_id):
     """Download Excel template for score import."""
-    current_term = Term.get_current()
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
     class_obj = get_object_or_404(Class, pk=class_id)
     subject = get_object_or_404(Subject, pk=subject_id)
 
@@ -48,13 +49,9 @@ def score_import_template(request, class_id, subject_id):
     class_subject = ClassSubject.objects.filter(
         class_assigned=class_obj, subject=subject
     ).first()
-    enrolled_ids = list(StudentSubjectEnrollment.objects.filter(
-        class_subject=class_subject, is_active=True
-    ).values_list('student_id', flat=True)) if class_subject else []
-
-    students = Student.objects.filter(
-        id__in=enrolled_ids, current_class=class_obj
-    ).order_by('last_name', 'first_name')
+    students = scope.subject_students(class_subject).order_by(
+        'last_name', 'first_name'
+    ) if class_subject and scope else Student.objects.none()
 
     assignments = Assignment.objects.filter(
         subject=subject,
@@ -151,7 +148,8 @@ def score_import_upload(request, class_id, subject_id):
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    current_term = Term.get_current()
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
     class_obj = get_object_or_404(Class, pk=class_id)
     subject = get_object_or_404(Subject, pk=subject_id)
 
@@ -161,10 +159,11 @@ def score_import_upload(request, class_id, subject_id):
             'error': 'You are not authorized to import scores for this subject.'
         })
 
-    # Check if grades are locked
-    if current_term and current_term.grades_locked:
+    # Locked, or an earlier term not open to this user
+    refusal = scope.change_refusal(request.user) if scope else 'No current term set.'
+    if refusal:
         return render(request, 'gradebook/partials/import_error.html', {
-            'error': 'Grades are locked for this term.'
+            'error': refusal
         })
 
     file = request.FILES.get('file')
@@ -204,15 +203,9 @@ def score_import_upload(request, class_id, subject_id):
         class_subject = ClassSubject.objects.filter(
             class_assigned=class_obj, subject=subject
         ).first()
-        enrolled_ids = set(StudentSubjectEnrollment.objects.filter(
-            class_subject=class_subject, is_active=True
-        ).values_list('student_id', flat=True)) if class_subject else set()
-
         students_by_id = {
-            s.admission_number: s for s in Student.objects.filter(
-                id__in=enrolled_ids, current_class=class_obj
-            )
-        }
+            s.admission_number: s for s in scope.subject_students(class_subject)
+        } if class_subject else {}
 
         # Parse data
         preview_data = []
@@ -289,6 +282,7 @@ def score_import_upload(request, class_id, subject_id):
             'data': import_data,
             'class_id': str(class_id),
             'subject_id': str(subject_id),
+            'term_id': str(current_term.pk),
         }), 1800)  # 30 min TTL
         request.session['score_import_cache_key'] = cache_key
 
@@ -320,7 +314,8 @@ def score_import_confirm(request, class_id, subject_id):
 
     class_obj = get_object_or_404(Class, pk=class_id)
     subject = get_object_or_404(Subject, pk=subject_id)
-    current_term = Term.get_current()
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
 
     # Check authorization
     if not can_edit_scores(request.user, class_obj, subject):
@@ -328,10 +323,11 @@ def score_import_confirm(request, class_id, subject_id):
             'error': 'You are not authorized to import scores for this subject.'
         })
 
-    # Check if grades are locked
-    if current_term and current_term.grades_locked:
+    # Locked, or an earlier term not open to this user
+    refusal = scope.change_refusal(request.user) if scope else 'No current term set.'
+    if refusal:
         return render(request, 'gradebook/partials/import_error.html', {
-            'error': 'Grades are locked for this term.'
+            'error': refusal
         })
 
     # Get data from cache
@@ -352,7 +348,8 @@ def score_import_confirm(request, class_id, subject_id):
 
     # Validate cached data matches current request
     if (cached_data.get('class_id') != str(class_id) or
-        cached_data.get('subject_id') != str(subject_id)):
+        cached_data.get('subject_id') != str(subject_id) or
+        cached_data.get('term_id') != str(current_term.pk)):
         return render(request, 'gradebook/partials/import_error.html', {
             'error': 'Import data mismatch. Please upload the file again.'
         })
@@ -361,17 +358,9 @@ def score_import_confirm(request, class_id, subject_id):
     class_subject = ClassSubject.objects.filter(
         class_assigned=class_obj, subject=subject
     ).first()
-    enrolled_ids = set(StudentSubjectEnrollment.objects.filter(
-        class_subject=class_subject, is_active=True
-    ).values_list('student_id', flat=True)) if class_subject else set()
-
     valid_student_ids = set(
-        Student.objects.filter(
-            id__in=enrolled_ids,
-            current_class=class_obj,
-            status='active'
-        ).values_list('pk', flat=True)
-    )
+        scope.subject_students(class_subject).values_list('pk', flat=True)
+    ) if class_subject else set()
     valid_assignment_ids = set(
         Assignment.objects.filter(
             subject=subject,
@@ -506,21 +495,23 @@ def score_import_confirm(request, class_id, subject_id):
 @admin_required
 def export_class_grades(request, class_id):
     """Export all grades for a class to Excel with subject breakdown."""
-    current_term = Term.get_current()
-    if not current_term:
+    scope = term_scope(request)
+    if scope is None:
         return HttpResponse('No current term', status=400)
+    current_term = scope.term
 
     class_obj = get_object_or_404(Class, pk=class_id)
+    class_students = scope.students(class_obj)
 
     # Get term reports with student info
     reports = TermReport.objects.filter(
-        student__current_class=class_obj,
+        student__in=class_students,
         term=current_term,
     ).select_related('student').order_by('student__last_name', 'student__first_name')
 
     # Get subject grades
     subject_grades = SubjectTermGrade.objects.filter(
-        student__current_class=class_obj,
+        student__in=class_students,
         term=current_term,
     ).select_related('subject')
 

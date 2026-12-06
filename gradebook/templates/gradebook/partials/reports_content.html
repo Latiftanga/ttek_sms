@@ -1,4 +1,6 @@
-{% load core_tags %}
+{% load core_tags gradebook_terms %}
+
+{% gradebook_term_bar %}
 
 <!-- Page Header -->
 <div class="flex items-center gap-2 sm:gap-3 mb-6">
@@ -242,8 +244,8 @@
                         </td>
                         <td>
                             <div class="flex gap-0.5 md:gap-1">
-                                <a href="{% url 'gradebook:student_report' student.pk %}"
-                                   hx-get="{% url 'gradebook:student_report' student.pk %}"
+                                <a href="{% url 'gradebook:student_report' student.pk %}{% if current_term %}?term={{ current_term.pk }}{% endif %}"
+                                   hx-get="{% url 'gradebook:student_report' student.pk %}{% if current_term %}?term={{ current_term.pk }}{% endif %}"
                                    hx-target="#main-content"
                                    hx-push-url="true"
                                    class="btn btn-ghost btn-xs md:btn-sm"
@@ -259,7 +261,7 @@
                                    title="View Transcript">
                                     <i class="fa-solid fa-scroll"></i>
                                 </a>
-                                <a href="{% url 'gradebook:report_card_print' student.pk %}"
+                                <a href="{% url 'gradebook:report_card_print' student.pk %}{% if current_term %}?term={{ current_term.pk }}{% endif %}"
                                    target="_blank"
                                    class="btn btn-ghost btn-xs md:btn-sm"
                                    title="Print Report">

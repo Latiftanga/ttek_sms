@@ -1,0 +1,56 @@
+{% if scope %}
+<div id="gradebook-term-bar"
+     class="mb-4 rounded-xl border p-3 text-sm flex flex-col gap-2 {% if scope.is_current %}border-base-200 bg-base-100{% else %}border-warning bg-warning/10{% endif %}">
+    <form class="flex flex-wrap items-center gap-2"
+          hx-post="{% url 'gradebook:select_term' %}" hx-trigger="change" hx-swap="none">
+        <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}">
+        <i class="fa-solid fa-calendar-days text-base-content/60"></i>
+        <label for="gradebook-term" class="font-medium">Working on</label>
+        <select id="gradebook-term" name="term" class="select select-sm select-bordered">
+            {% for t in terms %}
+            <option value="{{ t.pk }}" {% if t.pk == scope.term.pk %}selected{% endif %}>
+                {{ t.name }} – {{ t.academic_year.name }}{% if t.pk == scope.current.pk %} (current){% endif %}
+            </option>
+            {% endfor %}
+        </select>
+    </form>
+    {% if not scope.is_current %}
+    <form hx-post="{% url 'gradebook:select_term' %}" hx-swap="none" class="-mt-1">
+        <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}">
+        <input type="hidden" name="term" value="{{ scope.current.pk }}">
+        <button type="submit" class="btn btn-xs btn-ghost">
+            <i class="fa-solid fa-rotate-left"></i> Back to current term ({{ scope.current.name }})
+        </button>
+    </form>
+    {% endif %}
+
+    {% if not scope.is_current %}
+    <p class="text-xs">
+        {% if scope.term.grades_locked %}
+        <i class="fa-solid fa-lock"></i> Locked: nobody can change scores for this term until an admin unlocks it.
+        {% elif scope.catch_up_open %}
+        <i class="fa-solid fa-door-open"></i> Open for catch-up until <strong>{{ scope.term.catch_up_until|date:"j M Y" }}</strong>. Teachers can enter and change scores until then; every change is recorded.
+        {% elif is_admin %}
+        <i class="fa-solid fa-user-shield"></i> Closed to teachers. As an admin you can change it; every change is recorded.
+        {% else %}
+        <i class="fa-solid fa-eye"></i> View only. {{ refusal }}
+        {% endif %}
+    </p>
+
+    {% if is_admin and not scope.term.grades_locked %}
+    <form class="flex flex-wrap items-center gap-2 text-xs"
+          hx-post="{% url 'gradebook:catch_up' scope.term.pk %}" hx-swap="none">
+        <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}">
+        {% if scope.catch_up_open %}
+        <button type="submit" name="action" value="close" class="btn btn-xs btn-outline">Close catch-up now</button>
+        {% else %}
+        <label for="catch-up-until">Open for teachers until</label>
+        <input id="catch-up-until" type="date" name="until" min="{{ today|date:'Y-m-d' }}" required
+               class="input input-xs input-bordered">
+        <button type="submit" name="action" value="open" class="btn btn-xs btn-warning">Open for catch-up</button>
+        {% endif %}
+    </form>
+    {% endif %}
+    {% endif %}
+</div>
+{% endif %}

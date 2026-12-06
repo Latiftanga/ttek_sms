@@ -24,6 +24,7 @@ from ..models import (
     ReportDistributionLog,
 )
 from ..utils import get_school_context, compute_report_category_scores, attach_category_scores
+from ..term_scope import scope_for_term, term_scope
 from academics.models import Class
 from students.models import Student, Enrollment
 from core.models import SchoolSettings, Term
@@ -43,6 +44,29 @@ def _get_cached_grading_system():
         if grading_system:
             cache.set(cache_key, grading_system, timeout=300)
     return grading_system
+
+
+def _report_scope(request):
+    """
+    (term, scope) for a report page: an explicit ?term= (a link to one
+    term's report) wins, else the term the user is working on. scope is
+    None only when the school has no current term.
+    """
+    term_id = request.GET.get('term')
+    if term_id:
+        term = get_object_or_404(Term, pk=term_id)
+        return term, scope_for_term(term)
+    scope = term_scope(request)
+    return (scope.term if scope else None), scope
+
+
+def _is_form_teacher_of(user, scope, student):
+    """Is ``user`` the form teacher of the class ``student`` was in during the term?"""
+    teacher = getattr(user, 'teacher_profile', None)
+    if not (getattr(user, 'is_teacher', False) and teacher):
+        return False
+    term_class = scope.class_of(student) if scope else student.current_class
+    return bool(term_class) and term_class.class_teacher_id == teacher.pk
 
 
 def _get_student_report_data(student, current_term):
@@ -106,7 +130,8 @@ def report_cards(request):
     For admins: Show all classes. Admins can also filter by student status to view
     transcripts for past students (graduated, withdrawn, etc.).
     """
-    current_term = Term.get_current()
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
     user = request.user
     is_admin = is_school_admin(user)
 
@@ -151,26 +176,11 @@ def report_cards(request):
                     request, 'You do not have permission to view reports.', 'core:index'
                 )
 
-        if status_filter == 'active':
-            # Active students: filter by current_class
-            # For classes with subject enrollments (SHS), exclude students
-            # who have no active enrollments (fully unenrolled).
-            # For basic classes (no enrollments), show all students.
-            from academics.models import StudentSubjectEnrollment
-            has_enrollments = StudentSubjectEnrollment.objects.filter(
-                class_subject__class_assigned=class_obj,
-                is_active=True
-            ).exists()
-
-            qs = Student.objects.filter(
-                current_class=class_obj
-            )
-            if has_enrollments:
-                enrolled_ids = StudentSubjectEnrollment.objects.filter(
-                    class_subject__class_assigned=class_obj,
-                    is_active=True
-                ).values_list('student_id', flat=True).distinct()
-                qs = qs.filter(id__in=enrolled_ids)
+        if status_filter == 'active' and scope:
+            # Everyone in the class during the selected term (last year's
+            # class list for an earlier year). For classes with subject
+            # enrollments (SHS), leave out students taking no subjects.
+            qs = scope.students_taking_subjects(class_obj)
 
             students = list(qs.only(
                 'id', 'first_name', 'last_name', 'admission_number', 'status'
@@ -258,20 +268,15 @@ def student_report(request, student_id):
 
     Accepts optional ?term=<uuid> query parameter to view a past term's report.
     """
-    term_id = request.GET.get('term')
-    if term_id:
-        current_term = get_object_or_404(Term, pk=term_id)
-    else:
-        current_term = Term.get_current()
+    current_term, scope = _report_scope(request)
     student = get_object_or_404(Student.objects.select_related('current_class'), pk=student_id)
     user = request.user
 
     # Permission check for teachers
     if not is_school_admin(user):
         if getattr(user, 'is_teacher', False) and hasattr(user, 'teacher_profile'):
-            teacher = user.teacher_profile
-            # Teacher must be the form master of the student's class
-            if not student.current_class or student.current_class.class_teacher != teacher:
+            # Teacher must be the form master of the class the student was in that term
+            if not _is_form_teacher_of(user, scope, student):
                 return toast_redirect(
                     request, 'You can only view reports for students in your homeroom class.',
                     'gradebook:reports'
@@ -319,11 +324,16 @@ def student_report(request, student_id):
 @teacher_or_admin_required
 def report_remarks_edit(request, student_id):
     """Edit teacher remarks for a student's term report."""
-    current_term = Term.get_current()
-    student = get_object_or_404(Student, pk=student_id)
+    current_term, scope = _report_scope(request)
+    student = get_object_or_404(Student.objects.select_related('current_class'), pk=student_id)
 
-    if not current_term:
+    if not current_term or scope is None:
         return HttpResponse('No current term set', status=400)
+    refusal = scope.change_refusal(request.user)
+    if request.method == 'POST' and refusal:
+        response = HttpResponse(status=204)
+        response['HX-Trigger'] = json.dumps({'showToast': {'message': refusal, 'type': 'error'}})
+        return response
 
     if request.method == 'GET':
         # On GET, only fetch existing report — don't create one
@@ -345,17 +355,18 @@ def report_remarks_edit(request, student_id):
         can_edit_class_remark = False
         can_edit_head_remark = False
 
-        # Class teacher can edit class teacher remark
-        if hasattr(request.user, 'teacher_profile') and request.user.teacher_profile:
-            teacher = request.user.teacher_profile
-            # Check if teacher is class teacher for this student's class
-            if student.current_class and student.current_class.class_teacher == teacher:
-                can_edit_class_remark = True
+        # Class teacher (of the class the student was in that term) can
+        # edit the class teacher remark
+        if _is_form_teacher_of(request.user, scope, student):
+            can_edit_class_remark = True
 
         # School admin can edit both
         if is_school_admin(request.user):
             can_edit_class_remark = True
             can_edit_head_remark = True
+
+        if refusal:
+            can_edit_class_remark = can_edit_head_remark = False
 
         return render(request, 'gradebook/partials/remarks_edit.html', {
             'student': student,
@@ -375,10 +386,7 @@ def report_remarks_edit(request, student_id):
 
     saved = False
     if remark_type == 'class_teacher':
-        can_edit = is_school_admin(request.user)
-        if not can_edit and hasattr(request.user, 'teacher_profile') and request.user.teacher_profile:
-            if student.current_class and student.current_class.class_teacher == request.user.teacher_profile:
-                can_edit = True
+        can_edit = is_school_admin(request.user) or _is_form_teacher_of(request.user, scope, student)
 
         if can_edit:
             term_report.class_teacher_remark = remark_text
@@ -418,20 +426,15 @@ def report_card_print(request, student_id):
 
     Accepts optional ?term=<uuid> query parameter to view a past term's report.
     """
-    term_id = request.GET.get('term')
-    if term_id:
-        current_term = get_object_or_404(Term, pk=term_id)
-    else:
-        current_term = Term.get_current()
+    current_term, scope = _report_scope(request)
     student = get_object_or_404(Student.objects.select_related('current_class'), pk=student_id)
     user = request.user
 
     # Permission check for teachers
     if not is_school_admin(user):
         if getattr(user, 'is_teacher', False) and hasattr(user, 'teacher_profile'):
-            teacher = user.teacher_profile
-            # Teacher must be the form master of the student's class
-            if not student.current_class or student.current_class.class_teacher != teacher:
+            # Teacher must be the form master of the class the student was in that term
+            if not _is_form_teacher_of(user, scope, student):
                 return toast_redirect(
                     request, 'You can only print reports for students in your homeroom class.',
                     'gradebook:reports'
@@ -648,11 +651,8 @@ def send_single_report(request, student_id):
     user = request.user
 
     # Permission check
-    if not is_school_admin(user):
-        if not (getattr(user, 'is_teacher', False) and hasattr(user, 'teacher_profile')):
-            return JsonResponse({'success': False, 'error': 'Permission denied'})
-        if not student.current_class or student.current_class.class_teacher != user.teacher_profile:
-            return JsonResponse({'success': False, 'error': 'Permission denied'})
+    if not is_school_admin(user) and not _is_form_teacher_of(user, scope_for_term(current_term), student):
+        return JsonResponse({'success': False, 'error': 'Permission denied'})
 
     # Get term report
     try:
@@ -739,11 +739,7 @@ def download_report_pdf(request, student_id):
 
     Accepts optional ?term=<uuid> query parameter to download a past term's report.
     """
-    term_id = request.GET.get('term')
-    if term_id:
-        current_term = get_object_or_404(Term, pk=term_id)
-    else:
-        current_term = Term.get_current()
+    current_term, scope = _report_scope(request)
     if not current_term:
         return toast_redirect(request, 'No current term set.', 'gradebook:reports')
 
@@ -751,11 +747,8 @@ def download_report_pdf(request, student_id):
     user = request.user
 
     # Permission check
-    if not is_school_admin(user):
-        if not (getattr(user, 'is_teacher', False) and hasattr(user, 'teacher_profile')):
-            return toast_redirect(request, 'Permission denied.', 'gradebook:reports')
-        if not student.current_class or student.current_class.class_teacher != user.teacher_profile:
-            return toast_redirect(request, 'Permission denied.', 'gradebook:reports')
+    if not is_school_admin(user) and not _is_form_teacher_of(user, scope, student):
+        return toast_redirect(request, 'Permission denied.', 'gradebook:reports')
 
     try:
         term_report = TermReport.objects.get(student=student, term=current_term)
@@ -898,9 +891,12 @@ def report_approve(request, student_id):
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    current_term = Term.get_current()
-    if not current_term:
+    current_term, scope = _report_scope(request)
+    if not current_term or scope is None:
         return HttpResponse('No current term set', status=400)
+    refusal = scope.change_refusal(request.user)
+    if refusal:
+        return HttpResponse(refusal, status=403)
 
     student = get_object_or_404(Student, pk=student_id)
 
@@ -927,19 +923,23 @@ def report_approve(request, student_id):
 @login_required
 @admin_required
 def bulk_approve_reports(request, class_id):
-    """Approve all term reports for students in a class for the current term."""
+    """Approve all term reports for students in a class for the selected term."""
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    current_term = Term.get_current()
-    if not current_term:
+    scope = term_scope(request)
+    if scope is None:
         return HttpResponse('No current term set', status=400)
+    current_term = scope.term
+    refusal = scope.change_refusal(request.user)
+    if refusal:
+        return HttpResponse(refusal, status=403)
 
     class_obj = get_object_or_404(Class, pk=class_id)
 
     now = timezone.now()
     updated = TermReport.objects.filter(
-        student__current_class=class_obj,
+        student__in=scope.students(class_obj),
         term=current_term,
         head_teacher_approved=False,
     ).update(

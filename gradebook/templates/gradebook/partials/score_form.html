@@ -8,7 +8,10 @@
             <div class="flex items-center gap-2">
                 <div class="flex-1 min-w-0">
                     <h2 class="font-bold text-sm sm:text-base truncate">{{ class_obj.name }} — {{ subject.name }}</h2>
-                    <p class="text-[11px] text-base-content/50 leading-tight">{{ students|length }} students{% if assignments %} · {{ assignments|length }} assignments{% endif %}</p>
+                    <p class="text-[11px] text-base-content/50 leading-tight">{% if current_term %}{{ current_term.name }} {{ current_term.academic_year.name }} · {% endif %}{{ students|length }} students{% if assignments %} · {{ assignments|length }} assignments{% endif %}</p>
+                    {% if can_edit and change_refusal %}
+                    <p class="text-[11px] text-warning leading-tight mt-0.5"><i class="fa-solid fa-eye"></i> View only: {{ change_refusal }}</p>
+                    {% endif %}
                 </div>
                 {% include 'gradebook/partials/score_actions_toolbar.html' with view_mode='table' %}
                 <!-- Overflow menu (mobile/tablet only - see toolbar above for lg: and up) -->

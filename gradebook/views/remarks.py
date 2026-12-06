@@ -11,9 +11,9 @@ from django.core.paginator import Paginator
 
 from .base import admin_required, htmx_render, is_school_admin, toast_redirect
 from ..models import RemarkTemplate, TermReport
+from ..term_scope import term_scope
 from academics.models import Class
 from students.models import Student
-from core.models import Term
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +27,8 @@ def bulk_remarks_entry(request, class_id):
     Shows all students with their performance data and input fields.
     Supports pagination for mobile-friendly experience.
     """
-    current_term = Term.get_current()
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
     class_obj = get_object_or_404(Class, pk=class_id)
     user = request.user
 
@@ -39,10 +40,9 @@ def bulk_remarks_entry(request, class_id):
             return toast_redirect(request, 'You can only enter remarks for your homeroom class.', 'gradebook:reports')
 
     # Get all students for counting
-    all_students = list(Student.objects.filter(
-        current_class=class_obj,
-        status='active'
-    ).order_by('last_name', 'first_name'))
+    all_students = list(
+        scope.students(class_obj).order_by('last_name', 'first_name')
+    ) if scope else []
 
     if not all_students:
         return toast_redirect(
@@ -93,6 +93,7 @@ def bulk_remarks_entry(request, class_id):
         'templates_by_category': templates_by_category,
         'completed_count': completed_count,
         'total_count': len(all_students),
+        'change_refusal': scope.change_refusal(user),
         'is_admin': is_school_admin(user),
         # Navigation
         'breadcrumbs': [
@@ -121,9 +122,13 @@ def bulk_remark_save(request):
     field = request.POST.get('field')
     value = request.POST.get('value', '').strip()
 
-    current_term = Term.get_current()
-    if not current_term:
+    scope = term_scope(request)
+    if scope is None:
         return HttpResponse('No current term', status=400)
+    current_term = scope.term
+    refusal = scope.change_refusal(request.user)
+    if refusal:
+        return HttpResponse(refusal, status=403)
 
     # Field-specific max lengths matching model definitions
     allowed_fields = {
@@ -142,12 +147,15 @@ def bulk_remark_save(request):
 
     student = get_object_or_404(Student.objects.select_related('current_class'), pk=student_id)
 
-    # Permission check
+    # Permission check: form teacher of the class the student was in that term
     user = request.user
+    term_class = scope.class_of(student)
+    if term_class is None:
+        return HttpResponse('Student was not in a class that term', status=400)
     if not is_school_admin(user):
         if not (getattr(user, 'is_teacher', False) and hasattr(user, 'teacher_profile')):
             return HttpResponse(status=403)
-        if not student.current_class or student.current_class.class_teacher != user.teacher_profile:
+        if term_class.class_teacher != user.teacher_profile:
             return HttpResponse(status=403)
 
     with transaction.atomic():
@@ -175,7 +183,13 @@ def bulk_remarks_sign(request, class_id):
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    current_term = Term.get_current()
+    scope = term_scope(request)
+    if scope is None:
+        return HttpResponse('No current term', status=400)
+    current_term = scope.term
+    refusal = scope.change_refusal(request.user)
+    if refusal:
+        return HttpResponse(refusal, status=403)
     class_obj = get_object_or_404(Class, pk=class_id)
     user = request.user
 
@@ -190,7 +204,7 @@ def bulk_remarks_sign(request, class_id):
     now = timezone.now()
 
     updated = TermReport.objects.filter(
-        student__current_class=class_obj,
+        student__in=scope.students(class_obj),
         term=current_term,
         class_teacher_signed=False
     ).update(
@@ -217,9 +231,13 @@ def bulk_remarks_generate(request, class_id):
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    current_term = Term.get_current()
-    if not current_term:
+    scope = term_scope(request)
+    if scope is None:
         return HttpResponse('No current term', status=400)
+    current_term = scope.term
+    refusal = scope.change_refusal(request.user)
+    if refusal:
+        return HttpResponse(refusal, status=403)
 
     class_obj = get_object_or_404(Class, pk=class_id)
     user = request.user
@@ -235,8 +253,7 @@ def bulk_remarks_generate(request, class_id):
 
     # Get all term reports for this class
     reports = TermReport.objects.filter(
-        student__current_class=class_obj,
-        student__status='active',
+        student__in=scope.students(class_obj),
         term=current_term,
     ).select_related('student')
 

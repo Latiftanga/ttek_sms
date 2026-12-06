@@ -27,6 +27,8 @@ urlpatterns = [
     path('categories/<uuid:pk>/delete/', views.category_delete, name='category_delete'),
 
     # Score Entry
+    path('term/select/', views.select_term, name='select_term'),
+    path('term/<uuid:term_id>/catch-up/', views.catch_up, name='catch_up'),
     path('scores/', views.score_entry, name='score_entry'),
     path('scores/<int:class_id>/<int:subject_id>/', views.score_entry_form, name='score_entry_form'),
     path('scores/<int:class_id>/<int:subject_id>/student/<int:student_id>/', views.score_entry_student, name='score_entry_student'),

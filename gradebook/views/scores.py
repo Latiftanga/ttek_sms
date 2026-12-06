@@ -17,7 +17,8 @@ from ..models import (
 )
 from ..utils import validate_score
 from .. import config
-from academics.models import Class, Subject, ClassSubject, StudentSubjectEnrollment
+from ..term_scope import scope_for_term, term_scope
+from academics.models import Class, Subject, ClassSubject
 from students.models import Student
 from core.models import Term
 
@@ -77,10 +78,12 @@ def _get_score_entry_base_context(request, class_id, subject_id):
 
     This eliminates duplication between score_entry_form and score_entry_student.
     """
-    current_term = Term.get_current()
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
     class_obj = get_object_or_404(Class, pk=class_id)
     subject = get_object_or_404(Subject, pk=subject_id)
     grades_locked = current_term.grades_locked if current_term else False
+    change_refusal = scope.change_refusal(request.user) if scope else 'No current term set'
 
     # Single ClassSubject query — used for both permission check and enrollment filtering
     class_subject = ClassSubject.objects.filter(
@@ -96,23 +99,13 @@ def _get_score_entry_base_context(request, class_id, subject_id):
         can_edit = class_subject.teacher_id == user.teacher_profile.id
     else:
         can_edit = False
-    editing_allowed = can_edit and not grades_locked
+    editing_allowed = can_edit and not change_refusal
 
-    # Only show students enrolled in this specific subject
-    if class_subject:
-        enrolled_student_ids = list(StudentSubjectEnrollment.objects.filter(
-            class_subject=class_subject,
-            is_active=True
-        ).values_list('student_id', flat=True))
-    else:
-        enrolled_student_ids = []
-
-    students = list(Student.objects.filter(
-        id__in=enrolled_student_ids,
-        current_class=class_obj
-    ).only(
+    # Only students taking this subject in this class during the term
+    # (for an earlier year: last year's class list, not today's).
+    students = list(scope.subject_students(class_subject).only(
         'id', 'first_name', 'last_name', 'admission_number'
-    ).order_by('last_name', 'first_name')) if enrolled_student_ids else []
+    ).order_by('last_name', 'first_name')) if class_subject and scope else []
 
     # Get assignments for this subject/term
     assignments = list(Assignment.objects.filter(
@@ -135,6 +128,7 @@ def _get_score_entry_base_context(request, class_id, subject_id):
         'students': students,
         'assignments': assignments,
         'grades_locked': grades_locked,
+        'change_refusal': change_refusal,
         'can_edit': can_edit,
         'editing_allowed': editing_allowed,
         'is_class_teacher': is_class_teacher,
@@ -146,7 +140,8 @@ def _get_score_entry_base_context(request, class_id, subject_id):
 @login_required
 def score_entry(request):
     """Score entry page - select class and subject."""
-    current_term = Term.get_current()
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
     user = request.user
 
     # Filter classes based on user role
@@ -296,14 +291,11 @@ def score_entry_student(request, class_id, subject_id, student_id):
     # Get base context from shared helper (DRY)
     context = _get_score_entry_base_context(request, class_id, subject_id)
     students = context['students']
-    class_obj = context['class_obj']
 
-    # Get the specific student and verify they're in the filtered list (respects enrollment)
-    student = get_object_or_404(Student, pk=student_id, current_class=class_obj)
-
-    # Verify student is in the enrollment-filtered list (prevents access to unenrolled students)
-    student_ids = {s.id for s in students}
-    if student.id not in student_ids:
+    # Only students on this term's class list for the subject (which
+    # respects subject enrollment, and last year's class for past terms).
+    student = next((s for s in students if s.pk == student_id), None)
+    if student is None:
         raise Http404("Student is not enrolled in this subject.")
 
     return _render_student_score_view(request, context, student)
@@ -360,32 +352,41 @@ def score_save(request):
             hint="Please refresh the page and try again"
         )
 
-    # Verify student is enrolled in this subject for their class
+    # The score belongs to the assessment's term: check the student took the
+    # subject in the class they were in then (last year's, for a past term).
+    scope = scope_for_term(assignment.term)
+    term_class = scope.class_of(student) if scope else None
     class_subject = ClassSubject.objects.filter(
-        class_assigned=student.current_class,
+        class_assigned=term_class,
         subject=assignment.subject
-    ).first()
-    if not class_subject or not StudentSubjectEnrollment.objects.filter(
-        student=student,
-        class_subject=class_subject,
-        is_active=True
-    ).exists():
+    ).first() if term_class else None
+    if not class_subject or not scope.subject_students(class_subject).filter(pk=student.pk).exists():
         return _build_error_response(
             message="Student is not enrolled in this subject",
             student_id=student_id,
             assignment_id=assignment_id,
             error_code='not_enrolled',
-            hint="Ensure the student is enrolled in this subject for the current term"
+            hint="Ensure the student is enrolled in this subject for this term"
         )
 
     # Early check for authorization (before transaction)
-    if not can_edit_scores(request.user, student.current_class, assignment.subject):
+    if not can_edit_scores(request.user, term_class, assignment.subject):
         return _build_error_response(
             message="Not authorized to edit scores for this subject",
             student_id=student_id,
             assignment_id=assignment_id,
             error_code='unauthorized',
             hint="Contact your administrator if you need access"
+        )
+
+    refusal = scope.change_refusal(request.user)
+    if refusal:
+        return _build_error_response(
+            message=refusal,
+            student_id=student_id,
+            assignment_id=assignment_id,
+            error_code='grades_locked' if assignment.term.grades_locked else 'term_closed',
+            hint="Scores for this term can't be changed right now"
         )
 
     # Get audit context
@@ -539,25 +540,21 @@ def score_feedback_save(request):
     assignment = score.assignment
     student = score.student
 
+    scope = scope_for_term(assignment.term)
+    term_class = scope.class_of(student) if scope else None
     class_subject = ClassSubject.objects.filter(
-        class_assigned=student.current_class,
+        class_assigned=term_class,
         subject=assignment.subject
-    ).first()
-    if not class_subject or not StudentSubjectEnrollment.objects.filter(
-        student=student,
-        class_subject=class_subject,
-        is_active=True
-    ).exists():
+    ).first() if term_class else None
+    if not class_subject or not scope.subject_students(class_subject).filter(pk=student.pk).exists():
         return HttpResponse('Student is not enrolled in this subject', status=403)
 
-    if not can_edit_scores(request.user, student.current_class, assignment.subject):
+    if not can_edit_scores(request.user, term_class, assignment.subject):
         return HttpResponse(status=403)
 
-    # Check grade lock
-    from core.models import Term
-    current_term = Term.get_current()
-    if current_term and current_term.grades_locked:
-        return HttpResponse('Grades are locked for this term', status=403)
+    refusal = scope.change_refusal(request.user)
+    if refusal:
+        return HttpResponse(refusal, status=403)
 
     score.feedback = feedback
     score.save(update_fields=['feedback', 'updated_at'])
@@ -588,8 +585,9 @@ def score_audit_history(request, student_id, assignment_id):
 @login_required
 @teacher_or_admin_required
 def score_changes_list(request, class_id, subject_id):
-    """View all score changes for a class/subject in current term."""
-    current_term = Term.get_current()
+    """View all score changes for a class/subject in the selected term."""
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
     class_obj = get_object_or_404(Class, pk=class_id)
     subject = get_object_or_404(Subject, pk=subject_id)
 
@@ -599,8 +597,8 @@ def score_changes_list(request, class_id, subject_id):
         term=current_term
     ).select_related('assessment_category')
 
-    # Get all students in this class
-    students = Student.objects.filter(current_class=class_obj)
+    # Everyone in this class during the term
+    students = scope.students(class_obj) if scope else Student.objects.none()
 
     # Get all score changes for these students and assignments
     logs = ScoreAuditLog.objects.filter(
@@ -689,8 +687,9 @@ def _get_assignments_context(subject, term, error=None):
 @login_required
 @teacher_or_admin_required
 def assignments(request, subject_id):
-    """List assignments for a subject in current term."""
-    current_term = Term.get_current()
+    """List assignments for a subject in the selected term."""
+    scope = term_scope(request)
+    current_term = scope.term if scope else None
     subject = get_object_or_404(Subject, pk=subject_id)
 
     context = _get_assignments_context(subject, current_term)
@@ -704,9 +703,10 @@ def assignment_create(request):
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    current_term = Term.get_current()
-    if not current_term:
+    scope = term_scope(request)
+    if scope is None:
         return HttpResponse('No current term set', status=400)
+    current_term = scope.term
 
     subject_id = request.POST.get('subject_id')
     subject = get_object_or_404(Subject, pk=subject_id) if subject_id else None
@@ -730,6 +730,8 @@ def assignment_create(request):
 
     if current_term.grades_locked and not is_school_admin(request.user):
         return _error('Grades are locked for this term')
+    if not scope.can_change(request.user):
+        return _error(scope.change_refusal(request.user))
 
     category_id = request.POST.get('category_id')
     date_str = request.POST.get('date', '').strip()
@@ -829,6 +831,9 @@ def assignment_edit(request, pk):
 
     if current_term.grades_locked and not is_admin:
         return HttpResponse('Grades are locked for this term', status=403)
+    edit_scope = scope_for_term(current_term)
+    if edit_scope and not edit_scope.can_change(request.user):
+        return HttpResponse(edit_scope.change_refusal(request.user), status=403)
 
     # Verify teacher is assigned to this subject in at least one class
     if not is_admin:
@@ -925,6 +930,9 @@ def assignment_delete(request, pk):
 
     if current_term.grades_locked and not is_admin:
         return HttpResponse('Grades are locked for this term', status=403)
+    edit_scope = scope_for_term(current_term)
+    if edit_scope and not edit_scope.can_change(request.user):
+        return HttpResponse(edit_scope.change_refusal(request.user), status=403)
     if not is_admin:
         teacher = getattr(request.user, 'teacher_profile', None)
         if not teacher or not ClassSubject.objects.filter(subject=subject, teacher=teacher).exists():
