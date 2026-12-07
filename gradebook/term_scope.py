@@ -104,7 +104,18 @@ class TermScope:
         arrived = Enrollment.objects.filter(
             academic_year_id=self.term.academic_year_id, status__in=processed,
         ).exclude(class_assigned=class_obj).values('student_id')
-        in_class_now = Q(current_class=class_obj, status=Student.Status.ACTIVE) & ~Q(pk__in=arrived)
+        # Admitted for next year (placed in a class whose promotion had
+        # started): no record this year, so they weren't here this term.
+        this_year = Enrollment.objects.filter(
+            academic_year_id=self.term.academic_year_id,
+        ).values('student_id')
+        joining_later = Enrollment.objects.filter(
+            academic_year__start_date__gt=self.term.academic_year.start_date,
+        ).exclude(student_id__in=this_year).values('student_id')
+        in_class_now = (
+            Q(current_class=class_obj, status=Student.Status.ACTIVE)
+            & ~Q(pk__in=arrived) & ~Q(pk__in=joining_later)
+        )
         return Student.objects.filter(in_class_now | moved_on).distinct()
 
     def subject_students(self, class_subject):

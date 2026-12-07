@@ -2598,6 +2598,78 @@ class PromotionMovedStudentsTests(PromotionTestCase):
         self.assertContains(response, '1 student needs a class')
 
 
+class AdmittedDuringPromotionTests(PromotionTestCase):
+    """A student placed in a class whose promotion has started joins next year,
+    so they aren't promoted again or left holding up the year switch."""
+
+    def _admit(self, class_obj, admission_number='NEW-001'):
+        student = Student.objects.create(
+            first_name='New', last_name='Pupil', date_of_birth=date(2015, 1, 1), gender='F',
+            admission_number=admission_number, admission_date=date(2025, 8, 1),
+            current_class=class_obj, status=Student.Status.ACTIVE,
+        )
+        enrollment, created = Enrollment.sync_with_current_class(student)
+        self.assertTrue(created)
+        return student, enrollment
+
+    def _promote_b1(self):
+        student, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        self.client.post(reverse('students:promotion_process'), {
+            'class_id': self.class_b1.pk, 'next_year': self.next_year.pk,
+            'target_class_id': self.class_b2.pk, f'action_{student.pk}': 'promote',
+        }, HTTP_HX_REQUEST='true')
+        return student
+
+    def test_before_promotion_joins_this_year(self):
+        _, enrollment = self._admit(self.class_b2)
+        self.assertEqual(enrollment.academic_year, self.current_year)
+
+    def test_class_promoted_into_joins_next_year(self):
+        self._promote_b1()
+        # B2-A itself hasn't been promoted yet: its own B2 students are still waiting.
+        self.create_student_with_enrollment('Kofi', 'STU-002', self.class_b2)
+
+        student, enrollment = self._admit(self.class_b2)
+
+        self.assertEqual(enrollment.academic_year, self.next_year)
+        Class.objects.create(level_type=Class.LevelType.BASIC, level_number=3, section='A', is_active=True)
+        response = self.client.get(reverse('students:promotion_detail', args=[self.class_b2.pk]))
+        self.assertContains(response, 'Kofi')
+        self.assertNotContains(response, 'New Pupil')
+        from students.models import unfinished_enrollments
+        self.assertEqual(
+            list(unfinished_enrollments(self.current_year).values_list('student__first_name', flat=True)),
+            ['Kofi'],
+        )
+
+    def test_class_promoted_out_of_joins_next_year(self):
+        self._promote_b1()  # nothing promoted into B1-A, but its own group has moved on
+
+        _, enrollment = self._admit(self.class_b1)
+
+        self.assertEqual(enrollment.academic_year, self.next_year)
+        self.assertFalse(Enrollment.objects.filter(
+            academic_year=self.current_year, status=Enrollment.Status.ACTIVE,
+        ).exists())
+
+    def test_not_on_this_terms_gradebook_roster(self):
+        from core.models import Term
+        from gradebook.term_scope import TermScope
+
+        self._promote_b1()
+        kofi, _ = self.create_student_with_enrollment('Kofi', 'STU-002', self.class_b2)
+        newcomer, _ = self._admit(self.class_b2)
+        term = Term.objects.create(
+            academic_year=self.current_year, term_number=3, name='Term 3',
+            start_date=date(2025, 4, 20), end_date=date(2025, 7, 31), is_current=True,
+        )
+
+        roster = set(TermScope(term=term, current=term).students(self.class_b2))
+
+        self.assertIn(kofi, roster)
+        self.assertNotIn(newcomer, roster)
+
+
 class CheckEnrollmentsCommandTests(PromotionTestCase):
     """The data check finds every kind of mismatch and fixes only the clear ones."""
 

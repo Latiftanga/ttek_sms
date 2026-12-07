@@ -483,10 +483,18 @@ def bulk_import_confirm(request):
 
                 # Bulk create enrollments for students with a class assigned
                 if current_year:
+                    # Into next year for a class whose promotion has started
+                    # (see Enrollment.joining_year); looked up once per class.
+                    joining_years = {}
+                    for student in created_students:
+                        if student.current_class and student.current_class.pk not in joining_years:
+                            joining_years[student.current_class.pk] = Enrollment.joining_year(
+                                student.current_class, current_year
+                            )
                     enrollments_to_create = [
                         Enrollment(
                             student=student,
-                            academic_year=current_year,
+                            academic_year=joining_years[student.current_class.pk],
                             class_assigned=student.current_class,
                             class_name=student.current_class.name,
                             status=Enrollment.Status.ACTIVE,

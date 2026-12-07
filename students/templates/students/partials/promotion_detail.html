@@ -163,6 +163,7 @@
                     <template x-if="actions['{{ student.pk }}'] === 'repeat'">
                         <div class="pl-0">
                             <select name="repeat_target_{{ student.pk }}"
+                                    x-model="repeatTargets['{{ student.pk }}']"
                                     class="select select-sm select-bordered w-full"
                                     required>
                                 {% for val, label in repeat_options %}
@@ -213,6 +214,7 @@
                             <td>
                                 <template x-if="actions['{{ student.pk }}'] === 'repeat'">
                                     <select name="repeat_target_{{ student.pk }}"
+                                    x-model="repeatTargets['{{ student.pk }}']"
                                             class="select select-sm select-bordered"
                                             required>
                                         {% for val, label in repeat_options %}
@@ -291,8 +293,14 @@ function promotionForm() {
     const ids = [{% for s in students %}'{{ s.pk }}'{% if not forloop.last %},{% endif %}{% endfor %}];
     const actions = {};
     ids.forEach(id => actions[id] = defaultAction);
+    // The phone list and the table both carry a repeat_target select per
+    // student and both are submitted (the server reads the last one), so
+    // they must share one value or the hidden copy wins.
+    const repeatTargets = {};
+    ids.forEach(id => repeatTargets[id] = '{{ default_repeat_pk }}');
     return {
         actions,
+        repeatTargets,
         promoteAnyway: false,
         page: 1,
         perPage: 25,

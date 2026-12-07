@@ -603,6 +603,35 @@ class Enrollment(models.Model):
         return f"{self.student.full_name} - {self.class_assigned.name} ({self.academic_year})"
 
     @classmethod
+    def joining_year(cls, class_obj, current_year):
+        """
+        The academic year a student newly placed in ``class_obj`` belongs to.
+
+        Normally the current year. But once promotion has started for the
+        class - students promoted or repeated into it for next year, or its
+        own students already promoted out - the class holds next year's group,
+        and a newcomer (e.g. admitted over the holidays) joins that year.
+        Recording them in the current year instead would have them promoted
+        a level they never sat, or hold up the switch to the new year.
+        """
+        from core.models import AcademicYear
+
+        next_year = AcademicYear.objects.filter(
+            start_date__gt=current_year.end_date,
+        ).order_by('start_date').first()
+        if next_year is None:
+            return current_year
+        in_class = cls.objects.filter(class_assigned=class_obj)
+        started = (
+            in_class.filter(academic_year=next_year).exists()
+            or in_class.filter(
+                academic_year=current_year,
+                status__in=(cls.Status.PROMOTED, cls.Status.REPEATED, cls.Status.GRADUATED),
+            ).exists()
+        )
+        return next_year if started else current_year
+
+    @classmethod
     def sync_with_current_class(cls, student):
         """
         Keep the student's live enrollment in the class they're actually in.
@@ -614,6 +643,8 @@ class Enrollment(models.Model):
         year, or for next year once they've been promoted or repeated.
         Removing a student from a class (no current_class) leaves their
         enrollment as it is: promotion then flags them as having no class.
+        A student with no record yet gets one for the year the class is on
+        (see ``joining_year``).
 
         Returns (enrollment, created); (None, False) when there's nothing to
         sync (no current year or class, or this year already closed out).
@@ -634,8 +665,11 @@ class Enrollment(models.Model):
         if live is None:
             if cls.objects.filter(student=student, academic_year=current_year).exists():
                 return None, False  # this year is closed out (promoted, graduated...)
+            year = cls.joining_year(new_class, current_year)
+            if year != current_year and cls.objects.filter(student=student, academic_year=year).exists():
+                return None, False
             return cls.objects.create(
-                student=student, academic_year=current_year, class_assigned=new_class,
+                student=student, academic_year=year, class_assigned=new_class,
                 class_name=new_class.name, status=cls.Status.ACTIVE,
             ), True
 
