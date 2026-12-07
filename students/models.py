@@ -534,6 +534,25 @@ class Enrollment(models.Model):
         TRANSFERRED = 'transferred', _('Transferred')
         GRADUATED = 'graduated', _('Graduated')
 
+    class EntryType(models.TextChoices):
+        """How the student came to be in this class (a fixed list on purpose)."""
+        NEW_ADMISSION = 'new_admission', _('New admission')
+        PROMOTED = 'promoted', _('Promoted')
+        REPEATED = 'repeated', _('Repeated')
+        CLASS_TRANSFER = 'class_transfer', _('Class transfer')
+        READMITTED = 'readmitted', _('Re-admitted')
+        TRANSFERRED_IN = 'transferred_in', _('Transferred in')
+
+    class ExitType(models.TextChoices):
+        """How the student left this class. Null while the record is open."""
+        PROMOTED = 'promoted', _('Promoted')
+        REPEATED = 'repeated', _('Repeated')
+        GRADUATED = 'graduated', _('Graduated')
+        CLASS_TRANSFER = 'class_transfer', _('Class transfer')
+        TRANSFERRED_OUT = 'transferred_out', _('Transferred out')
+        WITHDRAWN = 'withdrawn', _('Withdrawn')
+        DROPPED_OUT = 'dropped_out', _('Dropped out')
+
     student = models.ForeignKey(
         Student,
         on_delete=models.CASCADE,
@@ -573,6 +592,25 @@ class Enrollment(models.Model):
         help_text="The enrollment this student was promoted from"
     )
 
+    # Dated record: in the class from entry_date up to, not including,
+    # exit_date (null = still open). Nullable only until every school's
+    # records are backfilled (release A); release B makes them required and
+    # adds the no-overlap constraint. See docs/plans/enrollment-dates.md.
+    entry_date = models.DateField(null=True, blank=True)
+    exit_date = models.DateField(
+        null=True, blank=True,
+        help_text="First day no longer in the class; empty while still in it",
+    )
+    entry_type = models.CharField(max_length=20, choices=EntryType.choices, null=True, blank=True)
+    exit_type = models.CharField(max_length=20, choices=ExitType.choices, null=True, blank=True)
+    exit_reason = models.TextField(blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    closed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -594,10 +632,87 @@ class Enrollment(models.Model):
             models.Index(fields=['student']),
         ]
 
+    # Release A keeps the old ``status`` column and the new dated fields in
+    # step, whichever one the calling code set (release B drops ``status``).
+    STATUS_FOR_EXIT = {
+        ExitType.PROMOTED: Status.PROMOTED,
+        ExitType.REPEATED: Status.REPEATED,
+        ExitType.GRADUATED: Status.GRADUATED,
+        ExitType.TRANSFERRED_OUT: Status.TRANSFERRED,
+        ExitType.WITHDRAWN: Status.WITHDRAWN,
+        ExitType.DROPPED_OUT: Status.WITHDRAWN,
+        # CLASS_TRANSFER needs two records in one year: release B only.
+    }
+    EXIT_FOR_STATUS = {
+        Status.PROMOTED: ExitType.PROMOTED,
+        Status.REPEATED: ExitType.REPEATED,
+        Status.GRADUATED: ExitType.GRADUATED,
+        Status.TRANSFERRED: ExitType.TRANSFERRED_OUT,
+        Status.WITHDRAWN: ExitType.WITHDRAWN,
+    }
+    _DATED_FIELDS = ('status', 'entry_date', 'entry_type', 'exit_date', 'exit_type')
+
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        instance._loaded_status = instance.__dict__.get('status')
+        instance._loaded_exit_type = instance.__dict__.get('exit_type')
+        return instance
+
+    def _fill_dated_fields(self):
+        """Fill whichever of ``status`` and the dated fields the caller left stale."""
+        year = self.academic_year
+        if self.entry_type is None:
+            if self.promoted_from_id:
+                repeated = self.promoted_from.status == self.Status.REPEATED
+                self.entry_type = self.EntryType.REPEATED if repeated else self.EntryType.PROMOTED
+            else:
+                self.entry_type = self.EntryType.NEW_ADMISSION
+        if self.entry_date is None:
+            if self.promoted_from_id:
+                self.entry_date = year.start_date
+            else:
+                self.entry_date = min(max(timezone.localdate(), year.start_date), year.end_date)
+
+        loaded_status = getattr(self, '_loaded_status', None)
+        loaded_exit = getattr(self, '_loaded_exit_type', None)
+        status_changed = loaded_status is not None and self.status != loaded_status
+        exit_changed = self.exit_type != loaded_exit
+
+        if status_changed or (loaded_status is None and self.exit_type is None):
+            # Old-style code set ``status``: derive the exit from it.
+            if self.status == self.Status.ACTIVE:
+                self.exit_type = None
+                self.exit_date = None
+            else:
+                self.exit_type = self.EXIT_FOR_STATUS[self.status]
+                if self.exit_date is None:
+                    self.exit_date = year.end_date + timedelta(days=1)
+        elif exit_changed or loaded_status is None:
+            # New-style code set the exit: derive ``status`` from it.
+            if self.exit_type is None:
+                self.status = self.Status.ACTIVE
+                self.exit_date = None
+            else:
+                self.status = self.STATUS_FOR_EXIT[self.exit_type]
+
+        if self.exit_date is not None and self.exit_date <= self.entry_date:
+            self.exit_date = self.entry_date + timedelta(days=1)
+
     def save(self, *args, **kwargs):
         if not self.class_name and self.class_assigned_id:
             self.class_name = self.class_assigned.name
+        self._fill_dated_fields()
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            kwargs['update_fields'] = set(update_fields) | set(self._DATED_FIELDS)
         super().save(*args, **kwargs)
+        self._loaded_status = self.status
+        self._loaded_exit_type = self.exit_type
+
+    @property
+    def is_open(self):
+        return self.exit_type is None
 
     def __str__(self):
         return f"{self.student.full_name} - {self.class_assigned.name} ({self.academic_year})"
@@ -665,12 +780,16 @@ class Enrollment(models.Model):
         if live is None:
             if cls.objects.filter(student=student, academic_year=current_year).exists():
                 return None, False  # this year is closed out (promoted, graduated...)
-            year = cls.joining_year(new_class, current_year)
+            from students.enrollment import default_entry_date
+
+            year, entry_date = default_entry_date(new_class, current_year)
             if year != current_year and cls.objects.filter(student=student, academic_year=year).exists():
                 return None, False
+            returning = cls.objects.filter(student=student).exists()
             return cls.objects.create(
                 student=student, academic_year=year, class_assigned=new_class,
-                class_name=new_class.name, status=cls.Status.ACTIVE,
+                class_name=new_class.name, entry_date=entry_date,
+                entry_type=cls.EntryType.READMITTED if returning else cls.EntryType.NEW_ADMISSION,
             ), True
 
         if live.class_assigned_id != new_class.pk:

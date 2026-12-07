@@ -439,8 +439,13 @@
                             {% endif %}
                         </div>
                         <p class="text-xs text-base-content/60">
-                            {{ enrollment.academic_year }} • Enrolled {{ enrollment.enrolled_on|date:"M Y" }}
+                            {{ enrollment.academic_year }}
+                            {% if enrollment.entry_date %}• {{ enrollment.get_entry_type_display }} {{ enrollment.entry_date|date:"j M Y" }}{% else %}• Enrolled {{ enrollment.enrolled_on|date:"M Y" }}{% endif %}
+                            {% if enrollment.exit_date %}• {{ enrollment.get_exit_type_display }} {{ enrollment.exit_date|date:"j M Y" }}{% endif %}
                         </p>
+                        {% if enrollment.exit_reason %}
+                        <p class="text-xs text-base-content/60 mt-1">{{ enrollment.exit_reason }}</p>
+                        {% endif %}
                     </div>
                 </div>
                 {% endfor %}

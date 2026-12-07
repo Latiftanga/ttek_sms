@@ -11,6 +11,7 @@ from django.utils.html import escape
 
 from academics.models import Class, ClassSubject, StudentSubjectEnrollment
 from core.models import AcademicYear, Term
+from students import enrollment as records
 from students.models import IN_SCHOOL_STATUSES, Enrollment, Student
 from .utils import admin_required, htmx_render
 
@@ -489,24 +490,14 @@ def promotion_process(request):
                             errors.append(f'{student.full_name}: Invalid repeat target class')
                             continue
 
-                        # Mark old enrollment as repeated
-                        enrollment.status = Enrollment.Status.REPEATED
-                        enrollment.save(update_fields=['status', 'updated_at'])
-
-                        # Move student to the repeat target class
+                        # This year's record ends as repeated; next year's
+                        # starts in the repeat class.
+                        records.move_up(
+                            enrollment, repeat_class, next_year,
+                            repeat=True, remarks='Repeated', by=request.user,
+                        )
                         student.current_class = repeat_class
                         student.save(update_fields=['current_class', 'updated_at'])
-
-                        # Create new enrollment in repeat target class
-                        Enrollment.objects.create(
-                            student=student,
-                            academic_year=next_year,
-                            class_assigned=repeat_class,
-                            class_name=repeat_class.name,
-                            status=Enrollment.Status.ACTIVE,
-                            promoted_from=enrollment,
-                            remarks='Repeated',
-                        )
 
                         # Repeating in the same class keeps every subject,
                         # electives included; a different class gets its own.
@@ -527,8 +518,7 @@ def promotion_process(request):
                             errors.append(f'{student.full_name}: Cannot graduate from non-final class')
                             continue
 
-                        enrollment.status = Enrollment.Status.GRADUATED
-                        enrollment.save(update_fields=['status', 'updated_at'])
+                        records.graduate(enrollment, by=request.user)
 
                         student.status = Student.Status.GRADUATED
                         student.current_class = None
@@ -545,8 +535,7 @@ def promotion_process(request):
                     # Default action: promote
                     if is_final:
                         # Final year students default to graduate
-                        enrollment.status = Enrollment.Status.GRADUATED
-                        enrollment.save(update_fields=['status', 'updated_at'])
+                        records.graduate(enrollment, by=request.user)
 
                         student.status = Student.Status.GRADUATED
                         student.current_class = None
@@ -559,19 +548,9 @@ def promotion_process(request):
 
                         graduated_count += 1
                     else:
-                        # Mark current enrollment as promoted
-                        enrollment.status = Enrollment.Status.PROMOTED
-                        enrollment.save(update_fields=['status', 'updated_at'])
-
-                        # Create new enrollment in the TARGET class
-                        Enrollment.objects.create(
-                            student=student,
-                            academic_year=next_year,
-                            class_assigned=target_class,
-                            class_name=target_class.name,
-                            status=Enrollment.Status.ACTIVE,
-                            promoted_from=enrollment,
-                        )
+                        # This year's record ends as promoted; next year's
+                        # starts in the target class.
+                        records.move_up(enrollment, target_class, next_year, by=request.user)
 
                         # Move student to target class
                         student.current_class = target_class
@@ -727,8 +706,7 @@ def promotion_revert(request, pk):
                             )
                             continue
 
-                        enrollment.status = Enrollment.Status.ACTIVE
-                        enrollment.save(update_fields=['status', 'updated_at'])
+                        records.reopen(enrollment)
 
                         student.status = Student.Status.ACTIVE
                         student.current_class = class_obj
@@ -770,9 +748,7 @@ def promotion_revert(request, pk):
 
                         moved_to_class = new_enrollment.class_assigned
                         new_enrollment.delete()
-
-                        enrollment.status = Enrollment.Status.ACTIVE
-                        enrollment.save(update_fields=['status', 'updated_at'])
+                        records.reopen(enrollment)
 
                         student.current_class = class_obj
                         student.save(update_fields=['current_class', 'updated_at'])

@@ -9,7 +9,15 @@ reports the rest for a person to decide.
     python manage.py check_enrollments                 # every school
     python manage.py check_enrollments --schema demo
     python manage.py check_enrollments --fix
+    python manage.py check_enrollments --pre-constraint   # also what would block release B
+
+--pre-constraint also lists records that would break the dated-records
+constraint (docs/plans/enrollment-dates.md, release B): missing dates or
+types, a student in two classes at once, dates outside the record's year.
+Release B's migration refuses to run while any remain.
 """
+from collections import defaultdict
+
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.db.models import F
@@ -25,8 +33,13 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--schema', help='Only check this school (schema name).')
         parser.add_argument('--fix', action='store_true', help='Repair records that have one right answer.')
+        parser.add_argument(
+            '--pre-constraint', action='store_true',
+            help='Also list records that would block the no-overlap constraint (release B).',
+        )
 
-    def handle(self, *args, schema=None, fix=False, **options):
+    def handle(self, *args, schema=None, fix=False, pre_constraint=False, **options):
+        self.pre_constraint = pre_constraint
         schools = get_tenant_model().objects.exclude(schema_name='public')
         if schema:
             schools = schools.filter(schema_name=schema)
@@ -75,7 +88,10 @@ class Command(BaseCommand):
             f'{e.student.full_name}: {e.class_assigned.name}, {e.academic_year}' for e in stranded
         ])
 
-        if not (moved or missing or no_class or stranded):
+        blocking = self._constraint_problems() if self.pre_constraint else []
+        self._section('Would block the dated-records constraint (release B)', blocking)
+
+        if not (moved or missing or no_class or stranded or blocking):
             self.stdout.write(self.style.SUCCESS('  OK'))
             return
         if fix and (moved or missing):
@@ -85,6 +101,43 @@ class Command(BaseCommand):
             self.stdout.write(self.style.SUCCESS(f'  Fixed {len(moved) + len(missing)} record(s).'))
         elif moved or missing:
             self.stdout.write('  Run again with --fix to repair the fixable ones.')
+
+    def _constraint_problems(self):
+        """Records that break the rules release B enforces, one line each."""
+        problems = []
+        by_student = defaultdict(list)
+        records = Enrollment.objects.select_related('student', 'academic_year').order_by('entry_date')
+        for e in records:
+            who = f'{e.student.full_name} ({e.class_name or e.class_assigned_id}, {e.academic_year})'
+            if e.entry_date is None or e.entry_type is None:
+                problems.append(f'{who}: no entry date or type')
+                continue
+            if (e.exit_date is None) != (e.exit_type is None):
+                problems.append(f'{who}: exit date and exit type disagree')
+            if e.exit_date is not None and e.exit_date <= e.entry_date:
+                problems.append(f'{who}: leaves on or before the day they joined')
+            year = e.academic_year
+            if not (year.start_date <= e.entry_date <= year.end_date):
+                problems.append(f'{who}: joined {e.entry_date}, outside {year}')
+            by_student[e.student_id].append(e)
+
+        for student_records in by_student.values():
+            open_ones = [e for e in student_records if e.exit_date is None]
+            if len(open_ones) > 1:
+                problems.append(
+                    f'{open_ones[0].student.full_name}: {len(open_ones)} open records '
+                    f'({", ".join(str(e.academic_year) for e in open_ones)})'
+                )
+            for earlier, later in zip(student_records, student_records[1:]):
+                # Sorted by entry date: an earlier record must end by the
+                # day the next one starts (an open one never does).
+                if earlier.exit_date is None or earlier.exit_date > later.entry_date:
+                    ends = 'is still open' if earlier.exit_date is None else f'ends {earlier.exit_date}'
+                    problems.append(
+                        f'{earlier.student.full_name}: {earlier.academic_year} record {ends}, '
+                        f'after {later.academic_year} starts ({later.entry_date})'
+                    )
+        return problems
 
     def _section(self, title, lines):
         if not lines:

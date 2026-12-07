@@ -28,6 +28,7 @@ from accounts.services import (
 from students.forms import GuardianForm, StudentForm
 from students.models import Enrollment, Guardian, Student, StudentGuardian
 
+from students import enrollment as records
 from .utils import admin_required, create_enrollment_for_student, htmx_render
 
 VALID_RELATIONSHIPS = {c[0] for c in Guardian.Relationship.choices}
@@ -202,9 +203,12 @@ def student_edit(request, pk):
         return HttpResponse(status=405)
 
     old_class = student.current_class
+    old_status = student.status
     form = StudentForm(request.POST, request.FILES, instance=student)
     if form.is_valid():
         student = form.save()
+        # Leaving closes their class records; coming back reopens or starts one.
+        records.status_changed(student, old_status, by=request.user)
         # Ensure current_class is updated if changed in the form
         enrollment, created = create_enrollment_for_student(student)
         if created:
@@ -246,8 +250,13 @@ def _student_delete_blocker(student):
     from students.models import Exeat
 
     current_year = AcademicYear.get_current()
+    # Earlier years, or moved on this year. A record closed only because
+    # they left (e.g. admitted by mistake, then withdrawn) isn't history.
     class_history = Enrollment.objects.filter(student=student).filter(
-        ~Q(status=Enrollment.Status.ACTIVE) | ~Q(academic_year=current_year)
+        ~Q(academic_year=current_year)
+        | Q(exit_type__in=(
+            Enrollment.ExitType.PROMOTED, Enrollment.ExitType.REPEATED, Enrollment.ExitType.GRADUATED,
+        ))
     )
     checks = (
         (Score.objects.filter(student=student), 'it has scores recorded in the gradebook'),

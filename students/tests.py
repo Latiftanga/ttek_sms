@@ -2670,6 +2670,178 @@ class AdmittedDuringPromotionTests(PromotionTestCase):
         self.assertNotIn(newcomer, roster)
 
 
+class DatedEnrollmentTests(PromotionTestCase):
+    """Release A of dated class records: every write fills entry/exit dates
+    and types, kept in step with the old ``status`` column."""
+
+    def _process(self, class_obj, student, action, **extra):
+        data = {'class_id': class_obj.pk, 'next_year': self.next_year.pk, f'action_{student.pk}': action}
+        data.update(extra)
+        return self.client.post(reverse('students:promotion_process'), data, HTTP_HX_REQUEST='true')
+
+    def _edit_status(self, student, status):
+        student.refresh_from_db()
+        response = self.client.post(reverse('students:student_edit', args=[student.pk]), {
+            'first_name': student.first_name, 'last_name': student.last_name,
+            'date_of_birth': student.date_of_birth.isoformat(), 'gender': student.gender,
+            'admission_number': student.admission_number,
+            'admission_date': student.admission_date.isoformat(),
+            'current_class': student.current_class_id or '', 'status': status,
+        })
+        self.assertEqual(response.status_code, 302, getattr(response, 'context', None) and response.context['form'].errors)
+
+    def test_old_style_writes_fill_the_dated_fields(self):
+        _, enrollment = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        self.assertEqual(enrollment.entry_type, Enrollment.EntryType.NEW_ADMISSION)
+        self.assertIsNotNone(enrollment.entry_date)
+        self.assertIsNone(enrollment.exit_type)
+
+        enrollment = Enrollment.objects.get(pk=enrollment.pk)
+        enrollment.status = Enrollment.Status.GRADUATED
+        enrollment.save(update_fields=['status', 'updated_at'])
+
+        enrollment.refresh_from_db()
+        self.assertEqual(enrollment.exit_type, Enrollment.ExitType.GRADUATED)
+        self.assertEqual(enrollment.exit_date, date(2025, 8, 1))
+
+    def test_promotion_dates_meet_on_next_years_first_day(self):
+        student, enrollment = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        self._process(self.class_b1, student, 'promote', target_class_id=self.class_b2.pk)
+
+        enrollment.refresh_from_db()
+        follow_on = Enrollment.objects.get(promoted_from=enrollment)
+        self.assertEqual(enrollment.exit_type, Enrollment.ExitType.PROMOTED)
+        self.assertEqual(enrollment.status, Enrollment.Status.PROMOTED)
+        self.assertEqual(enrollment.exit_date, self.next_year.start_date)
+        self.assertEqual(follow_on.entry_date, self.next_year.start_date)
+        self.assertEqual(follow_on.entry_type, Enrollment.EntryType.PROMOTED)
+        self.assertEqual(follow_on.created_by, self.admin_user)
+        self.assertIsNone(follow_on.exit_type)
+
+    def test_repeat_and_graduate_record_their_exits(self):
+        repeater, repeat_record = self.create_student_with_enrollment('Kofi', 'STU-002', self.class_b1)
+        self._process(self.class_b1, repeater, 'repeat',
+                      **{'target_class_id': self.class_b2.pk, f'repeat_target_{repeater.pk}': self.class_b1.pk})
+        graduate, grad_record = self.create_student_with_enrollment('Esi', 'STU-003', self.class_shs3)
+        self._process(self.class_shs3, graduate, 'graduate')
+
+        repeat_record.refresh_from_db()
+        grad_record.refresh_from_db()
+        self.assertEqual(repeat_record.exit_type, Enrollment.ExitType.REPEATED)
+        self.assertEqual(
+            Enrollment.objects.get(promoted_from=repeat_record).entry_type, Enrollment.EntryType.REPEATED,
+        )
+        self.assertEqual(grad_record.exit_type, Enrollment.ExitType.GRADUATED)
+        self.assertEqual(grad_record.exit_date, date(2025, 8, 1))
+
+    def test_undo_reopens_the_record(self):
+        student, enrollment = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        self._process(self.class_b1, student, 'promote', target_class_id=self.class_b2.pk)
+        self.client.post(reverse('students:promotion_revert', args=[self.class_b1.pk]), HTTP_HX_REQUEST='true')
+
+        enrollment.refresh_from_db()
+        self.assertIsNone(enrollment.exit_type)
+        self.assertIsNone(enrollment.exit_date)
+        self.assertEqual(enrollment.status, Enrollment.Status.ACTIVE)
+
+    def test_withdrawing_closes_the_record_and_coming_back_reopens_it(self):
+        from django.utils import timezone
+
+        student, enrollment = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+
+        self._edit_status(student, Student.Status.WITHDRAWN)
+        enrollment.refresh_from_db()
+        self.assertEqual(enrollment.exit_type, Enrollment.ExitType.WITHDRAWN)
+        self.assertEqual(enrollment.status, Enrollment.Status.WITHDRAWN)
+        self.assertEqual(enrollment.exit_date, timezone.localdate())
+        self.assertEqual(enrollment.closed_by, self.admin_user)
+
+        self._edit_status(student, Student.Status.ACTIVE)
+        enrollment.refresh_from_db()
+        self.assertIsNone(enrollment.exit_type)
+        self.assertEqual(enrollment.status, Enrollment.Status.ACTIVE)
+
+    def test_readmitted_in_a_later_year_gets_a_new_record(self):
+        student, first = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        self._edit_status(student, Student.Status.WITHDRAWN)
+        # The school moves on to next year (nobody left waiting in this one).
+        self.next_year.is_current = True
+        self.next_year.save()
+        cache.clear()
+
+        self._edit_status(student, Student.Status.ACTIVE)
+
+        first.refresh_from_db()
+        self.assertEqual(first.exit_type, Enrollment.ExitType.WITHDRAWN)
+        new = Enrollment.objects.get(student=student, academic_year=self.next_year)
+        self.assertEqual(new.entry_type, Enrollment.EntryType.READMITTED)
+        self.assertIsNone(new.exit_type)
+
+    def test_admission_after_promotion_starts_on_next_years_first_day(self):
+        student, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        self._process(self.class_b1, student, 'promote', target_class_id=self.class_b2.pk)
+        newcomer = Student.objects.create(
+            first_name='New', last_name='Pupil', date_of_birth=date(2015, 1, 1), gender='F',
+            admission_number='NEW-001', admission_date=date(2025, 8, 1),
+            current_class=self.class_b2, status=Student.Status.ACTIVE,
+        )
+
+        enrollment, _ = Enrollment.sync_with_current_class(newcomer)
+
+        self.assertEqual(enrollment.entry_date, self.next_year.start_date)
+        self.assertEqual(enrollment.entry_type, Enrollment.EntryType.NEW_ADMISSION)
+
+    def test_backfill_migration(self):
+        from importlib import import_module
+
+        from django.apps import apps
+
+        backfill = import_module('students.migrations.0028_backfill_enrollment_dates').backfill
+        promoted, promoted_record = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        follow_on = Enrollment.objects.create(
+            student=promoted, academic_year=self.next_year, class_assigned=self.class_b2,
+            promoted_from=promoted_record,
+        )
+        Enrollment.objects.filter(pk=promoted_record.pk).update(status=Enrollment.Status.PROMOTED)
+        left, left_record = self.create_student_with_enrollment('Kofi', 'STU-002', self.class_b1)
+        Student.objects.filter(pk=left.pk).update(status=Student.Status.WITHDRAWN)
+        staying, staying_record = self.create_student_with_enrollment('Esi', 'STU-003', self.class_b1)
+        # As they were before this release: no dated fields.
+        Enrollment.objects.update(entry_date=None, entry_type=None, exit_date=None, exit_type=None)
+
+        backfill(apps, None)
+
+        promoted_record.refresh_from_db()
+        follow_on.refresh_from_db()
+        left_record.refresh_from_db()
+        staying_record.refresh_from_db()
+        self.assertEqual(promoted_record.entry_date, date(2024, 9, 1))  # admitted before the year
+        self.assertEqual(promoted_record.exit_type, Enrollment.ExitType.PROMOTED)
+        self.assertEqual(promoted_record.exit_date, self.next_year.start_date)
+        self.assertEqual(follow_on.entry_type, Enrollment.EntryType.PROMOTED)
+        self.assertEqual(follow_on.entry_date, self.next_year.start_date)
+        self.assertEqual(left_record.exit_type, Enrollment.ExitType.WITHDRAWN)
+        self.assertEqual(left_record.status, Enrollment.Status.WITHDRAWN)
+        self.assertIn('estimated', left_record.remarks)
+        self.assertIsNone(staying_record.exit_type)
+        self.assertEqual(staying_record.entry_type, Enrollment.EntryType.NEW_ADMISSION)
+
+    def test_pre_constraint_check_lists_overlaps(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        student, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        # Never promoted out of this year, yet given a record next year: two open records.
+        Enrollment.objects.create(student=student, academic_year=self.next_year, class_assigned=self.class_b2)
+
+        out = StringIO()
+        call_command('check_enrollments', '--schema', self.tenant.schema_name, '--pre-constraint', stdout=out)
+
+        self.assertIn('Would block the dated-records constraint', out.getvalue())
+        self.assertIn('Ama Test: 2 open records', out.getvalue())
+
+
 class CheckEnrollmentsCommandTests(PromotionTestCase):
     """The data check finds every kind of mismatch and fixes only the clear ones."""
 

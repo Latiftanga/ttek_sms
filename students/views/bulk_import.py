@@ -15,6 +15,7 @@ from accounts.services import generate_temp_password, password_handover, queue_h
 from core.models import AcademicYear
 from gradebook.utils import get_school_context
 from students.models import Student, Enrollment, Guardian, StudentGuardian, House
+from students.enrollment import default_entry_date
 from .utils import (
     admin_required, parse_date, clean_value, normalize_phone_number,
 )
@@ -485,19 +486,24 @@ def bulk_import_confirm(request):
                 if current_year:
                     # Into next year for a class whose promotion has started
                     # (see Enrollment.joining_year); looked up once per class.
-                    joining_years = {}
+                    # bulk_create skips Enrollment.save(), so every dated
+                    # field is set here.
+                    starts = {}
                     for student in created_students:
-                        if student.current_class and student.current_class.pk not in joining_years:
-                            joining_years[student.current_class.pk] = Enrollment.joining_year(
+                        if student.current_class and student.current_class.pk not in starts:
+                            starts[student.current_class.pk] = default_entry_date(
                                 student.current_class, current_year
                             )
                     enrollments_to_create = [
                         Enrollment(
                             student=student,
-                            academic_year=joining_years[student.current_class.pk],
+                            academic_year=starts[student.current_class.pk][0],
                             class_assigned=student.current_class,
                             class_name=student.current_class.name,
                             status=Enrollment.Status.ACTIVE,
+                            entry_date=starts[student.current_class.pk][1],
+                            entry_type=Enrollment.EntryType.NEW_ADMISSION,
+                            created_by=request.user,
                         )
                         for student in created_students
                         if student.current_class
