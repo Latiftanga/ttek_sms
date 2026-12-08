@@ -589,8 +589,8 @@ def calculate_class_grades(request, class_id):
         if not grading_system:
             return HttpResponse(f'No active {level} grading system found', status=400)
 
-    # Check if this is the final term (Term 3) for promotion decisions
-    is_final_term = current_term.term_number == 3 if hasattr(current_term, 'term_number') else False
+    # Promotion is decided in the year's last term or semester
+    is_final_term = current_term.is_last_of_year
 
     try:
         with signals_disabled(), transaction.atomic():
@@ -714,9 +714,13 @@ def toggle_grade_lock(request, term_id):
             if settings_obj.auto_distribute_on_lock and term.is_current:
                 from gradebook.tasks import distribute_bulk_reports
                 tenant_schema = connection.tenant.schema_name
-                classes = Class.objects.filter(
-                    students__status='active'
-                ).distinct()
+                # Every class with students during the term - including
+                # one whose students have since been promoted or graduated.
+                from students.rosters import members_during
+                members = members_during(
+                    list(Class.objects.values_list('pk', flat=True)), term.start_date, term.end_date,
+                )
+                classes = Class.objects.filter(pk__in=[pk for pk, ids in members.items() if ids])
                 for cls in classes:
                     distribute_bulk_reports.delay(
                         cls.pk, 'EMAIL', tenant_schema,

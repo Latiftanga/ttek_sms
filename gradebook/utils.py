@@ -839,7 +839,17 @@ def check_transcript_permission(user, student):
         return True, None
 
     if getattr(user, 'is_teacher', False) and hasattr(user, 'teacher_profile') and user.teacher_profile:
-        if student.current_class and student.current_class.class_teacher == user.teacher_profile:
+        # Their class now; for a student who has left or graduated (no
+        # class now), the last class they were in.
+        class_obj = student.current_class
+        if class_obj is None:
+            from students.models import Enrollment
+            last = (
+                Enrollment.objects.filter(student=student).select_related('class_assigned')
+                .order_by('-academic_year__start_date', '-entry_date').first()
+            )
+            class_obj = last.class_assigned if last else None
+        if class_obj and class_obj.class_teacher_id == user.teacher_profile.pk:
             return True, None
         return False, 'You can only view transcripts for students in your homeroom class.'
 

@@ -10,6 +10,7 @@ from ..models import GradingSystem, SubjectTermGrade, TermReport
 from .. import config
 from academics.models import Class
 from core.models import Term
+from ..term_scope import scope_for_term
 
 logger = logging.getLogger(__name__)
 
@@ -88,15 +89,18 @@ def analytics_class_data(request, class_id):
     else:
         min_avg_for_promotion = config.DEFAULT_MIN_AVERAGE_FOR_PROMOTION
 
+    # Everyone in the class during the term (still counted after promotion)
+    in_class = scope_for_term(current_term).students(class_obj).values('pk')
+
     # Get all term reports for this class
     term_reports = list(TermReport.objects.filter(
-        student__current_class=class_obj,
+        student__in=in_class,
         term=current_term
     ).select_related('student').order_by('-average'))
 
     # Get subject grades for grade distribution
     subject_grades = list(SubjectTermGrade.objects.filter(
-        student__current_class=class_obj,
+        student__in=in_class,
         term=current_term,
         total_score__isnull=False
     ).select_related('subject', 'student'))
@@ -153,32 +157,33 @@ def analytics_overview(request):
     default_grading_system = GradingSystem.objects.filter(is_active=True).first()
     default_pass_mark = default_grading_system.pass_mark if default_grading_system else config.DEFAULT_PASS_MARK
 
-    # Get all class stats in a single grouped query (avoids N+1 per class)
-    class_report_stats = TermReport.objects.filter(
-        term=current_term,
-        student__current_class__is_active=True
-    ).values(
-        'student__current_class', 'student__current_class__name',
-        'student__current_class__level_number'
-    ).annotate(
-        avg_score=Avg('average'),
-        total_students=Count('id'),
-        passed=Count('id', filter=Q(subjects_failed=0)),
-    ).filter(total_students__gt=0).order_by('-avg_score')
-
+    # Per class: the students in it during the term, not today (so a
+    # promoted or graduated class still shows for the term it was taught).
+    scope = scope_for_term(current_term)
+    reports_by_student = {
+        r['student_id']: r for r in TermReport.objects.filter(term=current_term).values(
+            'student_id', 'average', 'subjects_failed',
+        )
+    }
     class_stats = []
-    for row in class_report_stats:
-        total = row['total_students']
-        passed = row['passed']
-        # Use a simple namespace so template can access stat.class.name
-        class_obj = type('ClassInfo', (), {'name': row['student__current_class__name']})()
+    for class_obj in Class.objects.filter(is_active=True):
+        reports = [
+            reports_by_student[pk] for pk in scope.students(class_obj).values_list('pk', flat=True)
+            if pk in reports_by_student
+        ]
+        if not reports:
+            continue
+        total = len(reports)
+        passed = sum(1 for r in reports if r['subjects_failed'] == 0)
+        averages = [r['average'] for r in reports if r['average'] is not None]
         class_stats.append({
             'class': class_obj,
-            'average': round(row['avg_score'] or 0, 1),
+            'average': round(sum(averages) / len(averages), 1) if averages else 0,
             'total_students': total,
             'passed': passed,
-            'pass_rate': round((passed / total) * 100, 1) if total > 0 else 0,
+            'pass_rate': round((passed / total) * 100, 1),
         })
+    class_stats.sort(key=lambda stat: -stat['average'])
 
     # Overall school stats
     all_reports = TermReport.objects.filter(term=current_term)

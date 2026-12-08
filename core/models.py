@@ -443,6 +443,17 @@ class Term(models.Model):
     def __str__(self):
         return f"{self.name} - {self.academic_year.name}"
 
+    @property
+    def is_last_of_year(self):
+        """
+        The year's last term or semester - when promotion is decided -
+        however many the school has (3 terms, 2 semesters...).
+        """
+        from django.db.models import Max
+
+        last = Term.objects.filter(academic_year_id=self.academic_year_id).aggregate(n=Max('term_number'))['n']
+        return last is not None and self.term_number >= last
+
     def clean(self):
         """Validate term data."""
         from django.core.exceptions import ValidationError

@@ -2657,11 +2657,8 @@ class ScoreAuditRetentionTests(GradebookTenantTestCase):
         self.assertFalse(ScoreAuditLog.objects.filter(pk=old.pk).exists())
 
 
-class GradebookReviewFixTests(PastTermTestCase):
-    """
-    From the gradebook review: a subject with nothing marked gets no grade
-    (not 0% and an F), and report cards say when they're out of date.
-    """
+class ReviewFixTestCase(PastTermTestCase):
+    """B4 this term: Maths with an exam, English with nothing marked yet."""
 
     def setUp(self):
         super().setUp()
@@ -2702,6 +2699,14 @@ class GradebookReviewFixTests(PastTermTestCase):
         response = self.client.get(reverse('gradebook:reports') + f'?class={self.b4.pk}')
         self.assertEqual(response.status_code, 200)
         return response.context['needs_recalculation']
+
+
+
+class GradebookReviewFixTests(ReviewFixTestCase):
+    """
+    From the gradebook review: a subject with nothing marked gets no grade
+    (not 0% and an F), and report cards say when they're out of date.
+    """
 
     def test_unmarked_subject_gets_no_grade_and_is_left_out(self):
         self._save('85')
@@ -2767,3 +2772,66 @@ class GradebookReviewFixTests(PastTermTestCase):
         self.assertFalse(
             ClassTermCalculation.objects.filter(class_assigned=self.b5, term=self.term, changed_at__isnull=False).exists()
         )
+
+
+class TermClassAndLastTermTests(ReviewFixTestCase):
+    """
+    Promotion is decided in the year's last term, however many there are;
+    analytics, transcripts and sending on lock use the class a student was
+    in that term, not today.
+    """
+
+    def test_semesters_last_one_is_the_last_term(self):
+        self.assertFalse(self.term.is_last_of_year)
+        self.assertTrue(self.later_term.is_last_of_year)  # two-semester year
+
+    def test_promotion_decided_in_the_last_semester(self):
+        self._save('85')
+        self._calculate()
+        self.assertIsNone(TermReport.objects.get(student=self.esi, term=self.term).promoted)
+
+        self.later_term.delete()  # now the year's last semester
+        self._calculate()
+        self.assertIsNotNone(TermReport.objects.get(student=self.esi, term=self.term).promoted)
+
+    def test_analytics_count_a_class_after_promotion(self):
+        self._save('85')
+        self._calculate()
+        # Esi is promoted out of B4 to B5.
+        Enrollment.objects.filter(student=self.esi, academic_year=self.this_year).update(
+            status=Enrollment.Status.PROMOTED,
+        )
+        Student.objects.filter(pk=self.esi.pk).update(current_class=self.b5)
+
+        response = self.client.get(reverse('gradebook:analytics_class', args=[self.b4.pk]))
+        self.assertEqual(response.context['total_students'], 1)
+        response = self.client.get(reverse('gradebook:analytics_overview'))
+        names = [s['class'].name for s in response.context['class_stats']]
+        self.assertIn(self.b4.name, names)
+        self.assertNotIn(self.b5.name, names)
+
+    def test_form_teacher_sees_a_graduated_students_transcript(self):
+        Class.objects.filter(pk=self.b4.pk).update(class_teacher=self.teacher)
+        Enrollment.objects.filter(student=self.esi).update(status=Enrollment.Status.GRADUATED)
+        Student.objects.filter(pk=self.esi.pk).update(current_class=None, status=Student.Status.GRADUATED)
+        self._login(self.teacher_user)
+        response = self.client.get(reverse('gradebook:transcript', args=[self.esi.pk]))
+        self.assertEqual(response.status_code, 200)
+
+    def test_locking_sends_a_class_whose_students_were_promoted(self):
+        from unittest import mock
+
+        from core.models import SchoolSettings
+
+        settings_obj = SchoolSettings.load()
+        settings_obj.auto_distribute_on_lock = True
+        settings_obj.save()
+        # Everyone in B4 has moved on; B5 had nobody this term before them.
+        Enrollment.objects.filter(student=self.esi, academic_year=self.this_year).update(
+            status=Enrollment.Status.PROMOTED, exit_date=self.term.end_date,
+        )
+        Student.objects.filter(pk=self.esi.pk).update(current_class=self.b5)
+        with mock.patch('gradebook.tasks.distribute_bulk_reports.delay') as send:
+            self.client.post(reverse('gradebook:toggle_lock', args=[self.term.pk]))
+        sent = {call.args[0] for call in send.call_args_list}
+        self.assertIn(self.b4.pk, sent)

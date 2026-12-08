@@ -5,7 +5,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponse
 from django.db import IntegrityError, transaction
 from django.urls import reverse
-from django.db.models import Count, Max, Q
+from django.db.models import Count, Q
 from django.contrib import messages
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -137,8 +137,7 @@ def _promotion_blockers(class_obj, current_year):
             f'the last term\'s report cards are done.'
         )]
 
-    last_term = Term.objects.filter(academic_year=current_year).aggregate(n=Max('term_number'))['n']
-    if term.term_number < last_term:
+    if not term.is_last_of_year:
         return [f'It\'s still {term.name}. Promote after the last term\'s report cards are done.']
     return []
 
