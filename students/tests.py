@@ -2202,6 +2202,110 @@ class LeavingOnPromotionTests(PromotionTestCase):
         self.assertTrue(records.open_records(self.kofi).exists())
 
 
+class PromotionReviewFixTests(PromotionTestCase):
+    """Undo keeps dropped subjects off; failures are shown, not a green box;
+    SHS classes move up within their programme."""
+
+    def _subjects(self, class_obj, *names):
+        from academics.models import Subject
+
+        made = []
+        for name in names:
+            subject, _ = Subject.objects.get_or_create(
+                code=name[:4].upper(), defaults={'name': name, 'short_name': name[:4]},
+            )
+            made.append(ClassSubject.objects.create(class_assigned=class_obj, subject=subject, teacher=self.teacher))
+        return made
+
+    def _process(self, **data):
+        return self.client.post(reverse('students:promotion_process'), {
+            'class_id': str(self.class_b1.pk), 'next_year': str(self.next_year.pk),
+            'target_class_id': str(self.class_b2.pk), **data,
+        }, HTTP_HX_REQUEST='true')
+
+    def _undo(self, class_obj=None):
+        return self.client.post(
+            reverse('students:promotion_revert', args=[(class_obj or self.class_b1).pk]), HTTP_HX_REQUEST='true',
+        )
+
+    def _active(self, student, class_subject):
+        return StudentSubjectEnrollment.objects.get(student=student, class_subject=class_subject).is_active
+
+    def test_undo_keeps_a_dropped_subject_off(self):
+        maths, french = self._subjects(self.class_b1, 'Maths', 'French')
+        self._subjects(self.class_b2, 'Maths')
+        student, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        StudentSubjectEnrollment.objects.create(student=student, class_subject=maths)
+        StudentSubjectEnrollment.objects.create(student=student, class_subject=french, is_active=False)  # dropped
+
+        self._process(**{f'action_{student.pk}': 'promote'})
+        self.assertFalse(self._active(student, maths))
+        self._undo()
+
+        self.assertTrue(self._active(student, maths))
+        self.assertFalse(self._active(student, french))
+
+    def test_undo_of_a_same_class_repeat_keeps_a_dropped_subject_off(self):
+        maths, french = self._subjects(self.class_b1, 'Maths', 'French')
+        student, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        StudentSubjectEnrollment.objects.create(student=student, class_subject=maths)
+        StudentSubjectEnrollment.objects.create(student=student, class_subject=french, is_active=False)
+
+        self._process(**{f'action_{student.pk}': 'repeat', f'repeat_target_{student.pk}': str(self.class_b1.pk)})
+        self._undo()
+
+        self.assertTrue(self._active(student, maths))
+        self.assertFalse(self._active(student, french))
+
+    def test_problems_are_shown_as_a_warning_listing_each_student(self):
+        ok, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        bad, _ = self.create_student_with_enrollment('Kofi', 'STU-002', self.class_b1)
+
+        response = self._process(**{
+            f'action_{ok.pk}': 'promote',
+            f'action_{bad.pk}': 'withdrawn', f'leave_date_{bad.pk}': '2099-01-01',
+        })
+
+        self.assertContains(response, 'alert-warning')
+        self.assertNotContains(response, 'alert-success')
+        self.assertContains(response, '1 student not processed')
+        self.assertContains(response, 'Kofi Test')
+        self.assertContains(response, '1 promoted')
+
+    def test_all_fine_is_still_green(self):
+        student, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        response = self._process(**{f'action_{student.pk}': 'promote'})
+        self.assertContains(response, 'alert-success')
+
+    def test_shs_class_moves_up_only_within_its_programme(self):
+        science = Programme.objects.create(name='General Science', code='SCI')
+        arts_2 = Class.objects.create(level_type='shs', level_number=2, section='A', programme=self.programme, is_active=True)
+        science_2 = Class.objects.create(level_type='shs', level_number=2, section='A', programme=science, is_active=True)
+        arts_1 = Class.objects.create(level_type='shs', level_number=1, section='A', programme=self.programme, is_active=True)
+        science_1b = Class.objects.create(level_type='shs', level_number=1, section='B', programme=science, is_active=True)
+        student, _ = self.create_student_with_enrollment('Ama', 'STU-001', arts_1)
+
+        response = self.client.get(reverse('students:promotion_detail', args=[arts_1.pk]))
+        self.assertContains(response, f'value="{arts_2.pk}"')
+        self.assertNotContains(response, f'value="{science_2.pk}"')
+        self.assertNotContains(response, f'value="{science_1b.pk}"')  # not offered to repeat in either
+
+        response = self.client.post(reverse('students:promotion_process'), {
+            'class_id': str(arts_1.pk), 'next_year': str(self.next_year.pk),
+            'target_class_id': str(science_2.pk), f'action_{student.pk}': 'promote',
+        }, HTTP_HX_REQUEST='true')
+        self.assertContains(response, 'Invalid target class')
+        student.refresh_from_db()
+        self.assertEqual(student.current_class, arts_1)
+
+        response = self.client.post(reverse('students:promotion_process'), {
+            'class_id': str(arts_1.pk), 'next_year': str(self.next_year.pk),
+            'target_class_id': str(arts_2.pk), f'action_{student.pk}': 'repeat',
+            f'repeat_target_{student.pk}': str(science_1b.pk),
+        }, HTTP_HX_REQUEST='true')
+        self.assertContains(response, 'Invalid repeat target class')
+
+
 class PromotionSafetyTests(PromotionTestCase):
     """Promotion never moves students the admin didn't see, and handles input safely."""
 

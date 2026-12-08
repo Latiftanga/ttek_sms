@@ -562,6 +562,9 @@ class StudentSubjectEnrollment(models.Model):
         related_name='student_enrollments_created'
     )
     is_active = models.BooleanField(default=True)
+    # Switched off by promotion moving the student out of the class (not
+    # dropped by choice), so undoing the promotion switches back on only these.
+    paused_by_promotion = models.BooleanField(default=False)
 
     class Meta:
         unique_together = ['student', 'class_subject']

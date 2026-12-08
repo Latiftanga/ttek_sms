@@ -51,7 +51,7 @@
     <i class="fa-solid fa-triangle-exclamation"></i>
     <div>
         <h3 class="font-bold text-sm">No target class found</h3>
-        <p class="text-xs">Create a class at the next level before you can promote students from <strong>{{ class.name }}</strong>.</p>
+        <p class="text-xs">Create a class at the next level{% if class.programme %} for the <strong>{{ class.programme.name }}</strong> programme{% endif %} before you can promote students from <strong>{{ class.name }}</strong>.</p>
     </div>
 </div>
 

@@ -88,12 +88,35 @@ def _is_final_level(class_obj, levels=None):
     return _next_level(class_obj, levels) is None
 
 
+def _same_programme(classes, class_obj):
+    """
+    ``classes`` narrowed to ``class_obj``'s programme, for SHS classes: a
+    class moves up (or a student repeats) within its programme. A student
+    changing programme changes class, which isn't promotion.
+    """
+    if class_obj.programme_id:
+        return classes.filter(programme_id=class_obj.programme_id)
+    return classes
+
+
 def _target_classes(class_obj):
     """Active classes students in ``class_obj`` can be promoted into."""
     nxt = _next_level(class_obj)
     if nxt is None:
         return Class.objects.none()
-    return Class.objects.filter(level_type=nxt[0], level_number=nxt[1], is_active=True)
+    return _same_programme(
+        Class.objects.filter(level_type=nxt[0], level_number=nxt[1], is_active=True), class_obj,
+    )
+
+
+def _repeat_classes(class_obj):
+    """Active classes students in ``class_obj`` can repeat in (its own included)."""
+    return _same_programme(
+        Class.objects.filter(
+            level_type=class_obj.level_type, level_number=class_obj.level_number, is_active=True,
+        ),
+        class_obj,
+    )
 
 
 def _next_year_after(current_year):
@@ -314,11 +337,7 @@ def _render_promotion_detail(request, class_obj):
     ).count()
 
     # Get same-level classes for repeater target (include source class)
-    repeat_target_classes = Class.objects.filter(
-        level_type=class_obj.level_type,
-        level_number=class_obj.level_number,
-        is_active=True,
-    ).select_related('programme').order_by('name')
+    repeat_target_classes = _repeat_classes(class_obj).select_related('programme').order_by('name')
 
     # Build options lists for select_input tags
     target_options = [(str(tc.pk), tc.name) for tc in target_classes]
@@ -366,6 +385,27 @@ def _htmx_toast_or_redirect(request, message, toast_type='error'):
         return response
     messages.error(request, message)
     return redirect('students:promotion')
+
+
+def _pause_subjects(student, class_obj):
+    """Switch off ``student``'s subjects in ``class_obj`` as they move out of it."""
+    StudentSubjectEnrollment.objects.filter(
+        student=student, class_subject__class_assigned=class_obj, is_active=True,
+    ).update(is_active=False, paused_by_promotion=True)
+
+
+def _resume_subjects(student, class_obj):
+    """
+    Undo _pause_subjects: switch back on the subjects promotion switched off,
+    leaving off any the student had dropped. (Promotions from before subjects
+    were marked switch them all back on, as before.)
+    """
+    subjects = StudentSubjectEnrollment.objects.filter(student=student, class_subject__class_assigned=class_obj)
+    paused = subjects.filter(paused_by_promotion=True)
+    if paused.exists():
+        paused.update(is_active=True, paused_by_promotion=False)
+    elif not subjects.filter(is_active=True).exists():
+        subjects.update(is_active=True)
 
 
 def _record_leaving(student, enrollment, action, last_day, note, *, by):
@@ -546,12 +586,7 @@ def promotion_process(request):
                             continue
 
                         try:
-                            repeat_class = Class.objects.get(
-                                pk=repeat_target_id,
-                                level_type=class_obj.level_type,
-                                level_number=class_obj.level_number,
-                                is_active=True,
-                            )
+                            repeat_class = _repeat_classes(class_obj).get(pk=repeat_target_id)
                         except Class.DoesNotExist:
                             errors.append(f'{student.full_name}: Invalid repeat target class')
                             continue
@@ -568,10 +603,7 @@ def promotion_process(request):
                         # Repeating in the same class keeps every subject,
                         # electives included; a different class gets its own.
                         if repeat_class.pk != class_obj.pk:
-                            StudentSubjectEnrollment.objects.filter(
-                                student=student,
-                                class_subject__class_assigned=class_obj,
-                            ).update(is_active=False)
+                            _pause_subjects(student, class_obj)
                             StudentSubjectEnrollment.enroll_student_in_class_subjects(
                                 student, repeat_class, class_subjects=_class_subjects(repeat_class)
                             )
@@ -590,10 +622,7 @@ def promotion_process(request):
                         student.current_class = None
                         student.save(update_fields=['status', 'current_class', 'updated_at'])
 
-                        StudentSubjectEnrollment.objects.filter(
-                            student=student,
-                            class_subject__class_assigned=class_obj,
-                        ).update(is_active=False)
+                        _pause_subjects(student, class_obj)
 
                         graduated_count += 1
                         continue
@@ -607,10 +636,7 @@ def promotion_process(request):
                         student.current_class = None
                         student.save(update_fields=['status', 'current_class', 'updated_at'])
 
-                        StudentSubjectEnrollment.objects.filter(
-                            student=student,
-                            class_subject__class_assigned=class_obj,
-                        ).update(is_active=False)
+                        _pause_subjects(student, class_obj)
 
                         graduated_count += 1
                     else:
@@ -623,10 +649,7 @@ def promotion_process(request):
                         student.save(update_fields=['current_class', 'updated_at'])
 
                         # Deactivate old subject enrollments, enroll in target class subjects
-                        StudentSubjectEnrollment.objects.filter(
-                            student=student,
-                            class_subject__class_assigned=class_obj,
-                        ).update(is_active=False)
+                        _pause_subjects(student, class_obj)
                         StudentSubjectEnrollment.enroll_student_in_class_subjects(
                             student, target_class, class_subjects=_class_subjects(target_class)
                         )
@@ -659,10 +682,10 @@ def promotion_process(request):
             f'open the class again to process them)'
         )
 
-    summary = f'{class_obj.name}: ' + ', '.join(parts) + '.'
+    summary = f'{class_obj.name}: ' + ', '.join(parts) + '.' if parts else f'{class_obj.name}: nobody processed.'
     toast_type = 'warning' if errors else 'success'
     if errors:
-        summary += f' Errors: {"; ".join(errors[:5])}'
+        summary += f' {len(errors)} not processed - see the list on the page.'
 
     if request.htmx:
         revert_button = ''
@@ -678,11 +701,25 @@ def promotion_process(request):
                 f'<i class="fa-solid fa-rotate-left text-xs"></i> Undo this promotion'
                 f'</button></div>'
             )
-        response = HttpResponse(
-            f'<div class="alert alert-success shadow-sm">'
-            f'<i class="fa-solid fa-circle-check"></i>'
-            f'<div><span>{escape(summary)}</span>{revert_button}</div></div>'
-        )
+        done = escape(f'{class_obj.name}: ' + ', '.join(parts) + '.') if parts else ''
+        if errors:
+            # Some students weren't processed: say so plainly and list them all.
+            problems = ''.join(f'<li>{escape(error)}</li>' for error in errors)
+            response = HttpResponse(
+                f'<div class="alert alert-warning shadow-sm items-start">'
+                f'<i class="fa-solid fa-triangle-exclamation mt-0.5"></i>'
+                f'<div><p>{done}</p>'
+                f'<p class="font-semibold mt-1">{len(errors)} student{"s" if len(errors) != 1 else ""} '
+                f'not processed:</p><ul class="list-disc ml-5 text-sm">{problems}</ul>'
+                f'<p class="text-sm mt-1">Fix these, then open the class again to process them.</p>'
+                f'{revert_button}</div></div>'
+            )
+        else:
+            response = HttpResponse(
+                f'<div class="alert alert-success shadow-sm">'
+                f'<i class="fa-solid fa-circle-check"></i>'
+                f'<div><span>{done}</span>{revert_button}</div></div>'
+            )
         response['HX-Trigger'] = json.dumps({
             'showToast': {'message': summary, 'type': toast_type}
         })
@@ -690,7 +727,10 @@ def promotion_process(request):
         response['HX-Reswap'] = 'innerHTML'
         return response
 
-    messages.success(request, summary)
+    if errors:
+        messages.warning(request, summary + ' ' + '; '.join(errors))
+    else:
+        messages.success(request, summary)
     return redirect('students:promotion')
 
 
@@ -780,10 +820,7 @@ def promotion_revert(request, pk):
                         student.current_class = class_obj
                         student.save(update_fields=['status', 'current_class', 'updated_at'])
 
-                        StudentSubjectEnrollment.objects.filter(
-                            student=student,
-                            class_subject__class_assigned=class_obj,
-                        ).update(is_active=True)
+                        _resume_subjects(student, class_obj)
                     else:
                         # Promoted/repeated: the run created exactly one
                         # follow-on enrollment pointing back at this one.
@@ -823,18 +860,15 @@ def promotion_revert(request, pk):
 
                         # Mirror the forward operation in reverse: drop the
                         # subject enrollments the promotion activated in the
-                        # destination class, restore the ones it deactivated
-                        # here (including manually-assigned electives).
-                        # For a same-class repeat this nets out to every
-                        # subject here active again.
-                        StudentSubjectEnrollment.objects.filter(
-                            student=student,
-                            class_subject__class_assigned=moved_to_class,
-                        ).update(is_active=False)
-                        StudentSubjectEnrollment.objects.filter(
-                            student=student,
-                            class_subject__class_assigned=class_obj,
-                        ).update(is_active=True)
+                        # destination class, restore the ones it switched off
+                        # here (electives included, but not subjects dropped
+                        # before). A same-class repeat changed no subjects.
+                        if moved_to_class.pk != class_obj.pk:
+                            StudentSubjectEnrollment.objects.filter(
+                                student=student,
+                                class_subject__class_assigned=moved_to_class,
+                            ).update(is_active=False)
+                            _resume_subjects(student, class_obj)
 
                     reverted_count += 1
             except Exception:
