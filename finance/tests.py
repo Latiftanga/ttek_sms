@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
-from django_tenants.test.cases import TenantTestCase
+from core.testing import SchoolTestCase
 
 from finance.models import (
     FeeStructure, Scholarship, StudentScholarship,
@@ -14,7 +14,7 @@ from core.models import AcademicYear, Term
 User = get_user_model()
 
 
-class FinanceTestBase(TenantTestCase):
+class FinanceTestBase(SchoolTestCase):
     """Base class with common setup for finance tests."""
 
     def setUp(self):

@@ -1,7 +1,7 @@
 from django.test import TestCase
 from django.urls import reverse
 from django.contrib.auth import get_user_model
-from django_tenants.test.cases import TenantTestCase
+from core.testing import SchoolTestCase
 
 User = get_user_model()
 
@@ -63,7 +63,7 @@ class UserManagerTests(TestCase):
             )
 
 
-class TenantUserManagerTests(TenantTestCase):
+class TenantUserManagerTests(SchoolTestCase):
     """Tests for the custom UserManager (tenant schema)."""
 
     def test_create_school_admin(self):
@@ -152,7 +152,7 @@ class UserModelTests(TestCase):
         self.assertFalse(hasattr(user, 'username') and user.username)
 
 
-class TenantUserModelTests(TenantTestCase):
+class TenantUserModelTests(SchoolTestCase):
     """Tests for the User model (tenant schema)."""
 
     def test_role_label_school_admin(self):
@@ -230,7 +230,7 @@ class WhatsAppShareUrlTests(TestCase):
         self.assertIn('%26c%3D2%0ABye', url)
 
 
-class HandoverTests(TenantTestCase):
+class HandoverTests(SchoolTestCase):
 
     def _request(self):
         from django.test import RequestFactory
@@ -266,7 +266,7 @@ class HandoverTests(TenantTestCase):
         self.assertNotIn('abc234defg', qr.call_args.args[0])
 
 
-class SetTemporaryPasswordTests(TenantTestCase):
+class SetTemporaryPasswordTests(SchoolTestCase):
 
     def test_replaces_password_and_forces_change(self):
         from accounts.services import set_temporary_password
@@ -280,7 +280,7 @@ class SetTemporaryPasswordTests(TenantTestCase):
         self.assertTrue(user.must_change_password)
 
 
-class EmailCaseTests(TenantTestCase):
+class EmailCaseTests(SchoolTestCase):
     """Emails are stored lowercase and matched case-insensitively."""
 
     def test_mixed_case_email_is_stored_lowercase_and_can_sign_in(self):
@@ -329,7 +329,7 @@ class PhoneNormalizationTests(TestCase):
         self.assertEqual(format_local_phone('+447700900123'), '+447700900123')
 
 
-class SignInIdentifierTests(TenantTestCase):
+class SignInIdentifierTests(SchoolTestCase):
     """People can sign in with email, phone number, or admission number."""
 
     def setUp(self):
@@ -401,7 +401,7 @@ class SignInIdentifierTests(TenantTestCase):
         self.assertContains(response, 'That login or password is incorrect')
 
 
-class LoginPhoneSyncTests(TenantTestCase):
+class LoginPhoneSyncTests(SchoolTestCase):
     """User.phone follows the teacher/guardian profile phone number."""
 
     def setUp(self):
@@ -453,7 +453,7 @@ class LoginPhoneSyncTests(TenantTestCase):
         self.assertIn('or your phone number 024 123 4567', handover.message)
 
 
-class LoginIdentifierMigrationTests(TenantTestCase):
+class LoginIdentifierMigrationTests(SchoolTestCase):
     """The data migrations that lowercase emails and backfill phones."""
 
     def _schema_editor(self):
@@ -511,7 +511,7 @@ class LoginIdentifierMigrationTests(TenantTestCase):
         self.assertIsNone(phones[twin_b.email])
 
 
-class AccountEmailTaskTests(TenantTestCase):
+class AccountEmailTaskTests(SchoolTestCase):
     """Account emails are logged, sent in the background, and retried sensibly."""
 
     def _queue(self, **kwargs):
@@ -676,7 +676,7 @@ class SenderDomainMismatchTests(TestCase):
             self.assertEqual(check_platform_email_sender(None), [])
 
 
-class SchoolEmailSenderWarningTests(TenantTestCase):
+class SchoolEmailSenderWarningTests(SchoolTestCase):
 
     def test_school_settings_warns_about_mismatched_sender(self):
         from core.models import SchoolSettings
@@ -705,7 +705,7 @@ def _set_school_sms(enabled):
     cache.clear()
 
 
-class PhoneResetCodeTests(TenantTestCase):
+class PhoneResetCodeTests(SchoolTestCase):
     """Reset codes work once, expire, and stop working after too many guesses."""
 
     def setUp(self):
@@ -755,7 +755,7 @@ class PhoneResetCodeTests(TenantTestCase):
         self.assertFalse(self.Code.can_issue(self.user))
 
 
-class PhoneResetViewTests(TenantTestCase):
+class PhoneResetViewTests(SchoolTestCase):
     """People without email can reset their password with a texted code."""
 
     CODE = '123456'
@@ -876,7 +876,7 @@ class PhoneResetViewTests(TenantTestCase):
         self.assertRedirects(response, reverse('accounts:phone_reset'), fetch_redirect_response=False)
 
 
-class HandoverSmsTests(TenantTestCase):
+class HandoverSmsTests(SchoolTestCase):
     """Admins can text an invite link or login details, without the log keeping the password."""
 
     def setUp(self):
@@ -946,7 +946,7 @@ class HandoverSmsTests(TenantTestCase):
         self.assertFalse(SMSMessage.objects.exists())
 
 
-class OptionalEmailTests(TenantTestCase):
+class OptionalEmailTests(SchoolTestCase):
     """Students can have accounts without an email and sign in with their admission number."""
 
     def _student(self, admission_number, user=None):
@@ -1015,7 +1015,7 @@ class OptionalEmailTests(TenantTestCase):
         self.assertContains(bad, 'Enter a valid email address')
 
 
-class UsersAccessTests(TenantTestCase):
+class UsersAccessTests(SchoolTestCase):
     """The Users & Access page shows who can sign in and hands out access in bulk."""
 
     def setUp(self):
@@ -1224,7 +1224,7 @@ class UsersAccessTests(TenantTestCase):
         self.assertTrue(self.admin.is_active)
 
 
-class SchoolIsolationTests(TenantTestCase):
+class SchoolIsolationTests(SchoolTestCase):
     """
     Complete isolation between schools: a school's users can't sign in at
     another school, and its sessions, cached data and login lockouts never
@@ -1363,7 +1363,7 @@ class SchoolIsolationTests(TenantTestCase):
         self.assertTrue(self._sign_in(self.there, 'ama@school.com', 'pass-there-123'))
 
 
-class SignInLockoutTests(TenantTestCase):
+class SignInLockoutTests(SchoolTestCase):
     """
     Too many wrong passwords lock that sign-in name on that device only -
     never everyone at the school - and an admin, or a new password, unlocks it.

@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.contrib.auth import get_user_model
 from django.contrib.messages import get_messages
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django_tenants.test.cases import TenantTestCase
+from core.testing import SchoolTestCase
 from django_tenants.test.client import TenantClient
 import pandas as pd
 
@@ -99,7 +99,7 @@ class CleanValueTests(TestCase):
         self.assertEqual(clean_value(45.67), '45.67')
 
 
-class BulkImportTestCase(TenantTestCase):
+class BulkImportTestCase(SchoolTestCase):
     """Base test case with common setup for bulk import tests."""
 
     @classmethod
@@ -863,6 +863,15 @@ class BulkExportViewTests(BulkImportTestCase):
         super().setup_tenant(tenant)
         tenant.education_system = 'basic'
 
+    # Its own shared school, as the others share one set up for both levels.
+    @classmethod
+    def get_test_schema_name(cls):
+        return 'fast_test_basic'
+
+    @classmethod
+    def get_test_tenant_domain(cls):
+        return 'basic.fast-test.com'
+
     def setUp(self):
         super().setUp()
         self.student = Student.objects.create(
@@ -1007,7 +1016,7 @@ class BulkExportViewTests(BulkImportTestCase):
 # PROMOTION TESTS (Static Bucket Model)
 # =============================================================================
 
-class PromotionTestCase(TenantTestCase):
+class PromotionTestCase(SchoolTestCase):
     """
     Base test case for promotion tests.
 
@@ -1923,7 +1932,7 @@ class StudentAdditionalFieldsTests(PromotionTestCase):
         self.assertIn(student2, list(response.context['students']))
 
 
-class AccountHandoverViewTests(TenantTestCase):
+class AccountHandoverViewTests(SchoolTestCase):
     """Student and guardian account flows always end in a hand-over the admin can use."""
 
     def setUp(self):

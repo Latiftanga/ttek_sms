@@ -2,14 +2,14 @@ from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
 from django.utils import timezone
-from django_tenants.test.cases import TenantTestCase
+from core.testing import SchoolTestCase
 
 from teachers.models import Teacher, TeacherInvitation, Promotion, Qualification
 
 User = get_user_model()
 
 
-class TeacherModelTests(TenantTestCase):
+class TeacherModelTests(SchoolTestCase):
     """Tests for the Teacher model."""
 
     def _create_teacher(self, **kwargs):
@@ -72,7 +72,7 @@ class TeacherModelTests(TenantTestCase):
         self.assertEqual(teacher.user, user)
 
 
-class TeacherInvitationModelTests(TenantTestCase):
+class TeacherInvitationModelTests(SchoolTestCase):
     """Tests for the TeacherInvitation model."""
 
     def setUp(self):
@@ -183,7 +183,7 @@ class TeacherInvitationModelTests(TenantTestCase):
         self.assertEqual(len(tokens), 50)
 
 
-class PromotionModelTests(TenantTestCase):
+class PromotionModelTests(SchoolTestCase):
     """Tests for the Promotion model."""
 
     def setUp(self):
@@ -218,7 +218,7 @@ class PromotionModelTests(TenantTestCase):
         self.assertEqual(latest.rank, Promotion.Rank.SUPERINTENDENT_I)
 
 
-class QualificationModelTests(TenantTestCase):
+class QualificationModelTests(SchoolTestCase):
     """Tests for the Qualification model."""
 
     def setUp(self):
@@ -250,7 +250,7 @@ class QualificationModelTests(TenantTestCase):
         self.assertEqual(qual.status, Qualification.Status.COMPLETED)
 
 
-class TeacherAccountHandoverViewTests(TenantTestCase):
+class TeacherAccountHandoverViewTests(SchoolTestCase):
     """
     Account flows must always give the admin a way to hand access over
     directly, whether or not email is used or delivered.

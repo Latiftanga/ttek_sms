@@ -5,7 +5,7 @@ from django.urls import reverse
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django_tenants.test.cases import TenantTestCase
+from core.testing import SchoolTestCase
 
 from core.models import (
     AcademicYear, Term, SchoolSettings,
@@ -63,7 +63,7 @@ class GenerateVerificationCodeTests(TestCase):
         self.assertEqual(len(codes), 50)
 
 
-class AcademicYearModelTests(TenantTestCase):
+class AcademicYearModelTests(SchoolTestCase):
     """Tests for the AcademicYear model."""
 
     def _create_year(self, **kwargs):
@@ -118,7 +118,7 @@ class AcademicYearModelTests(TenantTestCase):
         self.assertIsNone(current)
 
 
-class TermModelTests(TenantTestCase):
+class TermModelTests(SchoolTestCase):
     """Tests for the Term model."""
 
     def setUp(self):
@@ -246,7 +246,7 @@ class TermModelTests(TenantTestCase):
             self._create_term(school_days='0,8')
 
 
-class GetValidSchoolDaysTests(TenantTestCase):
+class GetValidSchoolDaysTests(SchoolTestCase):
     """Tests for core.utils.is_valid_school_day / get_valid_school_days,
     which resolve a per-term school_days override before falling back to
     the school-wide SchoolSettings default."""
@@ -346,7 +346,7 @@ class GetValidSchoolDaysTests(TenantTestCase):
         self.assertTrue(is_valid_school_day(monday, term=covering_term))
 
 
-class GetHolidayDatesWithCategoryTests(TenantTestCase):
+class GetHolidayDatesWithCategoryTests(SchoolTestCase):
     """Tests for core.utils.get_holiday_dates_with_category - the
     breakdown counterpart to get_valid_school_days used to show
     "Public Holidays: 5, Weather Closure: 3" on report cards."""
@@ -400,7 +400,7 @@ class GetHolidayDatesWithCategoryTests(TenantTestCase):
         self.assertEqual(breakdown, {date(2024, 9, 2): 'Public Holiday'})
 
 
-class SchoolSettingsModelTests(TenantTestCase):
+class SchoolSettingsModelTests(SchoolTestCase):
     """Tests for the SchoolSettings singleton model."""
 
     def test_load_creates_if_not_exists(self):
@@ -447,7 +447,7 @@ class SchoolSettingsModelTests(TenantTestCase):
         self.assertFalse(settings.allow_past_term_attendance)
 
 
-class DocumentVerificationModelTests(TenantTestCase):
+class DocumentVerificationModelTests(SchoolTestCase):
     """Tests for the DocumentVerification model."""
 
     def test_create_verification(self):
@@ -495,7 +495,7 @@ class DocumentVerificationModelTests(TenantTestCase):
         self.assertIn('Report Card', str(doc))
 
 
-class AcademicSettingsUpdateViewTests(TenantTestCase):
+class AcademicSettingsUpdateViewTests(SchoolTestCase):
     """Tests for the settings_update_academic view (Academic Calendar card)."""
 
     @classmethod
@@ -544,7 +544,7 @@ class AcademicSettingsUpdateViewTests(TenantTestCase):
         self.assertFalse(settings.allow_past_term_attendance)
 
 
-class TermFormSchoolDaysTests(TenantTestCase):
+class TermFormSchoolDaysTests(SchoolTestCase):
     """Tests for TermForm's custom school_days field/toggle."""
 
     def setUp(self):
@@ -600,7 +600,7 @@ class TermFormSchoolDaysTests(TenantTestCase):
         self.assertEqual(set(form.fields['school_days'].initial), {'1', '3', '5'})
 
 
-class WardDetailAttendanceStatsTests(TenantTestCase):
+class WardDetailAttendanceStatsTests(SchoolTestCase):
     """
     core.views.ward_detail's attendance_stats must use the same day-level,
     holiday-aware calculation (compute_term_attendance_stats) as the
@@ -719,7 +719,7 @@ class _FakeSMTP:
         return len(messages)
 
 
-class SchoolEmailSendingTests(TenantTestCase):
+class SchoolEmailSendingTests(SchoolTestCase):
     """
     Schools' email goes out through the platform by default, shown as coming
     from the school; a school's own account (e.g. Gmail) can't silently stop
@@ -925,7 +925,7 @@ class HtmxMessagesMiddlewareTests(TestCase):
         self.assertFalse(self._run(self._view()).has_header('HX-Trigger'))
 
 
-class FlashMessagesOnPageTests(TenantTestCase):
+class FlashMessagesOnPageTests(SchoolTestCase):
     """Full page loads show queued messages, escaped, unless the page already did."""
 
     def _render(self, body=''):

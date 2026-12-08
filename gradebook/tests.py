@@ -6,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.urls import reverse
 from django.db import models
-from django_tenants.test.cases import TenantTestCase
+from core.testing import SchoolTestCase
 from django_tenants.test.client import TenantClient
 
 from io import StringIO
@@ -33,7 +33,7 @@ from students.models import Student, Guardian, Enrollment
 User = get_user_model()
 
 
-class GradebookTenantTestCase(TenantTestCase):
+class GradebookTenantTestCase(SchoolTestCase):
     """Base test case for gradebook tests with tenant support."""
 
     @classmethod

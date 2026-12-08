@@ -14,7 +14,7 @@ from django.core.cache import cache
 from django.urls import reverse
 from django.utils import timezone
 from django.contrib.auth import get_user_model
-from django_tenants.test.cases import TenantTestCase
+from core.testing import SchoolTestCase
 from django_tenants.test.client import TenantClient
 
 from academics.models import (
@@ -35,7 +35,7 @@ User = get_user_model()
 # BASE TEST CASE
 # =============================================================================
 
-class AcademicsTestCase(TenantTestCase):
+class AcademicsTestCase(SchoolTestCase):
     """Base test case with common setup for academics tests."""
 
     @classmethod
