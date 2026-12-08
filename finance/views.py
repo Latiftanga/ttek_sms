@@ -23,6 +23,7 @@ from .models import (
     Scholarship, StudentScholarship, Invoice, InvoiceItem, Payment,
     BankReconciliation, BankStatementRow,
 )
+from . import rollover
 from .forms import (
     FeeStructureForm, ScholarshipForm, StudentScholarshipForm,
     InvoiceGenerateForm, PaymentForm, GatewayConfigForm,
@@ -172,6 +173,56 @@ def fee_structures(request):
     )
 
 
+def _rollover_years(request):
+    """The (from, to) academic years chosen on a copy page, defaulting to this year into next."""
+    source, target = rollover.default_years()
+    data = request.POST if request.method == 'POST' else request.GET
+    if data.get('from_year'):
+        source = AcademicYear.objects.filter(pk=data['from_year']).first()
+    if data.get('to_year'):
+        target = AcademicYear.objects.filter(pk=data['to_year']).first()
+    return source, target
+
+
+def _rollover_year_error(source, target):
+    if source is None or target is None:
+        return 'Choose the year to copy from and the year to copy into.'
+    if source == target:
+        return 'Choose two different years.'
+    return ''
+
+
+@admin_required
+def fee_structure_copy(request):
+    """Copy a year's fee structures into another year, amounts reviewed first."""
+    source, target = _rollover_years(request)
+    error = _rollover_year_error(source, target)
+
+    if request.method == 'POST' and not error:
+        amounts = {}
+        for fee_id in request.POST.getlist('copy'):
+            amount = rollover.parse_amount(request.POST.get(f'amount_{fee_id}', ''))
+            if fee_id.isdigit() and amount:
+                amounts[int(fee_id)] = amount
+        created = rollover.copy_fees(source, target, amounts)
+        messages.success(
+            request,
+            f'Copied {created} fee{"s" if created != 1 else ""} into {target}. '
+            f'Set due dates where you need them.',
+        )
+        response = redirect(f"{reverse('finance:fee_structures')}?year={target.pk}")
+        if request.htmx:
+            response = HttpResponse(status=204)
+            response['HX-Redirect'] = f"{reverse('finance:fee_structures')}?year={target.pk}"
+        return response
+
+    return render(request, 'finance/partials/fee_structure_copy.html', {
+        'source': source, 'target': target, 'error': error,
+        'rows': rollover.fees_to_copy(source, target) if not error else [],
+        'academic_years': AcademicYear.objects.order_by('-start_date'),
+    })
+
+
 @admin_required
 def fee_structure_create(request):
     """Create a new fee structure."""
@@ -272,6 +323,29 @@ def scholarships(request):
         'finance/partials/scholarships_content.html',
         context
     )
+
+
+@admin_required
+def scholarship_carry(request):
+    """Give students their scholarships again in another year, reviewed first."""
+    source, target = _rollover_years(request)
+    error = _rollover_year_error(source, target)
+
+    if request.method == 'POST' and not error:
+        award_ids = {int(pk) for pk in request.POST.getlist('carry') if pk.isdigit()}
+        carried = rollover.carry_scholarships(source, target, award_ids, request.user)
+        messages.success(request, f'Carried {carried} scholarship{"s" if carried != 1 else ""} into {target}.')
+        if request.htmx:
+            response = HttpResponse(status=204)
+            response['HX-Redirect'] = reverse('finance:scholarships')
+            return response
+        return redirect('finance:scholarships')
+
+    return render(request, 'finance/partials/scholarship_carry.html', {
+        'source': source, 'target': target, 'error': error,
+        'awards': rollover.scholarships_to_carry(source, target) if not error else [],
+        'academic_years': AcademicYear.objects.order_by('-start_date'),
+    })
 
 
 @admin_required

@@ -383,3 +383,90 @@ class PaymentModelTests(FinanceTestBase):
             status='PENDING',
         )
         self.assertIn(payment.receipt_number, str(payment))
+
+
+class NextYearRolloverTests(FinanceTestBase):
+    """Copying fees, and carrying scholarships, into next year - reviewed first."""
+
+    def setUp(self):
+        super().setUp()
+        from django.core.cache import cache
+        from django.urls import reverse
+        from django_tenants.test.client import TenantClient
+
+        from academics.models import Class
+
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.reverse = reverse
+        self.next = AcademicYear.objects.create(name='2025/2026', start_date=date(2025, 9, 1), end_date=date(2026, 7, 31))
+        self.next_term1 = Term.objects.create(
+            academic_year=self.next, name='First Term', term_number=1,
+            start_date=date(2025, 9, 8), end_date=date(2025, 12, 19),
+        )
+        self.b1 = Class.objects.create(level_type='basic', level_number=1, section='A', is_active=True)
+        self.client = TenantClient(self.tenant)
+        self.client.force_login(self.admin)
+
+    def _fee(self, **fields):
+        return FeeStructure.objects.create(academic_year=self.ay, amount=Decimal('500.00'), **fields)
+
+    def test_copy_fees_with_new_amounts_and_matching_terms(self):
+        tuition = self._fee(category='TUITION', class_assigned=self.b1, term=self.term, due_date=date(2024, 9, 30))
+        pta = self._fee(category='PTA', level_type='basic')
+
+        response = self.client.get(self.reverse('finance:fee_structure_copy'))
+        self.assertContains(response, '2024/2025')
+        self.assertContains(response, f'name="amount_{tuition.pk}"')
+
+        self.client.post(self.reverse('finance:fee_structure_copy'), {
+            'from_year': self.ay.pk, 'to_year': self.next.pk,
+            'copy': [tuition.pk], f'amount_{tuition.pk}': '550', f'amount_{pta.pk}': '100',
+        })
+
+        copied = FeeStructure.objects.get(academic_year=self.next)  # PTA wasn't ticked
+        self.assertEqual(
+            (copied.category, copied.class_assigned, copied.term, copied.amount, copied.due_date),
+            ('TUITION', self.b1, self.next_term1, Decimal('550.00'), None),
+        )
+
+    def test_fees_already_set_or_without_a_term_are_not_copied(self):
+        from finance import rollover
+
+        self._fee(category='TUITION', class_assigned=self.b1, term=self.term)
+        term3 = Term.objects.create(
+            academic_year=self.ay, name='Third Term', term_number=3,
+            start_date=date(2025, 4, 20), end_date=date(2025, 7, 25),
+        )
+        self._fee(category='TUITION', class_assigned=self.b1, term=term3)
+        FeeStructure.objects.create(
+            academic_year=self.next, category='TUITION', class_assigned=self.b1, term=self.next_term1, amount=Decimal('600'),
+        )
+
+        problems = sorted(row['problem'] for row in rollover.fees_to_copy(self.ay, self.next))
+
+        self.assertEqual(problems, ['2025/2026 has no term 3 yet', 'already set for 2025/2026'])
+
+    def test_carry_scholarships_for_students_still_at_school(self):
+        from finance.models import Scholarship, StudentScholarship
+
+        bursary = Scholarship.objects.create(name='Bursary', discount_type='PERCENTAGE', discount_value=50)
+        self.student.status = Student.Status.ACTIVE
+        self.student.save()
+        left = Student.objects.create(
+            first_name='Esi', last_name='Left', date_of_birth=date(2010, 1, 1), gender='F',
+            admission_number='STU-2', admission_date=date(2024, 9, 1), status=Student.Status.WITHDRAWN,
+        )
+        kept = StudentScholarship.objects.create(student=self.student, scholarship=bursary, academic_year=self.ay, reason='Needy')
+        dropped = StudentScholarship.objects.create(student=left, scholarship=bursary, academic_year=self.ay)
+
+        response = self.client.get(self.reverse('finance:scholarship_carry'))
+        self.assertContains(response, 'Kwame Mensah')
+        self.assertNotContains(response, 'Esi Left')
+
+        self.client.post(self.reverse('finance:scholarship_carry'), {
+            'from_year': self.ay.pk, 'to_year': self.next.pk, 'carry': [kept.pk, dropped.pk],
+        })
+
+        new = StudentScholarship.objects.get(academic_year=self.next)
+        self.assertEqual((new.student, new.reason, new.start_date), (self.student, 'Needy', self.next.start_date))

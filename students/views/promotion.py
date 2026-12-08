@@ -387,6 +387,35 @@ def _htmx_toast_or_redirect(request, message, toast_type='error'):
     return redirect('students:promotion')
 
 
+def _move_subjects(student, from_class, to_class, compulsory):
+    """
+    Move ``student``'s subjects from ``from_class`` to ``to_class``: the new
+    class's compulsory subjects (``compulsory``: its auto-enroll subjects),
+    plus the electives they were taking where the new class teaches the same
+    subject - so SHS electives don't have to be chosen again every year.
+    Returns the names of electives the new class doesn't teach.
+    """
+    electives = list(StudentSubjectEnrollment.objects.filter(
+        student=student, class_subject__class_assigned=from_class,
+        class_subject__auto_enroll=False, is_active=True,
+    ).select_related('class_subject__subject'))
+
+    _pause_subjects(student, from_class)
+    taught = {
+        cs.subject_id: cs
+        for cs in ClassSubject.objects.filter(class_assigned=to_class, auto_enroll=False)
+    }
+    carried = [taught[e.class_subject.subject_id] for e in electives if e.class_subject.subject_id in taught]
+    StudentSubjectEnrollment.enroll_student_in_class_subjects(
+        student, to_class, class_subjects=list(compulsory) + carried,
+    )
+    compulsory_ids = {cs.subject_id for cs in compulsory}
+    return [
+        e.class_subject.subject.name for e in electives
+        if e.class_subject.subject_id not in taught and e.class_subject.subject_id not in compulsory_ids
+    ]
+
+
 def _pause_subjects(student, class_obj):
     """Switch off ``student``'s subjects in ``class_obj`` as they move out of it."""
     StudentSubjectEnrollment.objects.filter(
@@ -525,6 +554,13 @@ def promotion_process(request):
     # same for every student promoted/repeated into it.
     class_subjects_cache = {}
 
+    # Electives a student took that their new class doesn't teach.
+    missing_electives = []
+
+    def _note_missing(student, names):
+        if names:
+            missing_electives.append(f'{student.full_name}: {", ".join(names)}')
+
     def _class_subjects(target):
         if target.pk not in class_subjects_cache:
             class_subjects_cache[target.pk] = list(
@@ -603,10 +639,9 @@ def promotion_process(request):
                         # Repeating in the same class keeps every subject,
                         # electives included; a different class gets its own.
                         if repeat_class.pk != class_obj.pk:
-                            _pause_subjects(student, class_obj)
-                            StudentSubjectEnrollment.enroll_student_in_class_subjects(
-                                student, repeat_class, class_subjects=_class_subjects(repeat_class)
-                            )
+                            _note_missing(student, _move_subjects(
+                                student, class_obj, repeat_class, _class_subjects(repeat_class),
+                            ))
 
                         repeated_count += 1
                         continue
@@ -648,11 +683,11 @@ def promotion_process(request):
                         student.current_class = target_class
                         student.save(update_fields=['current_class', 'updated_at'])
 
-                        # Deactivate old subject enrollments, enroll in target class subjects
-                        _pause_subjects(student, class_obj)
-                        StudentSubjectEnrollment.enroll_student_in_class_subjects(
-                            student, target_class, class_subjects=_class_subjects(target_class)
-                        )
+                        # Old class's subjects off; the new class's compulsory
+                        # subjects on, and the electives they were taking.
+                        _note_missing(student, _move_subjects(
+                            student, class_obj, target_class, _class_subjects(target_class),
+                        ))
 
                         promoted_count += 1
             except IntegrityError:
@@ -686,6 +721,8 @@ def promotion_process(request):
     toast_type = 'warning' if errors else 'success'
     if errors:
         summary += f' {len(errors)} not processed - see the list on the page.'
+    if missing_electives:
+        summary += f' {len(missing_electives)} need a replacement elective - see the list on the page.'
 
     if request.htmx:
         revert_button = ''
@@ -702,6 +739,12 @@ def promotion_process(request):
                 f'</button></div>'
             )
         done = escape(f'{class_obj.name}: ' + ', '.join(parts) + '.') if parts else ''
+        if missing_electives:
+            done += (
+                '<p class="font-semibold mt-1">Electives their new class doesn\'t teach - choose a '
+                'replacement on each student\'s Subjects:</p><ul class="list-disc ml-5 text-sm">'
+                + ''.join(f'<li>{escape(line)}</li>' for line in missing_electives) + '</ul>'
+            )
         if errors:
             # Some students weren't processed: say so plainly and list them all.
             problems = ''.join(f'<li>{escape(error)}</li>' for error in errors)
@@ -718,7 +761,7 @@ def promotion_process(request):
             response = HttpResponse(
                 f'<div class="alert alert-success shadow-sm">'
                 f'<i class="fa-solid fa-circle-check"></i>'
-                f'<div><span>{done}</span>{revert_button}</div></div>'
+                f'<div><div>{done}</div>{revert_button}</div></div>'
             )
         response['HX-Trigger'] = json.dumps({
             'showToast': {'message': summary, 'type': toast_type}

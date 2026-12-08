@@ -1,0 +1,68 @@
+<h3 class="text-lg font-bold mb-1">Copy fees from another year</h3>
+<p class="text-sm text-base-content/60 mb-4">
+    Check the amounts before copying - fees usually change from year to year. Due dates are left blank.
+</p>
+
+<form hx-post="{% url 'finance:fee_structure_copy' %}" x-data="{ percent: '' }">
+    {% csrf_token %}
+    {% url 'finance:fee_structure_copy' as reload_url %}
+    {% include "finance/partials/_rollover_years.html" with reload_url=reload_url target_id="fee-copy-modal-content" %}
+
+    {% if not error %}
+    {% if rows %}
+    <div class="flex flex-wrap items-end gap-2 mb-3">
+        <label class="form-control">
+            <span class="label-text text-xs mb-1">Change all amounts by (%)</span>
+            <input type="number" step="0.1" x-model="percent" placeholder="e.g. 10" class="input input-sm input-bordered w-32">
+        </label>
+        <button type="button" class="btn btn-sm"
+                @click="$root.querySelectorAll('input[data-original]').forEach(i => { const p = parseFloat(percent) || 0; i.value = (parseFloat(i.dataset.original) * (1 + p / 100)).toFixed(2); })">
+            Apply
+        </button>
+    </div>
+
+    <div class="overflow-x-auto max-h-96 border border-base-200 rounded-lg">
+        <table class="table table-sm">
+            <thead>
+                <tr><th></th><th>Fee</th><th>For</th><th>Term</th><th class="text-right">Amount (GHS)</th></tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                <tr class="{% if row.problem %}opacity-60{% endif %}">
+                    <td>
+                        {% if not row.problem %}
+                        <input type="checkbox" name="copy" value="{{ row.fee.pk }}" class="checkbox checkbox-sm" checked>
+                        {% endif %}
+                    </td>
+                    <td>{{ row.fee.get_category_display }}{% if not row.fee.is_mandatory %} <span class="badge badge-ghost badge-xs">Optional</span>{% endif %}</td>
+                    <td class="text-sm">
+                        {% if row.fee.class_assigned %}{{ row.fee.class_assigned.name }}{% elif row.fee.level_type %}{{ row.fee.get_level_type_display }}{% else %}All classes{% endif %}
+                        {% if row.fee.programme %}<span class="text-base-content/60">· {{ row.fee.programme.name }}</span>{% endif %}
+                        {% if not row.fee.applies_to_day %}<span class="text-base-content/60">· Boarding</span>{% elif not row.fee.applies_to_boarding %}<span class="text-base-content/60">· Day</span>{% endif %}
+                    </td>
+                    <td class="text-sm">{% if row.fee.term %}{{ row.term.name|default:row.fee.term.name }}{% else %}Full year{% endif %}</td>
+                    <td class="text-right">
+                        {% if row.problem %}
+                        <span class="text-xs">Not copied: {{ row.problem }}</span>
+                        {% else %}
+                        <input type="number" name="amount_{{ row.fee.pk }}" value="{{ row.fee.amount }}" data-original="{{ row.fee.amount }}"
+                               step="0.01" min="0.01" class="input input-sm input-bordered w-28 text-right">
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="text-sm text-base-content/60 py-6 text-center">{{ source }} has no active fees to copy.</p>
+    {% endif %}
+    {% endif %}
+
+    <div class="modal-action">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('dialog').close()">Cancel</button>
+        {% if rows and not error %}
+        <button type="submit" class="btn btn-primary btn-sm">Copy ticked fees into {{ target }}</button>
+        {% endif %}
+    </div>
+</form>

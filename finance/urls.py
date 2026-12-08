@@ -10,12 +10,14 @@ urlpatterns = [
     # Fee Structures
     path('fee-structures/', views.fee_structures, name='fee_structures'),
     path('fee-structures/create/', views.fee_structure_create, name='fee_structure_create'),
+    path('fee-structures/copy/', views.fee_structure_copy, name='fee_structure_copy'),
     path('fee-structures/<int:pk>/edit/', views.fee_structure_edit, name='fee_structure_edit'),
     path('fee-structures/<int:pk>/delete/', views.fee_structure_delete, name='fee_structure_delete'),
 
     # Scholarships
     path('scholarships/', views.scholarships, name='scholarships'),
     path('scholarships/create/', views.scholarship_create, name='scholarship_create'),
+    path('scholarships/carry/', views.scholarship_carry, name='scholarship_carry'),
     path('scholarships/<int:pk>/edit/', views.scholarship_edit, name='scholarship_edit'),
     path('scholarships/<int:pk>/delete/', views.scholarship_delete, name='scholarship_delete'),
     path('scholarships/<int:pk>/assign/', views.scholarship_assign, name='scholarship_assign'),

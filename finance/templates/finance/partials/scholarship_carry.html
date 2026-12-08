@@ -1,0 +1,40 @@
+<h3 class="text-lg font-bold mb-1">Carry scholarships into next year</h3>
+<p class="text-sm text-base-content/60 mb-4">
+    Untick anyone whose scholarship shouldn't continue. Students who have left the school, and anyone who
+    already has the scholarship in the new year, aren't listed.
+</p>
+
+<form hx-post="{% url 'finance:scholarship_carry' %}">
+    {% csrf_token %}
+    {% url 'finance:scholarship_carry' as reload_url %}
+    {% include "finance/partials/_rollover_years.html" with reload_url=reload_url target_id="scholarship-carry-modal-content" %}
+
+    {% if not error %}
+    {% if awards %}
+    <div class="overflow-x-auto max-h-96 border border-base-200 rounded-lg">
+        <table class="table table-sm">
+            <thead><tr><th></th><th>Student</th><th>Class now</th><th>Scholarship</th></tr></thead>
+            <tbody>
+                {% for award in awards %}
+                <tr>
+                    <td><input type="checkbox" name="carry" value="{{ award.pk }}" class="checkbox checkbox-sm" checked></td>
+                    <td>{{ award.student.full_name }}</td>
+                    <td class="text-sm">{{ award.student.current_class.name|default:"-" }}</td>
+                    <td class="text-sm">{{ award.scholarship }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="text-sm text-base-content/60 py-6 text-center">No scholarships from {{ source }} left to carry into {{ target }}.</p>
+    {% endif %}
+    {% endif %}
+
+    <div class="modal-action">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('dialog').close()">Cancel</button>
+        {% if awards and not error %}
+        <button type="submit" class="btn btn-primary btn-sm">Carry ticked into {{ target }}</button>
+        {% endif %}
+    </div>
+</form>

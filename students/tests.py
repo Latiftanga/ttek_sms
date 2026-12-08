@@ -2257,6 +2257,28 @@ class PromotionReviewFixTests(PromotionTestCase):
         self.assertTrue(self._active(student, maths))
         self.assertFalse(self._active(student, french))
 
+    def test_electives_carry_into_the_new_class(self):
+        from academics.models import Subject
+
+        maths, physics, french = self._subjects(self.class_b1, 'Maths', 'Physics', 'French')
+        ClassSubject.objects.filter(pk__in=[physics.pk, french.pk]).update(auto_enroll=False)
+        b2_maths, b2_physics = self._subjects(self.class_b2, 'Maths', 'Physics')
+        ClassSubject.objects.filter(pk=b2_physics.pk).update(auto_enroll=False)
+        b2_chemistry = ClassSubject.objects.create(
+            class_assigned=self.class_b2, subject=Subject.objects.create(name='Chemistry', short_name='Chem'),
+            teacher=self.teacher, auto_enroll=False,
+        )
+        student, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        for cs in (maths, physics, french):
+            StudentSubjectEnrollment.objects.create(student=student, class_subject=cs)
+
+        response = self._process(**{f'action_{student.pk}': 'promote'})
+
+        self.assertTrue(self._active(student, b2_maths))
+        self.assertTrue(self._active(student, b2_physics))  # elective carried
+        self.assertFalse(StudentSubjectEnrollment.objects.filter(student=student, class_subject=b2_chemistry).exists())
+        self.assertContains(response, 'Ama Test: French')  # not taught in B2: choose a replacement
+
     def test_problems_are_shown_as_a_warning_listing_each_student(self):
         ok, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
         bad, _ = self.create_student_with_enrollment('Kofi', 'STU-002', self.class_b1)
