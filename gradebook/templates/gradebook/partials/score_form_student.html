@@ -166,7 +166,7 @@
                                        value="{{ scores_dict|get_item:assignment.pk|default:'' }}"
                                        {% if editing_allowed %}
                                        hx-post="{% url 'gradebook:score_save' %}"
-                                       hx-trigger="change delay:150ms"
+                                       hx-trigger="change delay:150ms, blur[this.classList.contains('not-saved')]"
                                        hx-vals='{"student_id": "{{ student.pk }}", "assignment_id": "{{ assignment.pk }}"}'
                                        hx-include="this"
                                        hx-swap="none"
@@ -183,7 +183,7 @@
                                    placeholder="Feedback (optional)"
                                    value="{{ feedback_dict|get_item:assignment.pk|default:'' }}"
                                    hx-post="{% url 'gradebook:score_feedback_save' %}"
-                                   hx-trigger="change delay:300ms"
+                                   hx-trigger="change delay:300ms, blur[this.classList.contains('not-saved')]"
                                    hx-vals='{"student_id": "{{ student.pk }}", "assignment_id": "{{ assignment.pk }}"}'
                                    hx-include="this"
                                    hx-swap="none">

@@ -180,8 +180,15 @@ def calculate_category_scores(
         - class_score: Decimal total for CLASS_SCORE type categories
         - exam_score: Decimal total for EXAM type categories
         - total_score: Decimal total across all categories
+
+    A student with no marked score at all in the subject (it has no
+    assessments yet, or none were marked for them) gets no total - None for
+    every figure - rather than 0%: a fake zero would fail them in the subject
+    and drag down their average, position, aggregate and promotion. Such
+    subjects are left out of all of those and listed as missing scores.
     """
     category_scores_json = {}
+    any_marked = False
     total = Decimal('0.0')
     class_score_total = Decimal('0.0')
     exam_score_total = Decimal('0.0')
@@ -201,6 +208,7 @@ def calculate_category_scores(
             if score and score.points is not None:
                 earned += Decimal(str(score.points))
                 possible += Decimal(str(assignment.points_possible))
+                any_marked = True
 
         if possible > 0:
             percentage = (earned / possible) * 100
@@ -227,6 +235,9 @@ def calculate_category_scores(
             class_score_total += category_total
         elif category.category_type == 'EXAM':
             exam_score_total += category_total
+
+    if not any_marked:
+        return {'category_scores_json': {}, 'class_score': None, 'exam_score': None, 'total_score': None}
 
     return {
         'category_scores_json': category_scores_json,

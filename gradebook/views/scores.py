@@ -13,6 +13,7 @@ from .base import (
     teacher_or_admin_required, htmx_render, is_school_admin,
     can_edit_scores, get_client_ip, admin_required, ratelimit
 )
+from ..staleness import mark_subject_changed
 from ..models import (
     AssessmentCategory, Assignment, Score, ScoreAuditLog
 )
@@ -306,12 +307,14 @@ def score_entry_student(request, class_id, subject_id, student_id):
 
 @login_required
 @teacher_or_admin_required
-@ratelimit(key='user', rate='200/h')
+@ratelimit(key='user', rate='5000/h')
 def score_save(request):
     """
     Save scores via HTMX with audit logging and detailed validation feedback.
 
-    Rate limited to 200 requests/hour per user.
+    Every score box is its own save, so a teacher marking one test for a few
+    classes makes hundreds in an evening: the limit (5000/hour per user)
+    only stops runaway scripts, not marking.
 
     Returns detailed error information via HX-Trigger header so the frontend
     can display helpful feedback to teachers about validation issues.
@@ -884,12 +887,19 @@ def assignment_edit(request, pk):
                 return _inline_message(over)
 
         renamed = category.pk != assignment.assessment_category_id or day != assignment.date
+        totals_change = (
+            category.pk != assignment.assessment_category_id or points != assignment.points_possible
+        )
         assignment.assessment_category = category
         assignment.date = day
         assignment.points_possible = points
         if renamed:
             assignment.name = _assessment_name(category, subject, term, day, exclude=assignment)
         assignment.save()
+        if totals_change:
+            # Every class taking the subject shares this test: their
+            # totals change on their next calculation.
+            mark_subject_changed(subject, term)
 
     return _inline_message(f'Updated {assignment.name}', 'success', subject)
 
@@ -921,6 +931,8 @@ def assignment_delete(request, pk):
             "Assessment '%s' deleted by %s with %s scores.", assignment.name, request.user, score_count,
         )
 
-    name = assignment.name
+    name, term = assignment.name, assignment.term
     assignment.delete()
+    if score_count:
+        mark_subject_changed(subject, term)
     return _inline_message(f'Deleted {name}', 'success', subject)

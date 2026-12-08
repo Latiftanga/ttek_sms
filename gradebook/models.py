@@ -178,9 +178,8 @@ class GradingSystem(models.Model):
         # Check minimum average
         if term_report.average is None or term_report.average < self.min_average_for_promotion:
             is_eligible = False
-            reasons.append(
-                f"Average ({term_report.average:.1f}%) below required {self.min_average_for_promotion}%"
-            )
+            average = f'{term_report.average:.1f}%' if term_report.average is not None else 'none'
+            reasons.append(f"Average ({average}) below required {self.min_average_for_promotion}%")
 
         # Check minimum subjects passed
         if self.min_subjects_to_pass > 0:
@@ -896,6 +895,8 @@ class SubjectTermGrade(models.Model):
         from .utils import determine_grade_from_scales
 
         if self.total_score is None:
+            self.grade = ''
+            self.grade_remark = ''
             self.is_passing = False
             return
 
@@ -1406,3 +1407,27 @@ class ReportDistributionLog(models.Model):
             models.Index(fields=['email_status']),
             models.Index(fields=['sms_status']),
         ]
+
+
+class ClassTermCalculation(models.Model):
+    """
+    When a class's scores for a term last changed, and when its grades were
+    last calculated - so report cards that are out of date say so (see
+    gradebook.staleness). Saving a score updates that subject's total at
+    once, but averages and positions only on "Calculate".
+    """
+    class_assigned = models.ForeignKey('academics.Class', on_delete=models.CASCADE, related_name='+')
+    term = models.ForeignKey(Term, on_delete=models.CASCADE, related_name='+')
+    changed_at = models.DateTimeField(null=True, blank=True)
+    calculated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = 'class_term_calculation'
+        constraints = [
+            models.UniqueConstraint(fields=['class_assigned', 'term'], name='unique_class_term_calculation'),
+        ]
+
+    @property
+    def is_stale(self):
+        """Changed since the last calculation (or never calculated)."""
+        return bool(self.changed_at) and (self.calculated_at is None or self.changed_at > self.calculated_at)

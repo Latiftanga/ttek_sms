@@ -50,6 +50,15 @@
 </div>
 
 {% if selected_class %}
+{% if needs_recalculation %}
+<div role="alert" class="alert alert-warning mb-4">
+    <i class="fa-solid fa-triangle-exclamation"></i>
+    <div>
+        <div class="font-bold">These report cards are out of date</div>
+        <div class="text-sm">Scores or tests changed since grades were last calculated, so averages and positions may not match the subject marks.{% if not grades_locked %} Click <strong>Recalculate Grades</strong> before printing or sending.{% endif %}</div>
+    </div>
+</div>
+{% endif %}
 <!-- Action Buttons (only for active students) -->
 {% if status_filter == 'active' %}
 <div class="flex flex-wrap gap-2 mb-6">

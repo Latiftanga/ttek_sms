@@ -186,7 +186,11 @@ def recalculate_subject_grade(student, subject, term):
 
             # Use consolidated grade lookup utility (with cached grade scales)
             grade.is_passing = False
-            if grading_system and grade.total_score is not None:
+            if grade.total_score is None:
+                grade.grade = ''
+                grade.grade_remark = ''
+                grade.position = None
+            elif grading_system:
                 grade_scales = get_grade_scales_cached(grading_system)
                 grade_info = determine_grade_from_scales(grade.total_score, grade_scales)
                 grade.grade = grade_info['grade']
@@ -287,6 +291,7 @@ def score_saved(sender, instance, created, **kwargs):
         subject=assignment.subject,
         term=assignment.term
     )
+    _mark_student_class_changed(student, assignment.term)
 
 
 @receiver(post_delete, sender=Score)
@@ -307,6 +312,37 @@ def score_deleted(sender, instance, **kwargs):
         subject=assignment.subject,
         term=assignment.term
     )
+    _mark_student_class_changed(student, assignment.term)
+
+
+def _mark_student_class_changed(student, term):
+    """The class ``student`` was in that term now has out-of-date reports."""
+    from .staleness import mark_changed
+    from .term_scope import scope_for_term
+
+    try:
+        scope = scope_for_term(term)
+        class_obj = scope.class_of(student) if scope else student.current_class
+        if class_obj is not None:
+            mark_changed([class_obj.pk], term)
+    except Exception as e:  # never block saving a score over this
+        logger.error(f"Could not mark reports out of date: {e}")
+
+
+@receiver(post_save, sender=AssessmentCategory)
+@receiver(post_delete, sender=AssessmentCategory)
+@receiver(post_save, sender=GradeScale)
+@receiver(post_delete, sender=GradeScale)
+def mark_reports_out_of_date(sender, instance, **kwargs):
+    """Weights or grade boundaries changed: every unlocked term's grades would differ."""
+    if kwargs.get('raw'):
+        return
+    from .staleness import mark_all_changed
+
+    try:
+        mark_all_changed()
+    except Exception as e:
+        logger.error(f"Could not mark reports out of date: {e}")
 
 
 # ============ Cache Invalidation Signals ============

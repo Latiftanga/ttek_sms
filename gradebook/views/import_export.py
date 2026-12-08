@@ -19,6 +19,7 @@ from django.db import transaction
 from .base import (
     teacher_or_admin_required, admin_required, can_edit_scores, get_client_ip
 )
+from ..staleness import mark_changed
 from ..models import (
     Assignment, Score, ScoreAuditLog, SubjectTermGrade, TermReport
 )
@@ -474,6 +475,9 @@ def score_import_confirm(request, class_id, subject_id):
                 student=student_obj,
                 term=current_term
             )
+
+    if affected_combos:
+        mark_changed([class_obj.pk], current_term)
 
     # Clear cached import data
     cache_key = request.session.pop('score_import_cache_key', '')

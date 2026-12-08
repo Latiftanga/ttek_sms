@@ -11,6 +11,7 @@ from django.http import HttpResponse
 from django.db import IntegrityError, transaction
 
 from .base import admin_required, htmx_render, is_school_admin, teacher_or_admin_required
+from ..staleness import mark_calculated
 from ..models import (
     GradingSystem, AssessmentCategory, Assignment,
     Score, SubjectTermGrade, TermReport,
@@ -185,7 +186,13 @@ def _calculate_subject_grades(data, current_term, grading_system, grade_scales):
             grade.total_score = calc_result['total_score']
 
             grade.is_passing = False
-            if grading_system and grade.total_score is not None:
+            if grade.total_score is None:
+                # Nothing marked yet: no grade, and not ranked (Phase 3
+                # only ranks graded subjects, so clear any old position).
+                grade.grade = ''
+                grade.grade_remark = ''
+                grade.position = None
+            elif grading_system:
                 grade_info = determine_grade_from_scales(grade.total_score, grade_scales)
                 grade.grade = grade_info['grade']
                 grade.grade_remark = grade_info['grade_remark']
@@ -195,7 +202,8 @@ def _calculate_subject_grades(data, current_term, grading_system, grade_scales):
 
     SubjectTermGrade.objects.bulk_update(
         grades_to_update,
-        ['class_score', 'exam_score', 'total_score', 'category_scores', 'grade', 'grade_remark', 'is_passing'],
+        ['class_score', 'exam_score', 'total_score', 'category_scores', 'grade', 'grade_remark',
+         'is_passing', 'position'],
         batch_size=config.BULK_UPDATE_BATCH_SIZE
     )
 
@@ -353,6 +361,7 @@ def _calculate_term_reports(
             report.core_subjects_total = len(core_grades)
             report.core_subjects_passed = len([g for g in core_grades if g.is_passing])
 
+            report.aggregate = None  # set below if any graded subject has points
             if grading_system:
                 grade_points = []
                 for g in student_grades:
@@ -367,7 +376,14 @@ def _calculate_term_reports(
                     report.aggregate = sum(best_n)
 
         else:
+            # Nothing marked in any subject yet: clear last calculation's
+            # figures (they'd still print), and leave the student unranked.
             core_grades = []
+            report.total_marks = Decimal('0')
+            report.average = Decimal('0')
+            report.subjects_taken = report.subjects_passed = report.subjects_failed = 0
+            report.credits_count = report.core_subjects_total = report.core_subjects_passed = 0
+            report.aggregate = None
 
         att = attendance_by_student.get(student.id)
         if att and att['total_school_days'] > 0:
@@ -389,7 +405,10 @@ def _calculate_term_reports(
             report.total_school_days = None
             report.holiday_breakdown = None
 
-        if is_final_term and grading_system:
+        if is_final_term and grading_system and not report.subjects_taken:
+            report.promoted = None
+            report.promotion_remarks = 'No marked subjects yet'
+        elif is_final_term and grading_system:
             is_eligible, reasons = grading_system.check_promotion_eligibility(
                 report, core_grades=core_grades
             )
@@ -601,6 +620,8 @@ def calculate_class_grades(request, class_id):
 
             # Detect missing scores
             missing_scores = _detect_missing_scores(data, students_with_subjects)
+
+            mark_calculated(class_obj, current_term)
 
             logger.info(
                 f'Calculated grades for {class_obj.name}: '

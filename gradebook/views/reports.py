@@ -18,6 +18,7 @@ from .base import (
     htmx_render, is_school_admin, teacher_or_admin_required, toast_redirect
 )
 from core.utils import admin_required
+from ..staleness import needs_recalculation
 from ..models import (
     GradingSystem, AssessmentCategory,
     SubjectTermGrade, TermReport,
@@ -247,6 +248,9 @@ def report_cards(request):
         'status_choices': Student.Status.choices if is_admin else [],
         'status_filter': status_filter,
         'grades_locked': current_term.grades_locked if current_term else False,
+        'needs_recalculation': bool(
+            class_obj and current_term and needs_recalculation(class_obj, current_term)
+        ),
         # Navigation
         'breadcrumbs': [
             {'label': 'Home', 'url': '/', 'icon': 'fa-solid fa-home'},

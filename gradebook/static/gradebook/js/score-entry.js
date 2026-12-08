@@ -58,7 +58,7 @@ window.ScoreEntry = (function() {
 
             var value = input.value.trim();
 
-            if (value === (input.dataset.originalValue || '')) {
+            if (value === (input.dataset.originalValue || '') && !input.classList.contains('not-saved')) {
                 e.preventDefault();
                 return;
             }
@@ -138,9 +138,27 @@ window.ScoreEntry = (function() {
                     clearInputError(input);
                 }
             } else if (!e.detail.successful) {
-                // Network/server error — base.html shows retry toast
-                input.classList.add('input-error');
-                setTimeout(function() { input.classList.remove('input-error'); }, 2000);
+                // Not saved (server error, too many saves, connection dropped):
+                // keep the box marked until it saves - the typed number is
+                // still showing, and must not look saved. originalValue is
+                // left as it was, so leaving the box again retries.
+                var status = xhr ? xhr.status : 0;
+                var message = status === 429 ? 'Not saved: too many saves' : 'Not saved';
+                var hint = status === 429
+                    ? 'Wait a minute, then click the box and click away to save it again'
+                    : 'Click the box and click away to try again';
+                input.classList.add('not-saved');
+                markInputError(input, message, hint);
+                callbacks.showErrorTooltip(input, message, hint);
+            }
+            if (e.detail.successful) input.classList.remove('not-saved');
+        });
+
+        // Don't let a teacher leave with scores that didn't save.
+        window.addEventListener('beforeunload', function(e) {
+            if (document.querySelector('.score-input.not-saved, .score-input-mobile.not-saved')) {
+                e.preventDefault();
+                e.returnValue = '';
             }
         });
 

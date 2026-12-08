@@ -14,6 +14,7 @@ from io import StringIO
 from django.core.management import call_command
 
 from .models import (
+    ClassTermCalculation,
     GradingSystem, GradeScale, AssessmentCategory,
     Assignment, Score, SubjectTermGrade, TermReport, RemarkTemplate
 )
@@ -899,7 +900,8 @@ class CategoryScoreFormulasAgreeTests(GradebookTenantTestCase):
             assignments_by_subject_category=assignments_by_subject_category,
             scores_lookup=scores_lookup,
         )
-        ranking_score = ranking_result['category_scores_json'][str(self.category.pk)]['score']
+        entry = ranking_result['category_scores_json'].get(str(self.category.pk))
+        ranking_score = entry['score'] if entry else None
 
         display_map = compute_report_category_scores(self.student, self.term, categories)
         display_score = display_map.get(self.subject.id, {}).get(self.category.pk)
@@ -925,14 +927,10 @@ class CategoryScoreFormulasAgreeTests(GradebookTenantTestCase):
         self.assertAlmostEqual(ranking, display, places=2)
 
     def test_nothing_graded_yet(self):
-        """Nothing scored - both report no contribution. calculate_category_scores
-        represents this as 0.0 (it always emits an entry per category with
-        assignments defined), compute_report_category_scores as None (it
-        only has data for categories with an actual Score row) - these
-        differ in form but are equivalent for summation purposes, since
-        neither contributes anything to a total."""
+        """Nothing scored: neither has a figure - the subject has no total
+        (not a fake 0%) until something is marked."""
         ranking, display = self._scores([10, 10], {})
-        self.assertEqual(ranking, 0.0)
+        self.assertIsNone(ranking)
         self.assertIsNone(display)
 
 
@@ -2657,3 +2655,115 @@ class ScoreAuditRetentionTests(GradebookTenantTestCase):
 
         self.assertTrue(ScoreAuditLog.objects.filter(pk=recent.pk).exists())
         self.assertFalse(ScoreAuditLog.objects.filter(pk=old.pk).exists())
+
+
+class GradebookReviewFixTests(PastTermTestCase):
+    """
+    From the gradebook review: a subject with nothing marked gets no grade
+    (not 0% and an F), and report cards say when they're out of date.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.system = GradingSystem.objects.create(name='Basic', level='BASIC', is_active=True)
+        for label, low, high, points, passing in (('1', 80, 100, 1, True), ('9', 0, 79.99, 9, False)):
+            GradeScale.objects.create(
+                grading_system=self.system, grade_label=label, min_percentage=Decimal(str(low)),
+                max_percentage=Decimal(str(high)), aggregate_points=points, is_pass=passing,
+            )
+        self.exam = AssessmentCategory.objects.get(short_name='EX')
+        self.maths_exam = Assignment.objects.create(
+            assessment_category=self.exam, subject=self.maths, term=self.term,
+            name='Exam', points_possible=100, date=date(2025, 11, 1),
+        )
+        # English is taught in B4, but nothing has been marked yet.
+        self.english = Subject.objects.create(name='English', short_name='ENG')
+        cs = ClassSubject.objects.create(class_assigned=self.b4, subject=self.english)
+        StudentSubjectEnrollment.objects.update_or_create(
+            student=self.esi, class_subject=cs, defaults={'is_active': True},
+        )
+        Assignment.objects.create(
+            assessment_category=self.exam, subject=self.english, term=self.term,
+            name='Exam', points_possible=100, date=date(2025, 11, 2),
+        )
+        self._login(self.admin)
+
+    def _calculate(self):
+        response = self.client.post(reverse('gradebook:calculate_class', args=[self.b4.pk]), HTTP_HX_REQUEST='true')
+        self.assertEqual(response.status_code, 204, response.content[:300])
+
+    def _save(self, points='85'):
+        response = self.client.post(reverse('gradebook:score_save'), {
+            'student_id': self.esi.pk, 'assignment_id': self.maths_exam.pk, 'points': points,
+        }, HTTP_HX_REQUEST='true')
+        self.assertNotIn('scoreError', response.get('HX-Trigger', ''))
+
+    def _out_of_date(self):
+        response = self.client.get(reverse('gradebook:reports') + f'?class={self.b4.pk}')
+        self.assertEqual(response.status_code, 200)
+        return response.context['needs_recalculation']
+
+    def test_unmarked_subject_gets_no_grade_and_is_left_out(self):
+        self._save('85')
+        self._calculate()
+
+        english = SubjectTermGrade.objects.get(student=self.esi, subject=self.english, term=self.term)
+        self.assertIsNone(english.total_score)
+        self.assertEqual(english.grade, '')
+        self.assertIsNone(english.position)
+        report = TermReport.objects.get(student=self.esi, term=self.term)
+        self.assertEqual(report.subjects_taken, 1)
+        self.assertEqual(report.subjects_failed, 0)
+        self.assertEqual(report.average, Decimal('85.00'))
+
+    def test_clearing_the_only_score_clears_grade_and_report(self):
+        self._save('85')
+        self._calculate()
+        self._save('')
+        maths = SubjectTermGrade.objects.get(student=self.esi, subject=self.maths, term=self.term)
+        self.assertIsNone(maths.total_score)
+        self.assertEqual(maths.grade, '')
+
+        self._calculate()
+        report = TermReport.objects.get(student=self.esi, term=self.term)
+        self.assertEqual(report.subjects_taken, 0)
+        self.assertEqual(report.average, Decimal('0'))
+        self.assertIsNone(report.position)
+        self.assertIsNone(report.aggregate)
+
+    def test_reports_say_when_out_of_date(self):
+        self.assertFalse(self._out_of_date())  # nothing calculated or changed yet
+        self._save('85')
+        self._calculate()
+        self.assertFalse(self._out_of_date())
+
+        self._save('60')
+        self.assertTrue(self._out_of_date())
+        response = self.client.get(reverse('gradebook:reports') + f'?class={self.b4.pk}')
+        self.assertContains(response, 'These report cards are out of date')
+
+        self._calculate()
+        self.assertFalse(self._out_of_date())
+
+    def test_changing_a_tests_marks_or_a_grade_scale_marks_reports_out_of_date(self):
+        self._save('85')
+        self._calculate()
+        self.client.post(reverse('gradebook:assignment_edit', args=[self.maths_exam.pk]), {'points_possible': '90'})
+        self.maths_exam.refresh_from_db()
+        self.assertEqual(self.maths_exam.points_possible, 90)
+        self.assertTrue(self._out_of_date())
+
+        self._calculate()
+        GradeScale.objects.filter(grading_system=self.system, grade_label='1').update(min_percentage=90)
+        self.assertFalse(self._out_of_date())  # .update() skips signals; saving does not
+        scale = GradeScale.objects.get(grading_system=self.system, grade_label='1')
+        scale.save()
+        self.assertTrue(self._out_of_date())
+
+    def test_another_class_is_not_marked(self):
+        ClassTermCalculation.objects.all().delete()  # setUp's grade scales mark every class
+        self._save('85')
+        self._calculate()
+        self.assertFalse(
+            ClassTermCalculation.objects.filter(class_assigned=self.b5, term=self.term, changed_at__isnull=False).exists()
+        )
