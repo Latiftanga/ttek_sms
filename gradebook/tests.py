@@ -2019,6 +2019,10 @@ class PastTermTestCase(GradebookTenantTestCase):
         StudentSubjectEnrollment.objects.update_or_create(
             student=self.esi, class_subject=self.cs_b4, defaults={'is_active': True},
         )
+        # In their class since the year began (records made without a date
+        # start today, which is after these test years).
+        for year in (self.last_year, self.this_year):
+            Enrollment.objects.filter(academic_year=year).update(entry_date=year.start_date)
 
         category = AssessmentCategory.objects.create(name='Exam', short_name='EX', percentage=100)
         self.past_assignment = Assignment.objects.create(
@@ -2465,6 +2469,53 @@ class ReleaseReviewFixesTests(PastTermTestCase):
         self.assertNotIn(self.esi, scope.students(self.b5))
         self.assertIn(self.kofi, scope.students(self.b5))  # in B5 all this year
         self.assertEqual(scope.class_of(Student.objects.get(pk=self.esi.pk)), self.b4)
+
+    def _promote_esi_before_year_switch(self):
+        """As promotion does: Esi's B4 record ends when next year starts, her
+        B4 subjects are switched off, and current_class jumps to B5."""
+        next_year = AcademicYear.objects.create(
+            name='2026/2027', start_date=date(2026, 9, 1), end_date=date(2027, 7, 31),
+        )
+        Enrollment.objects.filter(student=self.esi, academic_year=self.this_year).update(
+            status=Enrollment.Status.PROMOTED, entry_date=date(2025, 9, 1),
+            exit_date=next_year.start_date, exit_type=Enrollment.ExitType.PROMOTED,
+        )
+        Enrollment.objects.create(
+            student=self.esi, academic_year=next_year, class_assigned=self.b5,
+            status=Enrollment.Status.ACTIVE, entry_date=next_year.start_date,
+            entry_type=Enrollment.EntryType.PROMOTED,
+        )
+        StudentSubjectEnrollment.objects.filter(student=self.esi).update(is_active=False)
+        Student.objects.filter(pk=self.esi.pk).update(current_class=self.b5)
+
+    def test_progress_counts_keep_promoted_student_in_old_class(self):
+        from gradebook.utils import get_class_subject_progress, get_classes_needing_scores
+
+        test = Assignment.objects.create(
+            assessment_category=AssessmentCategory.objects.get(short_name='EX'), subject=self.maths,
+            term=self.term, name='EX', points_possible=100, date=date(2025, 10, 1),
+        )
+        Score.objects.create(student=self.esi, assignment=test, points=60)
+        self._promote_esi_before_year_switch()
+
+        b4 = next(row for row in get_classes_needing_scores(self.term, [self.b4, self.b5]) if row['class'] == self.b4)
+        self.assertEqual((b4['total_in_class'], b4['expected_scores'], b4['actual_scores']), (1, 1, 1))
+        b5 = next(row for row in get_classes_needing_scores(self.term, [self.b4, self.b5]) if row['class'] == self.b5)
+        self.assertEqual(b5['total_in_class'], 1)  # Kofi only, not Esi yet
+
+        maths = get_class_subject_progress(self.term, self.b4.pk)
+        self.assertEqual(len(maths), 1)
+        self.assertEqual((maths[0]['expected_scores'], maths[0]['actual_scores']), (1, 1))
+
+    def test_promoted_student_still_listed_for_sending_report_cards(self):
+        self._promote_esi_before_year_switch()
+        self._login(self.admin)
+
+        response = self.client.get(reverse('gradebook:report_distribution', args=[self.b4.pk]))
+        self.assertContains(response, 'Owusu')
+
+        response = self.client.get(reverse('gradebook:report_distribution', args=[self.b5.pk]))
+        self.assertNotContains(response, 'Owusu')
 
     def test_deactivated_category_stays_selected_when_changing_an_assessment(self):
         from gradebook.views.scores import _category_options

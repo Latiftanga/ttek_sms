@@ -2062,15 +2062,21 @@ class PromotionReadinessTests(PromotionTestCase):
         self.assertContains(response, 'still First Term')
         self.assertFalse(self._was_promoted())
 
-    def test_blocked_until_every_student_has_a_last_term_report(self):
+    def test_missing_last_term_reports_only_remind(self):
+        """Report cards can still be made after promotion, so missing ones
+        are a reminder on the page, not a block."""
         from gradebook.models import TermReport
 
         self._make_current(self.term3)
-
-        self.assertContains(self._promote(), 'no Third Term report card yet')
-        self.assertFalse(self._was_promoted())
+        response = self.client.get(reverse('students:promotion_detail', args=[self.class_b1.pk]))
+        self.assertContains(response, 'no Third Term report card yet')
+        self.assertNotContains(response, 'name="promote_anyway"')
 
         TermReport.objects.create(student=self.student, term=self.term3)
+        response = self.client.get(reverse('students:promotion_detail', args=[self.class_b1.pk]))
+        self.assertNotContains(response, 'report card yet')
+
+        TermReport.objects.filter(student=self.student).delete()
         self._promote()
         self.assertTrue(self._was_promoted())
 
@@ -2106,7 +2112,7 @@ class PromotionReadinessTests(PromotionTestCase):
 
         response = self.client.get(reverse('students:promotion_detail', args=[self.class_b1.pk]))
 
-        self.assertContains(response, 'Finish report cards before promoting')
+        self.assertContains(response, "It's too early to promote")
         self.assertContains(response, 'name="promote_anyway"')
 
 

@@ -94,12 +94,13 @@ def _next_year_after(current_year):
 
 def _promotion_blockers(class_obj, current_year):
     """
-    Reasons it's too early to promote ``class_obj``, or [] when it's ready.
+    Reasons it's too early to promote ``class_obj``, or [] when it's ready:
+    no current term, or not yet the year's last term. Schools that need to
+    can promote anyway.
 
-    Grading, remarks and report cards find students by their current class,
-    and promotion moves them out of it (graduation out of every class). So a
-    class promoted before its last-term report cards are done can't get them
-    any more. Schools that don't use report cards can promote anyway.
+    Missing report cards don't block: the gradebook, report cards and
+    sending them to parents use the class students were in that term, so
+    they can still be done after promotion (see _promotion_reminders).
     """
     term = Term.get_current()
     if term is None or term.academic_year_id != current_year.pk:
@@ -111,6 +112,14 @@ def _promotion_blockers(class_obj, current_year):
     last_term = Term.objects.filter(academic_year=current_year).aggregate(n=Max('term_number'))['n']
     if term.term_number < last_term:
         return [f'It\'s still {term.name}. Promote after the last term\'s report cards are done.']
+    return []
+
+
+def _promotion_reminders(class_obj, current_year):
+    """Things best finished before promoting, which don't stop it."""
+    term = Term.get_current()
+    if term is None or term.academic_year_id != current_year.pk:
+        return []
 
     # Report cards are only made for active students; a suspended one is
     # still promoted with the class but can't be expected to have one.
@@ -120,7 +129,8 @@ def _promotion_blockers(class_obj, current_year):
         return [(
             f'{without_report} student{"s" if without_report != 1 else ""} in {class_obj.name} '
             f'{"have" if without_report != 1 else "has"} no {term.name} report card yet. '
-            f'Generate and print or send report cards first (Gradebook → Reports).'
+            f'It\'s tidier to finish them first (Gradebook → Reports), but they can '
+            f'still be made and sent after promoting.'
         )]
     return []
 
@@ -320,6 +330,7 @@ def _render_promotion_detail(request, class_obj):
         'default_repeat_pk': str(class_obj.pk),
         'processed_count': processed_count,
         'blockers': _promotion_blockers(class_obj, current_year) if students else [],
+        'reminders': _promotion_reminders(class_obj, current_year) if students else [],
         'moved_elsewhere': moved_elsewhere,
         'without_class': without_class,
     })

@@ -536,11 +536,12 @@ def report_distribution(request, class_id):
                 request, 'You can only distribute reports for your homeroom class.', 'gradebook:reports'
             )
 
-    # Get students with term reports
-    students = list(Student.objects.filter(
-        current_class=class_obj,
-        status='active'
-    ).order_by('last_name', 'first_name'))
+    # Students in the class during this term - still there after promotion
+    # moves them to next year's class (students.rosters).
+    from students.rosters import students_in_class
+    students = list(students_in_class(
+        class_obj, current_term.start_date, until=current_term.end_date,
+    ).filter(status='active').order_by('last_name', 'first_name')) if current_term else []
 
     if not students:
         return toast_redirect(

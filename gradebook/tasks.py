@@ -729,8 +729,13 @@ def distribute_bulk_reports(self, class_id, distribution_type, tenant_schema, se
             return {'success': False, 'error': 'No current term'}
 
         # Get all term reports for students in this class
+        from students.rosters import students_in_class
+
+        # Students in the class during this term, even if promoted since.
         term_reports = TermReport.objects.filter(
-            student__current_class=class_obj,
+            student__in=students_in_class(
+                class_obj, current_term.start_date, until=current_term.end_date,
+            ).filter(status='active'),
             term=current_term,
         ).values_list('pk', flat=True)
 
@@ -805,8 +810,12 @@ def send_grade_alerts(self, class_id, tenant_schema):
             return {'sent': 0, 'reason': 'school not found'}
 
         # Find students below threshold
+        from students.rosters import students_in_class
+
         reports = TermReport.objects.filter(
-            student__current_class=class_obj,
+            student__in=students_in_class(
+                class_obj, current_term.start_date, until=current_term.end_date,
+            ).filter(status='active'),
             term=current_term,
             average__lt=threshold,
             average__gt=0,

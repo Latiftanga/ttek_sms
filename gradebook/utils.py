@@ -11,7 +11,7 @@ from typing import Optional, Dict, List, Tuple, Any
 
 from django.db import connection
 from django.conf import settings as django_settings
-from django.db.models import Count, F, Max
+from django.db.models import Count, Max
 
 from .models import Assignment, Score, AssessmentCategory, SubjectTermGrade, TermReport
 from academics.models import ClassSubject, StudentSubjectEnrollment
@@ -524,46 +524,61 @@ def check_subject_assessment_completeness(subject, term):
         'statuses': statuses,
     }
 
-def _get_enrollment_counts(cs_ids):
+def _subject_takers(cs_ids, term):
     """
-    Count students per ClassSubject, matching the score entry form logic exactly.
-
-    The score entry form shows students who:
-    1. Have an active StudentSubjectEnrollment for the ClassSubject, AND
-    2. Still belong to that class (current_class matches class_assigned)
-
-    Using F() to join student.current_class against class_subject.class_assigned
-    ensures transferred students aren't counted against their old class.
+    {ClassSubject id: set of student ids} taking it during ``term``, the
+    same students the score entry form shows (gradebook.term_scope): in the
+    class during the term (students.rosters, so promotion before the year
+    switch doesn't move them out early), with an active subject enrollment -
+    or any, for those who have since moved to another class, as promotion
+    switches theirs off.
     """
+    from students.rosters import members_during
+
+    takers = {cs_id: set() for cs_id in cs_ids}
     if not cs_ids:
-        return {}
-    return dict(
-        StudentSubjectEnrollment.objects.filter(
-            class_subject_id__in=cs_ids,
-            is_active=True,
-            student__current_class_id=F('class_subject__class_assigned_id'),
-        ).values('class_subject_id').annotate(
-            count=Count('id')
-        ).values_list('class_subject_id', 'count')
+        return takers
+    rows = list(StudentSubjectEnrollment.objects.filter(class_subject_id__in=cs_ids).values(
+        'class_subject_id', 'class_subject__class_assigned_id', 'student_id', 'is_active',
+    ))
+    members = members_during(
+        {row['class_subject__class_assigned_id'] for row in rows}, term.start_date, term.end_date,
     )
-
-
-def _get_class_student_counts(class_ids):
-    """
-    Count all students per class (fallback for classes without subject enrollments).
-
-    Matches the score entry form's basic-school path which shows all students
-    in the class with current_class=class_obj (no status filter).
-    """
-    if not class_ids:
-        return {}
-    return dict(
-        Student.objects.filter(
-            current_class_id__in=class_ids
-        ).values('current_class_id').annotate(
-            count=Count('id')
-        ).values_list('current_class_id', 'count')
+    class_now = dict(
+        Student.objects.filter(pk__in={row['student_id'] for row in rows}).values_list('pk', 'current_class_id')
     )
+    for row in rows:
+        class_id, student_id = row['class_subject__class_assigned_id'], row['student_id']
+        if student_id not in members[class_id]:
+            continue
+        if row['is_active'] or class_now.get(student_id) != class_id:
+            takers[row['class_subject_id']].add(student_id)
+    return takers
+
+
+def _class_members(class_ids, term):
+    """{class id: set of student ids} in each class during ``term``."""
+    from students.rosters import members_during
+    return members_during(class_ids, term.start_date, term.end_date)
+
+
+def _scores_by_class_subject(term, subject_ids, members):
+    """
+    {(class id, subject id): {student id: scores entered}} for ``term``,
+    each student's scores counted in the class(es) they were in then.
+    """
+    student_ids = set().union(*members.values()) if members else set()
+    per_student = {}
+    for row in Score.objects.filter(
+        assignment__term=term, assignment__subject_id__in=subject_ids, student_id__in=student_ids,
+    ).values('student_id', 'assignment__subject_id').annotate(count=Count('id')):
+        per_student.setdefault(row['student_id'], {})[row['assignment__subject_id']] = row['count']
+    result = {}
+    for class_id, class_students in members.items():
+        for student_id in class_students:
+            for subject_id, count in per_student.get(student_id, {}).items():
+                result.setdefault((class_id, subject_id), {})[student_id] = count
+    return result
 
 
 def calculate_score_entry_progress(current_term):
@@ -596,7 +611,8 @@ def calculate_score_entry_progress(current_term):
     for cs in class_subject_data:
         subject_classes.setdefault(cs['subject_id'], set()).add(cs['class_assigned_id'])
 
-    enrollment_counts = _get_enrollment_counts(cs_ids)
+    enrolled_ids_by_cs = _subject_takers(cs_ids, current_term)
+    enrollment_counts = {cs_id: len(ids) for cs_id, ids in enrolled_ids_by_cs.items()}
 
     subject_assignment_counts = dict(
         Assignment.objects.filter(
@@ -606,31 +622,11 @@ def calculate_score_entry_progress(current_term):
         ).values_list('subject_id', 'count')
     )
 
-    # Build per-subject enrolled student IDs for per-subject score filtering.
+    # Scores per (class, subject, student), counted in the class they were in this term.
     assigned_subject_ids = list({cs['subject_id'] for cs in class_subject_data})
-    enrolled_ids_by_cs = {}
-    if cs_ids:
-        for row in StudentSubjectEnrollment.objects.filter(
-            class_subject_id__in=cs_ids,
-            is_active=True,
-            student__current_class_id=F('class_subject__class_assigned_id'),
-        ).values('class_subject_id', 'student_id'):
-            enrolled_ids_by_cs.setdefault(row['class_subject_id'], set()).add(row['student_id'])
-
-    # Count scores per (class, subject, student) for per-subject filtering
-    raw_score_counts = Score.objects.filter(
-        assignment__term=current_term,
-        assignment__subject_id__in=assigned_subject_ids,
-        student__current_class_id__in=class_ids,
-    ).values(
-        'student__current_class_id', 'assignment__subject_id', 'student_id'
-    ).annotate(count=Count('id'))
-
-    # Build lookup: {(class_id, subject_id): {student_id: count}}
-    score_by_class_subject_student = {}
-    for row in raw_score_counts:
-        key = (row['student__current_class_id'], row['assignment__subject_id'])
-        score_by_class_subject_student.setdefault(key, {})[row['student_id']] = row['count']
+    score_by_class_subject_student = _scores_by_class_subject(
+        current_term, assigned_subject_ids, _class_members(class_ids, current_term),
+    )
 
     total_possible_scores = 0
     scores_entered = 0
@@ -660,7 +656,8 @@ def get_classes_needing_scores(current_term, classes, limit=None):
     top_classes = list(classes[:limit]) if limit else list(classes)
     top_class_ids = [c.id for c in top_classes]
 
-    class_student_counts = _get_class_student_counts(top_class_ids)
+    members = _class_members(top_class_ids, current_term)
+    class_student_counts = {class_id: len(ids) for class_id, ids in members.items()}
 
     # Map ClassSubject records per class: {class_id: {subject_id: cs_id}}
     class_subjects_map = {}
@@ -669,7 +666,8 @@ def get_classes_needing_scores(current_term, classes, limit=None):
         class_subjects_map.setdefault(cs['class_assigned_id'], {})[cs['subject_id']] = cs['id']
         all_cs_ids.append(cs['id'])
 
-    enrollment_counts = _get_enrollment_counts(all_cs_ids)
+    enrolled_ids_by_cs = _subject_takers(all_cs_ids, current_term)
+    enrollment_counts = {cs_id: len(ids) for cs_id, ids in enrolled_ids_by_cs.items()}
 
     subject_assignment_counts = dict(
         Assignment.objects.filter(term=current_term).values('subject_id').annotate(
@@ -681,32 +679,14 @@ def get_classes_needing_scores(current_term, classes, limit=None):
     for subj_map in class_subjects_map.values():
         all_subject_ids.update(subj_map.keys())
 
-    # Get enrolled student IDs per ClassSubject for per-subject score filtering.
-    enrolled_ids_by_cs = {}
-    if all_cs_ids:
-        for row in StudentSubjectEnrollment.objects.filter(
-            class_subject_id__in=all_cs_ids,
-            is_active=True,
-            student__current_class_id=F('class_subject__class_assigned_id'),
-        ).values('class_subject_id', 'student_id'):
-            enrolled_ids_by_cs.setdefault(row['class_subject_id'], set()).add(row['student_id'])
-
-    # Count scores per (class, subject, student) for per-subject filtering.
+    # Scores per (class, subject, student), counted in the class they were in this term.
     class_subject_student_scores = {}
     if all_subject_ids:
-        for row in Score.objects.filter(
-            assignment__term=current_term,
-            assignment__subject_id__in=all_subject_ids,
-            student__current_class_id__in=top_class_ids,
-        ).values(
-            'student__current_class_id', 'assignment__subject_id', 'student_id'
-        ).annotate(count=Count('id')):
-            class_id = row['student__current_class_id']
-            subj_id = row['assignment__subject_id']
-            if subj_id in class_subjects_map.get(class_id, {}):
-                class_subject_student_scores.setdefault(
-                    (class_id, subj_id), {}
-                )[row['student_id']] = row['count']
+        class_subject_student_scores = {
+            key: per_student
+            for key, per_student in _scores_by_class_subject(current_term, all_subject_ids, members).items()
+            if key[1] in class_subjects_map.get(key[0], {})
+        }
 
     classes_needing_scores = []
     for cls in top_classes:
@@ -768,7 +748,8 @@ def get_class_subject_progress(current_term, class_id):
     cs_ids = [cs.id for cs in class_subjects]
     subject_ids = [cs.subject_id for cs in class_subjects]
 
-    enrollment_counts = _get_enrollment_counts(cs_ids)
+    takers = _subject_takers(cs_ids, current_term)
+    enrollment_counts = {cs_id: len(ids) for cs_id, ids in takers.items()}
 
     assignment_counts = dict(
         Assignment.objects.filter(
@@ -778,23 +759,15 @@ def get_class_subject_progress(current_term, class_id):
         ).values_list('subject_id', 'count')
     )
 
-    # Get enrolled student IDs per subject for per-subject score filtering.
-    enrolled_student_ids_by_subject = {}
-    if cs_ids:
-        for row in StudentSubjectEnrollment.objects.filter(
-            class_subject_id__in=cs_ids,
-            is_active=True,
-            student__current_class_id=F('class_subject__class_assigned_id'),
-        ).values('class_subject__subject_id', 'student_id'):
-            enrolled_student_ids_by_subject.setdefault(
-                row['class_subject__subject_id'], set()
-            ).add(row['student_id'])
+    # Students taking each subject this term, for per-subject score filtering.
+    enrolled_student_ids_by_subject = {cs.subject_id: takers[cs.id] for cs in class_subjects}
+    class_students = _class_members([class_id], current_term)[int(class_id)]
 
     # Count scores per (subject, student) for per-subject enrollment filtering.
     raw_score_qs = Score.objects.filter(
         assignment__term=current_term,
         assignment__subject_id__in=subject_ids,
-        student__current_class_id=class_id,
+        student_id__in=class_students,
     ).values('assignment__subject_id', 'student_id').annotate(
         count=Count('id'),
         last_activity=Max('updated_at'),

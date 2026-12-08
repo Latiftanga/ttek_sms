@@ -76,17 +76,25 @@
             <input type="hidden" name="next_year" value="{{ next_year.pk }}" />
 
             {% if blockers %}
-            <!-- Too early: last-term report cards need the class as it is -->
+            <!-- Too early in the year to promote -->
             <div class="alert alert-warning m-4 sm:m-5 mb-0 sm:mb-0 items-start">
                 <i class="fa-solid fa-triangle-exclamation mt-0.5"></i>
                 <div class="space-y-2">
-                    <h3 class="font-bold text-sm">Finish report cards before promoting</h3>
+                    <h3 class="font-bold text-sm">It's too early to promote</h3>
                     {% for reason in blockers %}<p class="text-xs">{{ reason }}</p>{% endfor %}
-                    <p class="text-xs">Report cards are made for the class students are in. Once they're moved, this class's report cards can't be produced.</p>
                     <label class="flex items-start gap-2 text-xs cursor-pointer">
                         <input type="checkbox" name="promote_anyway" value="1" class="checkbox checkbox-xs mt-0.5" x-model="promoteAnyway">
-                        <span>Promote anyway: this school doesn't need report cards for {{ class.name }} this term.</span>
+                        <span>Promote anyway: this school is ready to move {{ class.name }} on now.</span>
                     </label>
+                </div>
+            </div>
+            {% elif reminders %}
+            <!-- Reminder only: report cards can still be done after promoting -->
+            <div class="alert alert-info m-4 sm:m-5 mb-0 sm:mb-0 items-start">
+                <i class="fa-solid fa-circle-info mt-0.5"></i>
+                <div class="space-y-1">
+                    <h3 class="font-bold text-sm">Report cards not finished</h3>
+                    {% for reason in reminders %}<p class="text-xs">{{ reason }}</p>{% endfor %}
                 </div>
             </div>
             {% endif %}

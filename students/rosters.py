@@ -71,3 +71,18 @@ def class_during(student, start, end=None):
         .select_related('class_assigned').order_by('-entry_date').first()
     )
     return record.class_assigned if record else student.current_class
+
+
+def members_during(class_ids, start, end):
+    """{class id: set of student ids} in each class at any point from ``start`` to ``end``."""
+    members = {class_id: set() for class_id in class_ids}
+    for class_id, student_id in (
+        _covering(start, end).filter(class_assigned_id__in=class_ids)
+        .values_list('class_assigned_id', 'student_id')
+    ):
+        members[class_id].add(student_id)
+    for class_id, student_id in (
+        _without_records().filter(current_class_id__in=class_ids).values_list('current_class_id', 'pk')
+    ):
+        members[class_id].add(student_id)
+    return members
