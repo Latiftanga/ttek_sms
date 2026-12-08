@@ -53,11 +53,11 @@
     </div>
     <div class="flex-1 bg-secondary/10 rounded-lg sm:rounded-xl p-2 sm:p-3 flex items-center gap-2 sm:gap-3">
         <div class="w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-secondary/20 flex items-center justify-center shrink-0">
-            <i class="fa-solid fa-layer-group text-secondary text-sm sm:text-base"></i>
+            <i class="fa-solid fa-circle-exclamation text-secondary text-sm sm:text-base"></i>
         </div>
         <div>
-            <div class="text-lg sm:text-xl font-bold text-secondary leading-none">{{ categories|length }}</div>
-            <div class="text-[10px] sm:text-xs text-base-content/60">Categories</div>
+            <div class="text-lg sm:text-xl font-bold text-secondary leading-none">{{ total_missing }}</div>
+            <div class="text-[10px] sm:text-xs text-base-content/60">Marks missing</div>
         </div>
     </div>
 </div>
@@ -94,8 +94,23 @@
                             <i class="fa-solid fa-users mr-0.5"></i>{{ item.student_count }}
                         </span>
                         <span class="text-[10px] sm:text-xs text-base-content/50">
-                            <i class="fa-solid fa-clipboard-list mr-0.5"></i>{{ item.assignments }}
+                            <i class="fa-solid fa-clipboard-list mr-0.5"></i>{{ item.assignments }} test{{ item.assignments|pluralize }}
                         </span>
+                        {% if item.missing %}
+                        <span class="text-[10px] sm:text-xs text-warning">
+                            <i class="fa-solid fa-circle-exclamation mr-0.5"></i>{{ item.missing }} mark{{ item.missing|pluralize }} missing
+                        </span>
+                        {% endif %}
+                    </div>
+                    <!-- Tests in each category (none yet = highlighted) -->
+                    <div class="flex flex-wrap gap-1 mt-1.5">
+                        {% for c in item.categories %}
+                        <span class="badge badge-xs sm:badge-sm gap-1 {% if c.count %}badge-ghost{% else %}badge-warning badge-outline{% endif %}"
+                              title="{{ c.category.name }} ({{ c.category.percentage }}%): {{ c.count }} test{{ c.count|pluralize }}{% if c.limit %} of {{ c.limit }}{% endif %}">
+                            {{ c.category.short_name }}
+                            <span class="font-semibold">{{ c.count }}{% if c.limit %}/{{ c.limit }}{% endif %}</span>
+                        </span>
+                        {% endfor %}
                     </div>
                     <!-- Compact progress bar -->
                     <progress class="progress h-1.5 sm:h-2 w-full mt-1.5 {% if item.progress == 100 %}progress-success{% elif item.progress >= 50 %}progress-info{% elif item.progress > 0 %}progress-warning{% else %}progress-error{% endif %}"
@@ -134,19 +149,19 @@
         <ul class="space-y-2 text-base-content/70">
             <li class="flex items-start gap-2">
                 <i class="fa-solid fa-1 text-primary mt-0.5"></i>
-                <span>Tap a subject card to open the score entry page</span>
+                <span>Tap a class and subject to open its score sheet</span>
             </li>
             <li class="flex items-start gap-2">
                 <i class="fa-solid fa-2 text-primary mt-0.5"></i>
-                <span>Select an assignment (test, quiz, exam) from the dropdown</span>
+                <span>Add a test with the <strong>+</strong> beside its category (e.g. Individual Assessment, Mid-sem)</span>
             </li>
             <li class="flex items-start gap-2">
                 <i class="fa-solid fa-3 text-primary mt-0.5"></i>
-                <span>Enter each student's score - it saves automatically</span>
+                <span>Type each student's mark - it saves by itself. Leave it blank if not marked yet; type 0 for a missed test</span>
             </li>
             <li class="flex items-start gap-2">
                 <i class="fa-solid fa-4 text-primary mt-0.5"></i>
-                <span>Use Previous/Next to move between assignments</span>
+                <span>Each category's result and the total out of 100 update as you type - the same as on the report card</span>
             </li>
         </ul>
     </div>

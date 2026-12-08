@@ -45,6 +45,68 @@ window.ScoreEntry = (function() {
         callbacks.clearInputError(input);
     }
 
+    // --- Results and totals on the grouped score sheet ---
+    // Worked out like grade calculation (gradebook/utils.calculate_category_scores):
+    // inside a category the marks are added up over the tests marked so far,
+    // giving a share of the category's weight; the total adds the categories.
+    function fmt(value) { return value === null ? '\u2013' : value.toFixed(1); }
+
+    function average(values) {
+        if (!values.length) return null;
+        return values.reduce(function(a, b) { return a + b; }, 0) / values.length;
+    }
+
+    function recalcRow(row) {
+        var total = null;
+        row.querySelectorAll('[data-result]').forEach(function(cell) {
+            var earned = 0, possible = 0;
+            var category = '[data-category="' + cell.dataset.category + '"]';
+            row.querySelectorAll('.score-input' + category + ', .score-input-mobile' + category).forEach(function(input) {
+                var value = parseFloat(input.value);
+                if (input.value.trim() === '' || isNaN(value)) return;
+                earned += value;
+                possible += parseFloat(input.dataset.max);
+            });
+            var result = possible > 0 ? earned / possible * parseFloat(cell.dataset.weight) : null;
+            cell.textContent = fmt(result);
+            if (result !== null) total = (total || 0) + result;
+        });
+        var totalCell = row.querySelector('[data-total]');
+        if (totalCell) totalCell.textContent = fmt(total);
+    }
+
+    function recalcAverages(table) {
+        var rows = table.querySelectorAll('tr[data-sheet-row]');
+        function numbers(selector) {
+            var out = [];
+            rows.forEach(function(row) {
+                var el = row.querySelector(selector);
+                if (!el) return;
+                var text = el.tagName === 'INPUT' ? el.value : el.textContent;
+                var value = parseFloat(text);
+                if (text.trim() !== '' && !isNaN(value)) out.push(value);
+            });
+            return out;
+        }
+        table.querySelectorAll('[data-average-for]').forEach(function(cell) {
+            cell.textContent = fmt(average(numbers('.score-input[data-assignment="' + cell.dataset.averageFor + '"]')));
+        });
+        table.querySelectorAll('[data-average-result]').forEach(function(cell) {
+            cell.textContent = fmt(average(numbers('[data-result][data-category="' + cell.dataset.averageResult + '"]')));
+        });
+        var totalCell = table.querySelector('[data-average-total]');
+        if (totalCell) totalCell.textContent = fmt(average(numbers('[data-total]')));
+    }
+
+    function recalc(input) {
+        // A row of the sheet, or the one-student view's card
+        var row = input.closest('[data-sheet-row]');
+        if (!row) return;
+        recalcRow(row);
+        var table = row.closest('table');
+        if (table) recalcAverages(table);
+    }
+
     // --- Global handlers (attached once) ---
     var SCORE_SELECTOR = '.score-input, .score-input-mobile';
 
@@ -88,6 +150,7 @@ window.ScoreEntry = (function() {
                         token
                     ).then(function() {
                         input.dataset.originalValue = value;
+                        recalc(input);
                         input.classList.add('input-warning');
                         setTimeout(function() { input.classList.remove('input-warning'); }, 600);
                         clearInputError(input);
@@ -133,6 +196,7 @@ window.ScoreEntry = (function() {
                     }
                 } else {
                     input.dataset.originalValue = input.value.trim();
+                    recalc(input);
                     input.classList.add('input-success');
                     setTimeout(function() { input.classList.remove('input-success'); }, 600);
                     clearInputError(input);
@@ -244,10 +308,20 @@ window.ScoreEntry = (function() {
             if (e.key === 'Enter') {
                 e.preventDefault();
                 input.dispatchEvent(new Event('change', { bubbles: true }));
-                var inputs = container.querySelectorAll(inputSelector);
-                var arr = Array.prototype.slice.call(inputs);
-                var idx = arr.indexOf(input);
-                var nextInput = arr[idx + 1];
+                var nextInput = null;
+                var row = input.closest('tr[data-sheet-row]');
+                if (row) {
+                    // Score sheet: down to the next student, same test
+                    // (teachers mark one test for the whole class at a time).
+                    var below = row.nextElementSibling;
+                    while (below && !nextInput) {
+                        nextInput = below.querySelector('.score-input[data-assignment="' + input.dataset.assignment + '"]:not([disabled])');
+                        below = below.nextElementSibling;
+                    }
+                } else {
+                    var arr = Array.prototype.slice.call(container.querySelectorAll(inputSelector));
+                    nextInput = arr[arr.indexOf(input) + 1];
+                }
                 if (nextInput) {
                     setTimeout(function() {
                         nextInput.focus();

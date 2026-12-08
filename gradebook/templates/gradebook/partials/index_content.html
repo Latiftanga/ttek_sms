@@ -130,6 +130,65 @@
     </div>
 </div>
 
+<!-- Marking progress: every class by every subject -->
+{% if grid.rows %}
+<div class="card bg-base-100 shadow-sm border border-base-200 mb-6">
+    <div class="card-body p-3 md:p-4">
+        <div class="flex flex-wrap items-center gap-2 mb-3">
+            <h2 class="font-bold text-sm md:text-base flex items-center gap-2">
+                <i class="fa-solid fa-table-cells text-primary"></i> Marking progress
+            </h2>
+            <span class="text-xs text-base-content/60">Marks entered for each class's own tests. Click a box to open that score sheet.</span>
+            <span class="flex-1"></span>
+            <div class="flex flex-wrap items-center gap-2 text-[11px] text-base-content/70">
+                <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-success"></span>Done</span>
+                <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-info/20"></span>Half or more</span>
+                <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-warning/30"></span>Started</span>
+                <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-error/20"></span>No marks</span>
+                <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded border border-dashed border-base-300"></span>No tests yet</span>
+            </div>
+        </div>
+        <div class="overflow-x-auto border border-base-200 rounded-box">
+            <table class="table table-xs">
+                <thead>
+                    <tr class="bg-base-200">
+                        <th class="sticky left-0 z-10 bg-base-200">Class</th>
+                        {% for subject in grid.subjects %}
+                        <th class="text-center whitespace-nowrap" title="{{ subject.name }}">{{ subject.short_name|default:subject.name }}</th>
+                        {% endfor %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in grid.rows %}
+                    <tr>
+                        <td class="sticky left-0 z-10 bg-base-100 font-medium whitespace-nowrap">{{ row.class.name }}</td>
+                        {% for cell in row.cells %}
+                        <td class="p-1 text-center">
+                            {% if cell %}
+                            <a href="{% url 'gradebook:score_entry_form' row.class.pk cell.subject.pk %}"
+                               class="block rounded px-1.5 py-1 text-xs font-semibold tabular-nums marking-cell
+                                      {% if cell.percent is None %}border border-dashed border-base-300 text-base-content/40 font-normal
+                                      {% elif cell.percent >= 100 %}bg-success text-success-content
+                                      {% elif cell.percent >= 50 %}bg-info/20
+                                      {% elif cell.percent > 0 %}bg-warning/30
+                                      {% else %}bg-error/20{% endif %}"
+                               title="{{ row.class.name }} {{ cell.subject.name }}: {% if cell.tests %}{{ cell.tests }} test{{ cell.tests|pluralize }}, {{ cell.entered }} of {{ cell.expected }} marks entered{% else %}no tests yet{% endif %}">
+                                {% if cell.percent is None %}–{% else %}{{ cell.percent }}%{% endif %}
+                            </a>
+                            {% endif %}
+                        </td>
+                        {% endfor %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<style>.marking-cell:hover { outline: 2px solid var(--color-primary); outline-offset: 1px; }</style>
+
 <!-- Score Entry Progress (Full Width Hero) -->
 <div class="card bg-base-100 shadow-sm border border-base-200 mb-8">
     <div class="card-body p-4 sm:p-6">

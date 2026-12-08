@@ -1,0 +1,267 @@
+{% load core_tags static %}
+{% comment %}
+The score sheet of one class's subject, grouped by assessment category - the
+same for teachers (My Grading) and admins (Gradebook). For each category: its
+tests, then each student's result in it (out of the category's weight); then
+the total out of 100. These are worked out the way grade calculation does
+(gradebook/sheet.py), and kept up to date in the browser as scores are typed
+(ScoreEntry.recalc in score-entry.js).
+
+Optional: sheet_link_target / sheet_link_swap, where a student's name loads
+their one-student view (default: the whole page).
+Needs: sheet (build_score_sheet), class_obj, subject, assignments (with the
+edit forms' extras), editing_allowed, is_admin, new_assessment_categories,
+new_assessment_date. Must sit inside an Alpine scope with `adding` and
+`editing`.
+{% endcomment %}
+
+{% if editing_allowed %}
+{% include "gradebook/includes/add_assessment_form.html" %}
+{% include "gradebook/includes/edit_assessment_forms.html" %}
+{% endif %}
+
+<!-- Offline warning banner -->
+<div id="offline-banner" class="alert alert-warning py-2 my-2 hidden">
+    <i class="fa-solid fa-wifi-slash text-sm"></i>
+    <span class="text-sm">You are offline. Scores are kept on this device and saved when you reconnect.</span>
+</div>
+
+{% if not sheet.rows %}
+<div class="text-center py-10 text-base-content/50">
+    <i class="fa-solid fa-users-slash text-3xl mb-2"></i>
+    <p class="text-sm">No students take {{ subject.name }} in {{ class_obj.name }} this term.</p>
+</div>
+{% else %}
+
+<!-- Summary line -->
+<div class="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 py-2 text-xs text-base-content/70">
+    <span><i class="fa-solid fa-users"></i> {{ sheet.rows|length }} student{{ sheet.rows|length|pluralize }}</span>
+    <span><i class="fa-solid fa-clipboard-list"></i> {{ assignments|length }} test{{ assignments|length|pluralize }}</span>
+    {% if sheet.expected %}
+    <span class="{% if sheet.missing %}text-warning{% else %}text-success{% endif %}">
+        <i class="fa-solid {% if sheet.missing %}fa-circle-exclamation{% else %}fa-circle-check{% endif %}"></i>
+        {% if sheet.missing %}{{ sheet.missing }} mark{{ sheet.missing|pluralize }} not entered yet{% else %}All marks entered{% endif %}
+    </span>
+    {% endif %}
+    <span class="flex-1"></span>
+    <span class="text-base-content/50">Blank = not marked yet. Type 0 for a missed test.</span>
+</div>
+
+<div id="score-table-scroll" class="overflow-x-auto border border-base-200 rounded-box">
+    <table class="table table-xs sm:table-sm score-sheet" data-score-sheet>
+        <thead>
+            <!-- Category bands -->
+            <tr class="bg-base-200">
+                <th rowspan="2" class="sticky left-0 z-20 bg-base-200 min-w-[100px] md:min-w-[160px]">Student</th>
+                {% for group in sheet.groups %}
+                <th colspan="{{ group.tests|length|add:1 }}" class="text-center border-l-2 border-base-300 py-1.5 {% cycle 'band-a' 'band-b' as band %}">
+                    <div class="flex items-center justify-center gap-1.5 whitespace-nowrap">
+                        <span class="font-semibold">{{ group.category.name }}</span>
+                        <span class="badge badge-sm badge-primary badge-outline">{{ group.weight }}%</span>
+                        {% if editing_allowed %}
+                            {% if group.full %}
+                            <span class="text-[10px] font-normal text-base-content/50" title="This category has its maximum number of tests">{{ group.count }}/{{ group.limit }} · full</span>
+                            {% else %}
+                            <button type="button" class="btn btn-ghost btn-xs px-1.5 text-primary"
+                                    title="Add a test to {{ group.category.name }}"
+                                    aria-label="Add a test to {{ group.category.name }}"
+                                    @click="adding = '{{ group.category.pk }}'; editing = null">
+                                <i class="fa-solid fa-plus"></i>{% if group.limit %}<span class="text-[10px] font-normal">{{ group.count }}/{{ group.limit }}</span>{% endif %}
+                            </button>
+                            {% endif %}
+                        {% endif %}
+                    </div>
+                </th>
+                {% endfor %}
+                <th rowspan="2" class="text-center bg-base-300 min-w-[64px]">Total<div class="text-[10px] font-normal text-base-content/60">/ 100</div></th>
+            </tr>
+            <!-- Tests, then the category result -->
+            <tr class="bg-base-200">
+                {% for group in sheet.groups %}
+                    {% for test in group.tests %}
+                    <th class="text-center min-w-[64px] font-normal {% if forloop.first %}border-l-2 border-base-300{% endif %}">
+                        {% if editing_allowed %}
+                        <button type="button" class="w-full rounded-md px-1 py-0.5 hover:bg-primary/10 hover:text-primary"
+                                :class="editing === '{{ test.pk }}' && 'bg-primary/10 text-primary'"
+                                title="Change or delete {{ test.name }}"
+                                @click="editing = editing === '{{ test.pk }}' ? null : '{{ test.pk }}'; adding = false">
+                        {% endif %}
+                        <div class="text-[11px] truncate test-name mx-auto" title="{{ test.name }}">{{ test.name }}{% if editing_allowed %} <i class="fa-solid fa-pen text-[8px] opacity-50"></i>{% endif %}</div>
+                        <div class="text-[10px] text-base-content/50">/ {{ test.points_possible|floatformat:"-2" }}</div>
+                        {% if editing_allowed %}</button>{% endif %}
+                    </th>
+                    {% endfor %}
+                    <th class="text-center min-w-[60px] bg-base-200 {% if not group.tests %}border-l-2 border-base-300{% endif %}">
+                        <div class="text-[11px]">{% if group.tests %}Result{% else %}<span class="font-normal text-base-content/50">No tests yet</span>{% endif %}</div>
+                        <div class="text-[10px] font-normal text-base-content/50">/ {{ group.weight }}</div>
+                    </th>
+                {% endfor %}
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in sheet.rows %}
+            <tr class="hover" data-sheet-row>
+                <td class="sticky left-0 z-10 bg-base-100 py-1">
+                    {% if row.url %}
+                    <a href="{{ row.url }}" hx-get="{{ row.url }}" hx-target="{{ sheet_link_target|default:'#main-content' }}" hx-swap="{{ sheet_link_swap|default:'innerHTML' }}" hx-push-url="true"
+                       class="block hover:text-primary" title="Enter all of {{ row.student.first_name }}'s scores">
+                    {% endif %}
+                        <div class="font-medium text-xs sm:text-sm">
+                            <span class="md:hidden">{{ row.student.last_name|slice:":10" }}, {{ row.student.first_name.0 }}.</span>
+                            <span class="hidden md:inline">{{ row.student.last_name }}, {{ row.student.first_name }}</span>
+                        </div>
+                        <div class="text-[10px] text-base-content/50 hidden md:block">{{ row.student.admission_number }}</div>
+                    {% if row.url %}</a>{% endif %}
+                </td>
+                {% for g in row.groups %}
+                    {% for cell in g.cells %}
+                    <td class="text-center p-0.5 sm:p-1 {% if forloop.first %}border-l-2 border-base-300{% endif %}">
+                        <input type="number"
+                               class="input input-bordered w-14 h-10 sm:w-16 md:h-8 text-center text-sm font-medium score-input {% if not editing_allowed %}input-disabled{% endif %}"
+                               name="points"
+                               placeholder="–"
+                               data-student="{{ row.student.pk }}"
+                               data-assignment="{{ cell.test.pk }}"
+                               data-category="{{ g.category.pk }}"
+                               data-max="{{ cell.test.points_possible }}"
+                               aria-label="{{ row.student.full_name }}: {{ cell.test.name }}, out of {{ cell.test.points_possible|floatformat:'-2' }}"
+                               min="0" max="{{ cell.test.points_possible }}" step="0.5" inputmode="decimal"
+                               value="{% if cell.points is not None %}{{ cell.points|floatformat:'-2' }}{% endif %}"
+                               {% if editing_allowed %}
+                               hx-post="{% url 'gradebook:score_save' %}"
+                               hx-trigger="change delay:150ms, blur[this.classList.contains('not-saved')]"
+                               hx-vals='{"student_id": "{{ row.student.pk }}", "assignment_id": "{{ cell.test.pk }}"}'
+                               hx-include="this"
+                               hx-swap="none"
+                               {% else %}disabled{% endif %}>
+                    </td>
+                    {% endfor %}
+                    <td class="text-center font-semibold bg-base-200/60 tabular-nums {% if not g.cells %}border-l-2 border-base-300{% endif %}"
+                        data-result data-category="{{ g.category.pk }}" data-weight="{{ g.weight }}">{% if g.result is not None %}{{ g.result|floatformat:1 }}{% else %}–{% endif %}</td>
+                {% endfor %}
+                <td class="text-center font-bold bg-base-200 tabular-nums" data-total>{% if row.total is not None %}{{ row.total|floatformat:1 }}{% else %}–{% endif %}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+        <tfoot>
+            <tr class="bg-base-200 text-base-content/70">
+                <td class="sticky left-0 z-10 bg-base-200 text-xs font-semibold">Class average</td>
+                {% for g in sheet.footer.groups %}
+                    {% for t in g.tests %}
+                    <td class="text-center text-xs tabular-nums {% if forloop.first %}border-l-2 border-base-300{% endif %}" data-average-for="{{ t.test.pk }}">{% if t.average is not None %}{{ t.average|floatformat:1 }}{% else %}–{% endif %}</td>
+                    {% endfor %}
+                    <td class="text-center text-xs font-semibold tabular-nums {% if not g.tests %}border-l-2 border-base-300{% endif %}" data-average-result="{{ g.category.pk }}">{% if g.result is not None %}{{ g.result|floatformat:1 }}{% else %}–{% endif %}</td>
+                {% endfor %}
+                <td class="text-center text-xs font-bold tabular-nums" data-average-total>{% if sheet.footer.total is not None %}{{ sheet.footer.total|floatformat:1 }}{% else %}–{% endif %}</td>
+            </tr>
+        </tfoot>
+    </table>
+</div>
+
+<div class="mt-2 text-center text-[11px] text-base-content/40">
+    <i class="fa-solid fa-cloud-arrow-up"></i>
+    Scores save as you type · Results and totals are worked out the same way as report cards
+</div>
+{% endif %}
+
+<!-- Error tooltip (fixed position, stays in viewport) -->
+<div id="score-error-tooltip" class="fixed z-[100] hidden pointer-events-none">
+    <div class="bg-error text-error-content text-xs rounded-lg shadow-lg px-3 py-2 max-w-52 pointer-events-auto">
+        <div class="flex items-start gap-2">
+            <i class="fa-solid fa-circle-exclamation mt-0.5 flex-shrink-0"></i>
+            <div>
+                <div class="font-semibold" id="tooltip-message"></div>
+                <div class="text-error-content/80 mt-0.5 text-[11px]" id="tooltip-hint"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+.score-sheet thead th[rowspan] { vertical-align: bottom; }
+.score-sheet .test-name { max-width: 90px; }
+.score-sheet th.band-a { background-color: color-mix(in oklab, var(--color-primary) 8%, transparent); }
+.score-sheet th.band-b { background-color: color-mix(in oklab, var(--color-secondary) 8%, transparent); }
+.score-sheet .score-input {
+    font-variant-numeric: tabular-nums;
+    -moz-appearance: textfield;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.score-sheet .score-input::-webkit-inner-spin-button,
+.score-sheet .score-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+/* Blank = not marked yet: a light tint so gaps stand out */
+.score-sheet .score-input:placeholder-shown:not(:disabled) { background-color: color-mix(in oklab, var(--color-warning) 8%, transparent); }
+.score-sheet .score-input:focus { outline: 2px solid var(--color-primary); outline-offset: 0; }
+.score-sheet .score-input.htmx-request { border-color: var(--color-warning); }
+.score-sheet .score-input.input-error,
+.score-sheet .score-input.not-saved {
+    border-color: var(--color-error) !important;
+    background-color: color-mix(in oklab, var(--color-error) 12%, transparent) !important;
+}
+.score-sheet .score-input.input-success {
+    border-color: var(--color-success) !important;
+    background-color: color-mix(in oklab, var(--color-success) 15%, transparent) !important;
+}
+.score-sheet .score-input.input-warning {
+    border-color: var(--color-warning) !important;
+    background-color: color-mix(in oklab, var(--color-warning) 15%, transparent) !important;
+}
+.score-sheet tbody tr td.sticky { background-color: var(--color-base-100); }
+.score-sheet tbody tr:hover td.sticky { background-color: var(--color-base-200); }
+</style>
+
+<script src="{% static 'gradebook/js/offline-scores.js' %}"></script>
+<script src="{% static 'gradebook/js/score-entry.js' %}"></script>
+<script>
+(function initScoreSheet() {
+    if (typeof window.ScoreEntry === 'undefined') { setTimeout(initScoreSheet, 10); return; }
+
+    var tooltipTimer = null;
+    var tooltipInput = null;
+
+    function showErrorTooltip(input, message, hint) {
+        var tooltip = document.getElementById('score-error-tooltip');
+        if (!tooltip) return;
+        if (tooltipTimer) clearTimeout(tooltipTimer);
+        document.getElementById('tooltip-message').textContent = message;
+        var hintEl = document.getElementById('tooltip-hint');
+        hintEl.textContent = hint || '';
+        hintEl.style.display = hint ? 'block' : 'none';
+        var rect = input.getBoundingClientRect();
+        var top = rect.bottom + 8, left = rect.left;
+        if (top + 60 > window.innerHeight) top = rect.top - 68;
+        if (left + 210 > window.innerWidth - 8) left = window.innerWidth - 218;
+        tooltip.style.top = Math.max(8, top) + 'px';
+        tooltip.style.left = Math.max(8, left) + 'px';
+        tooltip.classList.remove('hidden');
+        tooltipInput = input;
+        tooltipTimer = setTimeout(hideErrorTooltip, 4000);
+    }
+    function hideErrorTooltip() {
+        var tooltip = document.getElementById('score-error-tooltip');
+        if (tooltip) tooltip.classList.add('hidden');
+        tooltipInput = null;
+    }
+
+    ScoreEntry.callbacks.showErrorTooltip = showErrorTooltip;
+    ScoreEntry.callbacks.hideErrorTooltip = hideErrorTooltip;
+    ScoreEntry.callbacks.markInputError = function(input, message) { input.title = message; };
+    ScoreEntry.callbacks.clearInputError = function(input) {
+        input.removeAttribute('title');
+        if (tooltipInput === input) hideErrorTooltip();
+    };
+
+    ScoreEntry.setupInputs(document.getElementById('score-table-scroll'));
+
+    if (window._scoreSheetCleanup) window._scoreSheetCleanup();
+    function handleClick(e) {
+        if (!e.target.closest('.score-input') && !e.target.closest('#score-error-tooltip')) hideErrorTooltip();
+    }
+    document.addEventListener('click', handleClick);
+    document.addEventListener('scroll', hideErrorTooltip, { capture: true });
+    window._scoreSheetCleanup = function() {
+        document.removeEventListener('click', handleClick);
+        document.removeEventListener('scroll', hideErrorTooltip, { capture: true });
+    };
+})();
+</script>

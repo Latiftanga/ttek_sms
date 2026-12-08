@@ -4,6 +4,7 @@ import json
 import logging
 
 from django.shortcuts import render, get_object_or_404
+from django.urls import reverse
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpResponse
 from django.db import transaction
@@ -13,7 +14,8 @@ from .base import (
     teacher_or_admin_required, htmx_render, is_school_admin,
     can_edit_scores, get_client_ip, admin_required, ratelimit
 )
-from ..staleness import mark_subject_changed
+from ..sheet import build_score_sheet
+from ..staleness import mark_changed
 from ..models import (
     AssessmentCategory, Assignment, Score, ScoreAuditLog
 )
@@ -109,11 +111,12 @@ def _get_score_entry_base_context(request, class_id, subject_id):
         'id', 'first_name', 'last_name', 'admission_number'
     ).order_by('last_name', 'first_name')) if class_subject and scope else []
 
-    # Get assignments for this subject/term
+    # This class's tests in this subject for the term
     assignments = list(Assignment.objects.filter(
+        class_assigned=class_obj,
         subject=subject,
         term=current_term
-    ).select_related('assessment_category').order_by('assessment_category__order', 'name'))
+    ).select_related('assessment_category').order_by('assessment_category__order', 'date', 'name'))
 
     # Check if user is the class teacher (form master) for this class
     # This determines if they can enter remarks for student reports
@@ -134,7 +137,7 @@ def _get_score_entry_base_context(request, class_id, subject_id):
         'can_edit': can_edit,
         'editing_allowed': editing_allowed,
         'is_class_teacher': is_class_teacher,
-        **add_assessment_context(subject, current_term, assignments),
+        **add_assessment_context(class_obj, subject, current_term, assignments),
         'is_admin': is_school_admin(user),
     }
 
@@ -233,6 +236,7 @@ def _render_student_score_view(request, context, student):
     context['feedback_dict'] = feedback_dict
     context['total_assignments'] = total_assignments
     context['filled_scores'] = filled_scores
+    context['current_row'] = build_score_sheet(context['subject'], assignments, [student])['rows'][0]
 
     return htmx_render(
         request,
@@ -262,19 +266,11 @@ def score_entry_form(request, class_id, subject_id):
     if request.GET.get('view') == 'mobile' and students:
         return _render_student_score_view(request, context, students[0])
 
-    # Get existing scores in single query - build nested dict for O(1) template lookup
-    # Structure: {student_id: {assignment_id: points}}
-    scores_dict = defaultdict(dict)
-    if students and assignments:
-        student_ids = [s.id for s in students]
-        assignment_ids = [a.id for a in assignments]
-        for score in Score.objects.filter(
-            student_id__in=student_ids,
-            assignment_id__in=assignment_ids
-        ).only('student_id', 'assignment_id', 'points'):
-            scores_dict[score.student_id][score.assignment_id] = score.points
-
-    context['scores_dict'] = dict(scores_dict)  # Convert to regular dict for template
+    class_obj, subject = context['class_obj'], context['subject']
+    context['sheet'] = build_score_sheet(
+        subject, assignments, students,
+        student_url=lambda s: reverse('gradebook:score_entry_student', args=[class_obj.pk, subject.pk, s.pk]),
+    )
 
     return htmx_render(
         request,
@@ -366,7 +362,8 @@ def score_save(request):
         class_assigned=term_class,
         subject=assignment.subject
     ).first() if term_class else None
-    if not class_subject or not scope.subject_students(class_subject).filter(pk=student.pk).exists():
+    if (not class_subject or assignment.class_assigned_id != term_class.pk
+            or not scope.subject_students(class_subject).filter(pk=student.pk).exists()):
         return _build_error_response(
             message="Student is not enrolled in this subject",
             student_id=student_id,
@@ -597,8 +594,9 @@ def score_changes_list(request, class_id, subject_id):
     class_obj = get_object_or_404(Class, pk=class_id)
     subject = get_object_or_404(Subject, pk=subject_id)
 
-    # Get all assignments for this subject in current term
+    # This class's tests in this subject for the term
     assignments = Assignment.objects.filter(
+        class_assigned=class_obj,
         subject=subject,
         term=current_term
     ).select_related('assessment_category')
@@ -629,26 +627,28 @@ def score_changes_list(request, class_id, subject_id):
 # table. Every answer is a message, plus the assignmentsChanged event that
 # reloads the table when something changed.
 
-def _inline_message(message, kind='error', changed_subject=None):
+def _inline_message(message, kind='error', changed=None):
+    """``changed``: the (class, subject) whose tests changed, to reload its sheet."""
     response = HttpResponse(status=204)
     trigger = {'showToast': {'message': message, 'type': kind}}
-    if changed_subject is not None:
-        trigger['assignmentsChanged'] = {'subject_id': changed_subject.pk}
+    if changed is not None:
+        class_obj, subject = changed
+        trigger['assignmentsChanged'] = {'class_id': class_obj.pk, 'subject_id': subject.pk}
     response['HX-Trigger'] = json.dumps(trigger)
     return response
 
 
-def _category_options(subject, term, moving=None):
+def _category_options(class_obj, subject, term, moving=None):
     """
-    Active categories for a select, with how many assessments each has for
-    this subject/term. A category at its limit is shown disabled ("Full") -
+    Active categories for a select, with how many tests each has for this
+    class's subject this term. A category at its limit is shown disabled ("Full") -
     the views re-check, this just shows why it can't be picked. ``moving``
     is an assessment being moved, whose own category stays selectable.
     """
     from django.db.models import Count
 
     counts = dict(
-        Assignment.objects.filter(subject=subject, term=term)
+        Assignment.objects.filter(class_assigned=class_obj, subject=subject, term=term)
         .values('assessment_category').annotate(n=Count('id'))
         .values_list('assessment_category', 'n')
     )
@@ -677,24 +677,26 @@ def _category_options(subject, term, moving=None):
     return options
 
 
-def _over_limit(category, subject, term):
-    """Why ``category`` can't take another assessment for subject/term, or ''."""
-    if category.max_assessments > 0 and category.get_assessment_count(subject, term) >= category.max_assessments:
+def _over_limit(category, class_obj, subject, term):
+    """Why ``category`` can't take another test for this class's subject this term, or ''."""
+    if (category.max_assessments > 0
+            and category.get_assessment_count(class_obj, subject, term) >= category.max_assessments):
         limit_word = 'assessment' if category.max_assessments == 1 else 'assessments'
         return (
             f'"{category.name}" already has the maximum of {category.max_assessments} '
-            f'{limit_word} allowed for {subject.name} this term.'
+            f'{limit_word} allowed for {class_obj} {subject.name} this term.'
         )
     return ''
 
 
-def _assessment_name(category, subject, term, day, exclude=None):
+def _assessment_name(category, class_obj, subject, term, day, exclude=None):
     """Names like "CA (Jan 10)", numbered "CA (Jan 10) 2" when taken."""
     label = category.short_name if len(category.short_name) <= 6 else category.name
     base = f"{label} ({day.strftime('%b %d')})"
     taken = set(
-        Assignment.objects.filter(assessment_category=category, subject=subject, term=term)
-        .exclude(pk=getattr(exclude, 'pk', None)).values_list('name', flat=True)
+        Assignment.objects.filter(
+            assessment_category=category, class_assigned=class_obj, subject=subject, term=term,
+        ).exclude(pk=getattr(exclude, 'pk', None)).values_list('name', flat=True)
     )
     name, counter = base, 2
     while name in taken:
@@ -739,8 +741,8 @@ def _parse_day(value):
         return None
 
 
-def _assessment_refusal(user, subject, term):
-    """Why ``user`` can't add/change/delete this subject's assessments for ``term``, or ''."""
+def _assessment_refusal(user, class_obj, subject, term):
+    """Why ``user`` can't add/change/delete this class's tests in ``subject`` for ``term``, or ''."""
     scope = scope_for_term(term)
     if scope is not None:
         refusal = scope.change_refusal(user)
@@ -749,12 +751,14 @@ def _assessment_refusal(user, subject, term):
     if is_school_admin(user):
         return ''
     teacher = getattr(user, 'teacher_profile', None)
-    if not teacher or not ClassSubject.objects.filter(subject=subject, teacher=teacher).exists():
-        return 'You are not assigned to teach this subject.'
+    if not teacher or not ClassSubject.objects.filter(
+        class_assigned=class_obj, subject=subject, teacher=teacher,
+    ).exists():
+        return f'You are not assigned to teach {subject.name} in {class_obj}.'
     return ''
 
 
-def add_assessment_context(subject, term, assignments=()):
+def add_assessment_context(class_obj, subject, term, assignments=()):
     """
     What the score sheet's assessment forms need: the choices for adding
     one and, for each existing assessment, how many scores it has (shown
@@ -763,7 +767,7 @@ def add_assessment_context(subject, term, assignments=()):
     from django.db.models import Count
     from django.utils import timezone
 
-    if subject is None or term is None:
+    if class_obj is None or subject is None or term is None:
         return {}
     counts = dict(
         Score.objects.filter(assignment__in=assignments)
@@ -771,11 +775,11 @@ def add_assessment_context(subject, term, assignments=()):
     ) if assignments else {}
     for a in assignments:
         a.score_count = counts.get(a.pk, 0)
-        a.category_options = _category_options(subject, term, moving=a)
+        a.category_options = _category_options(class_obj, subject, term, moving=a)
     today = timezone.localdate()
     in_term = term.start_date <= today <= term.end_date
     return {
-        'new_assessment_categories': _category_options(subject, term),
+        'new_assessment_categories': _category_options(class_obj, subject, term),
         # Today, or the nearest day of the term when working on another term
         'new_assessment_date': today if in_term else (term.start_date if today < term.start_date else term.end_date),
     }
@@ -793,10 +797,11 @@ def assignment_create(request):
         return _inline_message('No current term set')
     term = scope.term
     subject = Subject.objects.filter(pk=_record_id(request.POST.get('subject_id'))).first()
-    if subject is None:
+    class_obj = Class.objects.filter(pk=_record_id(request.POST.get('class_id'))).first()
+    if subject is None or class_obj is None:
         return _inline_message('Missing required fields')
 
-    refusal = _assessment_refusal(request.user, subject, term)
+    refusal = _assessment_refusal(request.user, class_obj, subject, term)
     if refusal:
         return _inline_message(refusal)
 
@@ -813,7 +818,7 @@ def assignment_create(request):
         ).first()
         if category is None:
             return _inline_message('Choose a category and the day it was recorded.')
-        over = _over_limit(category, subject, term)
+        over = _over_limit(category, class_obj, subject, term)
         if over:
             return _inline_message(over)
 
@@ -826,13 +831,13 @@ def assignment_create(request):
         if why:
             return _inline_message(why)
 
-        name = _assessment_name(category, subject, term, day)
+        name = _assessment_name(category, class_obj, subject, term, day)
         Assignment.objects.create(
-            assessment_category=category, subject=subject, term=term,
+            assessment_category=category, class_assigned=class_obj, subject=subject, term=term,
             name=name, points_possible=points, date=day,
         )
 
-    return _inline_message(f'Added {name}', 'success', subject)
+    return _inline_message(f'Added {name}', 'success', (class_obj, subject))
 
 
 @login_required
@@ -846,10 +851,10 @@ def assignment_edit(request, pk):
         return HttpResponse(status=405)
 
     assignment = get_object_or_404(
-        Assignment.objects.select_related('subject', 'term', 'assessment_category'), pk=pk,
+        Assignment.objects.select_related('subject', 'term', 'assessment_category', 'class_assigned'), pk=pk,
     )
-    subject, term = assignment.subject, assignment.term
-    refusal = _assessment_refusal(request.user, subject, term)
+    subject, term, class_obj = assignment.subject, assignment.term, assignment.class_assigned
+    refusal = _assessment_refusal(request.user, class_obj, subject, term)
     if refusal:
         return _inline_message(refusal)
 
@@ -882,7 +887,7 @@ def assignment_edit(request, pk):
             ).first()
             if category is None:
                 return _inline_message('Choose a category.')
-            over = _over_limit(category, subject, term)
+            over = _over_limit(category, class_obj, subject, term)
             if over:
                 return _inline_message(over)
 
@@ -894,14 +899,12 @@ def assignment_edit(request, pk):
         assignment.date = day
         assignment.points_possible = points
         if renamed:
-            assignment.name = _assessment_name(category, subject, term, day, exclude=assignment)
+            assignment.name = _assessment_name(category, class_obj, subject, term, day, exclude=assignment)
         assignment.save()
         if totals_change:
-            # Every class taking the subject shares this test: their
-            # totals change on their next calculation.
-            mark_subject_changed(subject, term)
+            mark_changed([class_obj.pk], term)
 
-    return _inline_message(f'Updated {assignment.name}', 'success', subject)
+    return _inline_message(f'Updated {assignment.name}', 'success', (class_obj, subject))
 
 
 @login_required
@@ -914,9 +917,9 @@ def assignment_delete(request, pk):
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    assignment = get_object_or_404(Assignment.objects.select_related('subject', 'term'), pk=pk)
-    subject = assignment.subject
-    refusal = _assessment_refusal(request.user, subject, assignment.term)
+    assignment = get_object_or_404(Assignment.objects.select_related('subject', 'term', 'class_assigned'), pk=pk)
+    subject, class_obj = assignment.subject, assignment.class_assigned
+    refusal = _assessment_refusal(request.user, class_obj, subject, assignment.term)
     if refusal:
         return _inline_message(refusal)
 
@@ -934,5 +937,5 @@ def assignment_delete(request, pk):
     name, term = assignment.name, assignment.term
     assignment.delete()
     if score_count:
-        mark_subject_changed(subject, term)
-    return _inline_message(f'Deleted {name}', 'success', subject)
+        mark_changed([class_obj.pk], term)
+    return _inline_message(f'Deleted {name}', 'success', (class_obj, subject))

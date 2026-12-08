@@ -458,6 +458,7 @@ def create_assignments_and_scores(stdout):
         ca_name = f"{ca_label} ({ca_date.strftime('%b %d')})"
         ca_assignment, ca_created = Assignment.objects.get_or_create(
             assessment_category=ca_category,
+            class_assigned=cs.class_assigned,
             subject=cs.subject,
             term=term,
             name=ca_name,
@@ -475,6 +476,7 @@ def create_assignments_and_scores(stdout):
         exam_name = f"{exam_label} ({exam_date.strftime('%b %d')})"
         exam_assignment, ex_created = Assignment.objects.get_or_create(
             assessment_category=exam_category,
+            class_assigned=cs.class_assigned,
             subject=cs.subject,
             term=term,
             name=exam_name,

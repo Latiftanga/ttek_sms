@@ -1,0 +1,124 @@
+"""
+The score sheet of one class's subject for a term, grouped by assessment
+category - the same for teachers (My Grading) and admins (Gradebook).
+
+For each category: its tests, then each student's result in it (out of the
+category's weight), then their total out of 100 - worked out exactly as
+grade calculation does (gradebook.utils.calculate_category_scores: inside a
+category the marks are added up, so a test out of 30 counts more than one
+out of 10; a blank is "not marked yet" and left out). So what a teacher sees
+is what goes on the report card.
+"""
+from decimal import Decimal
+
+from django.db.models import Q
+
+from .models import AssessmentCategory, Score
+from .utils import calculate_category_scores
+
+
+def _average(values):
+    values = [v for v in values if v is not None]
+    if not values:
+        return None
+    return round(sum(values) / len(values), 1)
+
+
+def build_score_sheet(subject, assignments, students, student_url=None):
+    """
+    Everything the grouped score sheet shows.
+
+    ``assignments``: the class's tests in the subject for the term (with
+    assessment_category loaded); ``students``: who takes it, in order;
+    ``student_url``: optional function giving a student's one-student view.
+
+    Returns {'groups', 'rows', 'footer', 'missing', 'expected'}:
+    - groups: per category (active ones, plus any no-longer-used one that
+      still has tests): category, tests, weight, count and limit;
+    - rows: per student: their cells grouped like the columns, each
+      category's result (None while nothing in it is marked) and total;
+    - footer: class averages per test, per category result and total;
+    - missing / expected: blank marks, and marks there should be.
+    """
+    used = {a.assessment_category_id for a in assignments}
+    categories = list(
+        AssessmentCategory.objects.filter(Q(is_active=True) | Q(pk__in=used)).order_by('order', 'name')
+    )
+    tests_by_category = {cat.id: [] for cat in categories}
+    for test in sorted(assignments, key=lambda a: (a.date, a.name)):
+        tests_by_category.setdefault(test.assessment_category_id, []).append(test)
+
+    student_ids = [s.id for s in students]
+    scores_lookup = {
+        (score.student_id, score.assignment_id): score
+        for score in Score.objects.filter(
+            student_id__in=student_ids, assignment__in=list(assignments),
+        ).only('student_id', 'assignment_id', 'points')
+    } if students and assignments else {}
+
+    groups = [
+        {
+            'category': cat,
+            'tests': tests_by_category[cat.id],
+            'weight': cat.percentage,
+            'count': len(tests_by_category[cat.id]),
+            'limit': cat.max_assessments,
+            'full': cat.max_assessments > 0 and len(tests_by_category[cat.id]) >= cat.max_assessments,
+        }
+        for cat in categories
+    ]
+
+    rows = []
+    missing = 0
+    for student in students:
+        calc = calculate_category_scores(
+            student_id=student.id,
+            subject_id=subject.id,
+            categories=categories,
+            assignments_by_subject_category={(subject.id, cat.id): tests_by_category[cat.id] for cat in categories},
+            scores_lookup=scores_lookup,
+        )
+        row_groups = []
+        for group in groups:
+            cells = []
+            marked_here = False
+            for test in group['tests']:
+                score = scores_lookup.get((student.id, test.id))
+                points = score.points if score is not None else None
+                if points is None:
+                    missing += 1
+                else:
+                    marked_here = True
+                cells.append({'test': test, 'points': points})
+            entry = calc['category_scores_json'].get(str(group['category'].pk))
+            row_groups.append({
+                'category': group['category'],
+                'weight': group['weight'],
+                'cells': cells,
+                'result': Decimal(str(entry['score'])) if entry and marked_here else None,
+            })
+        rows.append({
+            'student': student,
+            'url': student_url(student) if student_url else '',
+            'groups': row_groups,
+            'total': calc['total_score'],
+        })
+
+    footer = {'groups': [], 'total': _average([r['total'] for r in rows])}
+    for index, group in enumerate(groups):
+        footer['groups'].append({
+            'category': group['category'],
+            'tests': [
+                {'test': test, 'average': _average([r['groups'][index]['cells'][i]['points'] for r in rows])}
+                for i, test in enumerate(group['tests'])
+            ],
+            'result': _average([r['groups'][index]['result'] for r in rows]),
+        })
+
+    return {
+        'groups': groups,
+        'rows': rows,
+        'footer': footer,
+        'missing': missing,
+        'expected': len(students) * len(assignments),
+    }

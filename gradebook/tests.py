@@ -48,6 +48,14 @@ class GradebookTenantTestCase(SchoolTestCase):
         super().setUp()
         self.client = TenantClient(self.tenant)
 
+    def _a_class(self):
+        """A class for tests whose class doesn't matter (each test belongs to one)."""
+        if not hasattr(self, '_fixture_class'):
+            self._fixture_class = Class.objects.create(
+                level_type='basic', level_number=9, section='Z', is_active=True,
+            )
+        return self._fixture_class
+
 
 class GradingSystemModelTest(GradebookTenantTestCase):
     """Tests for GradingSystem model."""
@@ -804,9 +812,9 @@ class SubjectTermGradeCalculationTest(GradebookTenantTestCase):
         self.exam_cat = AssessmentCategory.objects.create(name='Examination', short_name='EXAM', category_type='EXAM', percentage=70)
 
         # Assignments
-        self.assignment1 = Assignment.objects.create(assessment_category=self.class_score_cat, subject=self.subject, term=self.term, name='Quiz 1', points_possible=20, date=date(2024, 9, 15))
-        self.assignment2 = Assignment.objects.create(assessment_category=self.class_score_cat, subject=self.subject, term=self.term, name='Homework 1', points_possible=10, date=date(2024, 10, 1))
-        self.exam_assignment = Assignment.objects.create(assessment_category=self.exam_cat, subject=self.subject, term=self.term, name='Final Exam', points_possible=100, date=date(2024, 12, 10))
+        self.assignment1 = Assignment.objects.create(class_assigned=self._a_class(), assessment_category=self.class_score_cat, subject=self.subject, term=self.term, name='Quiz 1', points_possible=20, date=date(2024, 9, 15))
+        self.assignment2 = Assignment.objects.create(class_assigned=self._a_class(), assessment_category=self.class_score_cat, subject=self.subject, term=self.term, name='Homework 1', points_possible=10, date=date(2024, 10, 1))
+        self.exam_assignment = Assignment.objects.create(class_assigned=self._a_class(), assessment_category=self.exam_cat, subject=self.subject, term=self.term, name='Final Exam', points_possible=100, date=date(2024, 12, 10))
 
         # Scores
         Score.objects.create(student=self.student, assignment=self.assignment1, points=15)  # 15/20 = 75%
@@ -879,7 +887,7 @@ class CategoryScoreFormulasAgreeTests(GradebookTenantTestCase):
         """
         assignments = [
             Assignment.objects.create(
-                assessment_category=self.category, subject=self.subject, term=self.term,
+                class_assigned=self._a_class(), assessment_category=self.category, subject=self.subject, term=self.term,
                 name=f'A{i}', points_possible=pts, date=date(2024, 9, 15),
             )
             for i, pts in enumerate(points_possible_list)
@@ -959,11 +967,11 @@ class ComputeReportCategoryScoresBulkTests(GradebookTenantTestCase):
             name='Class Score', short_name='CA', category_type='CLASS_SCORE', percentage=30,
         )
         self.a1 = Assignment.objects.create(
-            assessment_category=self.category, subject=self.subject, term=self.term,
+            class_assigned=self._a_class(), assessment_category=self.category, subject=self.subject, term=self.term,
             name='A1', points_possible=10, date=date(2024, 9, 15),
         )
         self.a2 = Assignment.objects.create(
-            assessment_category=self.category, subject=self.subject, term=self.term,
+            class_assigned=self._a_class(), assessment_category=self.category, subject=self.subject, term=self.term,
             name='A2', points_possible=10, date=date(2024, 9, 20),
         )
 
@@ -1576,9 +1584,12 @@ class AssignmentCreateLimitTests(GradebookTenantTestCase):
         self.category = AssessmentCategory.objects.create(
             name='Class Score', short_name='CA', percentage=30, max_assessments=1,
         )
+        self.klass = self._a_class()
+        ClassSubject.objects.create(class_assigned=self.klass, subject=self.subject)
 
     def _create(self, **overrides):
         data = {
+            'class_id': self.klass.pk,
             'subject_id': self.subject.pk,
             'category_id': self.category.pk,
             'date': '2024-09-10',
@@ -1616,6 +1627,17 @@ class AssignmentCreateLimitTests(GradebookTenantTestCase):
         self.assertEqual(Assignment.objects.filter(subject=other_subject).count(), 1)
         self.assertNotIn('already has the maximum', response['HX-Trigger'])
 
+    def test_limit_is_counted_per_class(self):
+        """Basic 9Z using its one class score doesn't use up Basic 1A's."""
+        self._create(date='2024-09-10')
+        other = Class.objects.create(level_type='basic', level_number=1, section='A', is_active=True)
+        ClassSubject.objects.create(class_assigned=other, subject=self.subject)
+        response = self._create(class_id=other.pk, date='2024-09-10')
+        self.assertNotIn('already has the maximum', response['HX-Trigger'])
+        self.assertEqual(Assignment.objects.filter(class_assigned=other).count(), 1)
+        sheet = self.client.get(reverse('gradebook:score_entry_form', args=[other.pk, self.subject.pk]))
+        self.assertEqual([a.class_assigned_id for a in sheet.context['assignments']], [other.pk])
+
     def test_default_max_marks_used_when_points_left_blank(self):
         self.category.default_max_marks = Decimal('50.00')
         self.category.save(update_fields=['default_max_marks'])
@@ -1632,9 +1654,7 @@ class AssignmentCreateLimitTests(GradebookTenantTestCase):
 
     def _sheet(self):
         """The admin score sheet for this subject, which carries the add form."""
-        klass = Class.objects.create(level_type='basic', level_number=1, section='A', is_active=True)
-        ClassSubject.objects.create(class_assigned=klass, subject=self.subject)
-        return self.client.get(reverse('gradebook:score_entry_form', args=[klass.pk, self.subject.pk]))
+        return self.client.get(reverse('gradebook:score_entry_form', args=[self.klass.pk, self.subject.pk]))
 
     def test_full_category_shown_disabled_in_dropdown(self):
         self._create(date='2024-09-10')
@@ -1681,7 +1701,7 @@ class AssignmentCreateLimitTests(GradebookTenantTestCase):
             name='Exam', short_name='EXM', percentage=20, max_assessments=1,
         )
         other_assignment = Assignment.objects.create(
-            assessment_category=other_category, subject=self.subject, term=self.term,
+            class_assigned=self._a_class(), assessment_category=other_category, subject=self.subject, term=self.term,
             name='EXM (Sep 17)', points_possible=100, date=date(2024, 9, 17),
         )
 
@@ -1699,7 +1719,7 @@ class AssignmentCreateLimitTests(GradebookTenantTestCase):
             name='Exam', short_name='EXM', percentage=20, max_assessments=1,
         )
         assignment = Assignment.objects.create(
-            assessment_category=other_category, subject=self.subject, term=self.term,
+            class_assigned=self._a_class(), assessment_category=other_category, subject=self.subject, term=self.term,
             name='EXM (Sep 17)', points_possible=100, date=date(2024, 9, 17),
         )
         empty_category = AssessmentCategory.objects.create(
@@ -2024,7 +2044,7 @@ class PastTermTestCase(GradebookTenantTestCase):
 
         category = AssessmentCategory.objects.create(name='Exam', short_name='EX', percentage=100)
         self.past_assignment = Assignment.objects.create(
-            assessment_category=category, subject=self.maths, term=self.past_term,
+            class_assigned=self.b4, assessment_category=category, subject=self.maths, term=self.past_term,
             name='Exam', points_possible=100, date=date(2025, 7, 1),
         )
 
@@ -2334,7 +2354,7 @@ class AddAssessmentBesideTableTests(PastTermTestCase):
 
     def _add(self, **data):
         category = self.class_test
-        payload = {'subject_id': self.maths.pk, 'category_id': category.pk, 'date': '2025-10-01',
+        payload = {'class_id': self.b4.pk, 'subject_id': self.maths.pk, 'category_id': category.pk, 'date': '2025-10-01',
                    'points_possible': '50', 'inline': '1'}
         payload.update(data)
         return self.client.post(reverse('gradebook:assignment_create'), payload, HTTP_HX_REQUEST='true')
@@ -2342,7 +2362,9 @@ class AddAssessmentBesideTableTests(PastTermTestCase):
     def test_sheet_shows_the_plus_and_its_form(self):
         self._login(self.teacher_user)
         response = self.client.get(reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk]))
-        self.assertContains(response, 'aria-label="Add an assessment"', count=0)  # no assessments: form is open instead
+        # Every category has its own + (no tests yet: each is offered)
+        self.assertContains(response, 'aria-label="Add a test to Exam"')
+        self.assertContains(response, 'No tests yet')
         self.assertContains(response, 'Day recorded')
         self.assertContains(response, 'value="2025-12-19"')  # the term has ended: its last day
 
@@ -2355,7 +2377,7 @@ class AddAssessmentBesideTableTests(PastTermTestCase):
         self.assertEqual((added.date, added.points_possible), (date(2025, 10, 1), Decimal(50)))
 
         response = self.client.get(reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk]))
-        self.assertContains(response, 'aria-label="Add an assessment"')
+        self.assertContains(response, f'title="Change or delete {added.name}"')
 
     def test_problems_come_back_as_a_message(self):
         self._login(self.teacher_user)
@@ -2384,7 +2406,7 @@ class ChangeAssessmentFromColumnTests(PastTermTestCase):
             name='Class Test', short_name='CT', percentage=30, max_assessments=0,
         )
         self.ct = Assignment.objects.create(
-            assessment_category=self.class_test, subject=self.maths, term=self.term,
+            class_assigned=self.b4, assessment_category=self.class_test, subject=self.maths, term=self.term,
             name='CT (Oct 01)', points_possible=20, date=date(2025, 10, 1),
         )
 
@@ -2490,10 +2512,14 @@ class ReleaseReviewFixesTests(PastTermTestCase):
         from gradebook.utils import get_class_subject_progress, get_classes_needing_scores
 
         test = Assignment.objects.create(
-            assessment_category=AssessmentCategory.objects.get(short_name='EX'), subject=self.maths,
+            class_assigned=self.b4, assessment_category=AssessmentCategory.objects.get(short_name='EX'), subject=self.maths,
             term=self.term, name='EX', points_possible=100, date=date(2025, 10, 1),
         )
         Score.objects.create(student=self.esi, assignment=test, points=60)
+        Assignment.objects.create(  # B5's own test (B4's isn't B5's)
+            class_assigned=self.b5, assessment_category=test.assessment_category, subject=self.maths,
+            term=self.term, name='EX', points_possible=100, date=date(2025, 10, 1),
+        )
         self._promote_esi_before_year_switch()
 
         b4 = next(row for row in get_classes_needing_scores(self.term, [self.b4, self.b5]) if row['class'] == self.b4)
@@ -2520,12 +2546,12 @@ class ReleaseReviewFixesTests(PastTermTestCase):
 
         quiz = AssessmentCategory.objects.create(name='Quiz', short_name='QZ', percentage=0, max_assessments=0)
         quiz_test = Assignment.objects.create(
-            assessment_category=quiz, subject=self.maths, term=self.term,
+            class_assigned=self.b4, assessment_category=quiz, subject=self.maths, term=self.term,
             name='QZ (Oct 01)', points_possible=20, date=date(2025, 10, 1),
         )
         AssessmentCategory.objects.filter(pk=quiz.pk).update(is_active=False)
 
-        options = _category_options(self.maths, self.term, moving=quiz_test)
+        options = _category_options(self.b4, self.maths, self.term, moving=quiz_test)
 
         own = [o for o in options if o['selected']]
         self.assertEqual([o['value'] for o in own], [quiz.pk])
@@ -2567,14 +2593,14 @@ class ReleaseReviewFixesTests(PastTermTestCase):
         self.assertIn('Missing required fields', response['HX-Trigger'])
 
         response = self.client.post(reverse('gradebook:assignment_create'),
-                                    {'subject_id': self.maths.pk, 'category_id': 'y', 'date': '2025-10-01'},
+                                    {'class_id': self.b4.pk, 'subject_id': self.maths.pk, 'category_id': 'y', 'date': '2025-10-01'},
                                     HTTP_HX_REQUEST='true')
         self.assertIn('Choose a category', response['HX-Trigger'])
 
         # A real category id still works (categories have UUID keys).
         category = AssessmentCategory.objects.create(name='Quiz', short_name='QZ', percentage=0, max_assessments=0)
         self.client.post(reverse('gradebook:assignment_create'),
-                         {'subject_id': self.maths.pk, 'category_id': str(category.pk), 'date': '2025-10-01'},
+                         {'class_id': self.b4.pk, 'subject_id': self.maths.pk, 'category_id': str(category.pk), 'date': '2025-10-01'},
                          HTTP_HX_REQUEST='true')
         self.assertTrue(Assignment.objects.filter(assessment_category=category).exists())
 
@@ -2640,6 +2666,7 @@ class ScoreAuditRetentionTests(GradebookTenantTestCase):
         category = AssessmentCategory.objects.create(name='Exam', short_name='EX', percentage=100)
         assignment = Assignment.objects.create(
             assessment_category=category, subject=subject, term=term, name='Exam', points_possible=100,
+            class_assigned=self._a_class(),
             date=date(2025, 10, 1),
         )
         student = Student.objects.create(
@@ -2670,7 +2697,7 @@ class ReviewFixTestCase(PastTermTestCase):
             )
         self.exam = AssessmentCategory.objects.get(short_name='EX')
         self.maths_exam = Assignment.objects.create(
-            assessment_category=self.exam, subject=self.maths, term=self.term,
+            class_assigned=self.b4, assessment_category=self.exam, subject=self.maths, term=self.term,
             name='Exam', points_possible=100, date=date(2025, 11, 1),
         )
         # English is taught in B4, but nothing has been marked yet.
@@ -2680,7 +2707,7 @@ class ReviewFixTestCase(PastTermTestCase):
             student=self.esi, class_subject=cs, defaults={'is_active': True},
         )
         Assignment.objects.create(
-            assessment_category=self.exam, subject=self.english, term=self.term,
+            class_assigned=self.b4, assessment_category=self.exam, subject=self.english, term=self.term,
             name='Exam', points_possible=100, date=date(2025, 11, 2),
         )
         self._login(self.admin)
@@ -2835,3 +2862,129 @@ class TermClassAndLastTermTests(ReviewFixTestCase):
             self.client.post(reverse('gradebook:toggle_lock', args=[self.term.pk]))
         sent = {call.args[0] for call in send.call_args_list}
         self.assertIn(self.b4.pk, sent)
+
+
+class TestsBelongToAClassTests(PastTermTestCase):
+    """Each class has its own tests: shown, limited and changed per class."""
+
+    def setUp(self):
+        super().setUp()
+        self.exam = AssessmentCategory.objects.get(short_name='EX')
+        self.b4_test = Assignment.objects.create(
+            class_assigned=self.b4, assessment_category=self.exam, subject=self.maths, term=self.term,
+            name='EX (Oct 01)', points_possible=50, date=date(2025, 10, 1),
+        )
+        self.b5_test = Assignment.objects.create(
+            class_assigned=self.b5, assessment_category=self.exam, subject=self.maths, term=self.term,
+            name='EX (Oct 01)', points_possible=100, date=date(2025, 10, 1),
+        )
+
+    def test_each_sheet_shows_only_its_own_tests(self):
+        self._login(self.admin)
+        response = self.client.get(reverse('gradebook:score_entry_form', args=[self.b4.pk, self.maths.pk]))
+        self.assertEqual(response.context['assignments'], [self.b4_test])
+        self._login(self.teacher_user)
+        response = self.client.get(reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk]))
+        self.assertEqual(response.context['assignments'], [self.b4_test])
+
+    def test_a_score_cannot_go_on_another_classs_test(self):
+        self._login(self.admin)
+        response = self.client.post(reverse('gradebook:score_save'), {
+            'student_id': self.esi.pk, 'assignment_id': self.b5_test.pk, 'points': '40',
+        }, HTTP_HX_REQUEST='true')
+        self.assertIn('not_enrolled', response['HX-Trigger'])
+        self.assertFalse(Score.objects.filter(student=self.esi).exists())
+
+        self.client.post(reverse('gradebook:score_save'), {
+            'student_id': self.esi.pk, 'assignment_id': self.b4_test.pk, 'points': '40',
+        }, HTTP_HX_REQUEST='true')
+        self.assertTrue(Score.objects.filter(student=self.esi, assignment=self.b4_test).exists())
+
+    def test_teacher_changes_only_their_own_classs_tests(self):
+        self._login(self.teacher_user)  # teaches B4 Maths, not B5
+        response = self.client.post(
+            reverse('gradebook:assignment_edit', args=[self.b5_test.pk]), {'points_possible': '20'},
+        )
+        self.assertIn('not assigned to teach', response['HX-Trigger'])
+        self.b5_test.refresh_from_db()
+        self.assertEqual(self.b5_test.points_possible, 100)
+
+        self.client.post(reverse('gradebook:assignment_edit', args=[self.b4_test.pk]), {'points_possible': '60'})
+        self.b4_test.refresh_from_db()
+        self.assertEqual(self.b4_test.points_possible, 60)
+
+    def test_changing_a_test_marks_only_its_class_out_of_date(self):
+        from gradebook.models import ClassTermCalculation
+
+        ClassTermCalculation.objects.all().delete()
+        self._login(self.admin)
+        self.client.post(reverse('gradebook:assignment_edit', args=[self.b4_test.pk]), {'points_possible': '60'})
+        changed = set(ClassTermCalculation.objects.filter(changed_at__isnull=False).values_list('class_assigned', flat=True))
+        self.assertEqual(changed, {self.b4.pk})
+
+    def test_sheet_groups_by_category_and_matches_the_grade(self):
+        AssessmentCategory.objects.filter(pk=self.exam.pk).update(percentage=70)
+        ca = AssessmentCategory.objects.create(
+            name='Class Assessment', short_name='CA', percentage=30, max_assessments=0, order=0,
+        )
+        quiz = Assignment.objects.create(
+            class_assigned=self.b4, assessment_category=ca, subject=self.maths, term=self.term,
+            name='Quiz 1', points_possible=10, date=date(2025, 9, 20),
+        )
+        Assignment.objects.create(
+            class_assigned=self.b4, assessment_category=ca, subject=self.maths, term=self.term,
+            name='Quiz 2', points_possible=20, date=date(2025, 9, 27),
+        )
+        Score.objects.create(student=self.esi, assignment=quiz, points=8)
+        Score.objects.create(student=self.esi, assignment=self.b4_test, points=35)  # out of 50
+
+        self._login(self.teacher_user)
+        response = self.client.get(reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk]))
+        sheet = response.context['sheet']
+        self.assertEqual([g['category'].short_name for g in sheet['groups']], ['CA', 'EX'])
+        self.assertEqual([t.name for t in sheet['groups'][0]['tests']], ['Quiz 1', 'Quiz 2'])
+        (row,) = sheet['rows']
+        # CA: 8 of 10 marked so far (Quiz 2 blank) = 80% of 30; exam 35/50 = 70% of 70
+        self.assertEqual([g['result'] for g in row['groups']], [Decimal('24.0'), Decimal('49.0')])
+        self.assertEqual(row['total'], Decimal('73.00'))
+        self.assertEqual(sheet['missing'], 1)
+        grade = SubjectTermGrade.objects.get(student=self.esi, subject=self.maths, term=self.term)
+        self.assertEqual(grade.total_score, row['total'])
+        self.assertContains(response, 'data-result data-category')
+
+    def test_one_student_views_show_results_and_total(self):
+        Score.objects.create(student=self.esi, assignment=self.b4_test, points=40)  # 40/50 of 100% = 80
+        self._login(self.teacher_user)
+        response = self.client.get(
+            reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk]) + f'?view=student&student_id={self.esi.pk}'
+        )
+        self.assertEqual(response.context['current_row']['total'], Decimal('80.00'))
+        self.assertContains(response, 'Total so far')
+        self.assertContains(response, 'data-category="%s"' % self.exam.pk)
+
+        self._login(self.admin)
+        response = self.client.get(
+            reverse('gradebook:score_entry_student', args=[self.b4.pk, self.maths.pk, self.esi.pk])
+        )
+        self.assertContains(response, 'Total so far')
+        self.assertContains(response, '80.0')
+
+    def test_dashboards_count_each_classs_own_tests(self):
+        from gradebook.utils import marking_grid
+
+        Score.objects.create(student=self.esi, assignment=self.b4_test, points=40)
+        grid = marking_grid(self.term)
+        b4_row = next(r for r in grid['rows'] if r['class'] == self.b4)
+        (cell,) = [c for c in b4_row['cells'] if c]
+        self.assertEqual((cell['tests'], cell['entered'], cell['expected'], cell['percent']), (1, 1, 1, 100))
+
+        self._login(self.admin)
+        response = self.client.get(reverse('gradebook:index'))
+        self.assertContains(response, 'Marking progress')
+
+        self._login(self.teacher_user)
+        response = self.client.get(reverse('core:my_grading'))
+        (item,) = response.context['class_data']
+        self.assertEqual((item['assignments'], item['missing'], item['progress']), (1, 0, 100))
+        exam = next(c for c in item['categories'] if c['category'] == self.exam)
+        self.assertEqual(exam['count'], 1)

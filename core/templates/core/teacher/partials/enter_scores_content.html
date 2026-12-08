@@ -102,47 +102,12 @@
 </div>
 {% endif %}
 
-{% if not assignments %}
-<!-- No Assignments -->
-<div class="card bg-base-100 shadow-sm border border-base-200" x-data="{ adding: true }">
-    {% if editing_allowed %}{% include "gradebook/includes/add_assessment_form.html" %}{% endif %}
-    <div class="card-body py-8 text-center">
-        <div class="w-14 h-14 mx-auto mb-3 rounded-full bg-warning/10 flex items-center justify-center">
-            <i class="fa-solid fa-clipboard-list text-warning text-xl"></i>
-        </div>
-        <h3 class="font-semibold mb-2">No assessments yet</h3>
-        <p class="text-sm text-base-content/60 mb-4">
-            {% if editing_allowed %}Add the first one above: choose its category and the day it was recorded.{% else %}Nothing has been recorded for this term.{% endif %}
-        </p>
-        {% if editing_allowed %}
-        <button type="button" class="btn btn-primary btn-sm" x-show="!adding" @click="adding = true">
-            <i class="fa-solid fa-plus"></i> Add assessment
-        </button>
-        {% endif %}
-    </div>
-</div>
-
-{% elif not students %}
-<!-- No Students -->
-<div class="card bg-base-100 shadow-sm border border-base-200">
-    <div class="card-body py-8 text-center">
-        <div class="w-14 h-14 mx-auto mb-3 rounded-full bg-info/10 flex items-center justify-center">
-            <i class="fa-solid fa-users-slash text-info text-xl"></i>
-        </div>
-        <h3 class="font-semibold mb-2">No Students</h3>
-        <p class="text-sm text-base-content/60">No active students in this class.</p>
-    </div>
-</div>
-
-{% else %}
-
+{% if view_mode == 'student' and current_student and assignments %}
 <!-- Offline warning banner -->
 <div id="offline-banner" class="alert alert-warning py-2 mb-3 hidden">
     <i class="fa-solid fa-wifi-slash text-sm"></i>
     <span class="text-sm">You are offline. Scores will not save until you reconnect.</span>
 </div>
-
-{% if view_mode == 'student' and current_student %}
 <!-- STUDENT VIEW - Per-student with category-grouped cards -->
 <div id="student-score-view" class="card bg-base-100 shadow-sm border border-base-200">
     <div class="card-body p-2 sm:p-3 md:p-4">
@@ -218,58 +183,63 @@
             <span class="text-sm">You are offline. Scores will not save until you reconnect.</span>
         </div>
 
-        <!-- Score Entry Cards by Category -->
-        {% if assignments_by_category %}
-        <div class="space-y-3 sm:space-y-4">
-            {% for category, category_assignments in assignments_by_category.items %}
-            <div class="bg-base-200/50 rounded-xl p-2 sm:p-3">
-                <div class="flex items-center justify-between mb-2 sm:mb-3">
-                    <h4 class="font-bold text-sm flex items-center gap-2">
-                        <span class="badge badge-ghost badge-sm">{{ category.short_name }}</span>
-                        {{ category.name }}
-                    </h4>
-                    <span class="text-xs text-base-content/60">{{ category.percentage }}%</span>
-                </div>
-
-                <div class="space-y-1.5 sm:space-y-2">
-                    {% for assignment in category_assignments %}
-                    <div class="bg-base-100 rounded-lg p-2 sm:p-3 flex items-center gap-2 sm:gap-3">
-                        <div class="flex-1 min-w-0">
-                            <div class="font-medium text-sm truncate">{{ assignment.name }}</div>
-                            <div class="text-xs text-base-content/60">Max: {{ assignment.points_possible }}</div>
-                        </div>
-                        <div class="flex items-center gap-1.5 sm:gap-2">
-                            <input type="number"
-                                   class="input input-bordered w-20 h-11 sm:h-12 text-center text-lg font-bold score-input-mobile {% if not editing_allowed %}input-disabled{% endif %}"
-                                   name="points"
-                                   data-student="{{ current_student.pk }}"
-                                   data-assignment="{{ assignment.pk }}"
-                                   data-max="{{ assignment.points_possible }}"
-                                   aria-label="Score for {{ assignment.name }}"
-                                   min="0"
-                                   max="{{ assignment.points_possible }}"
-                                   step="0.5"
-                                   inputmode="decimal"
-                                   value="{% with score=current_student_scores|get_item:assignment.id %}{{ score|default:'' }}{% endwith %}"
-                                   {% if editing_allowed %}
-                                   hx-post="{% url 'gradebook:score_save' %}"
-                                   hx-trigger="change"
-                                   hx-vals='{"student_id": "{{ current_student.pk }}", "assignment_id": "{{ assignment.pk }}"}'
-                                   hx-include="this"
-                                   hx-swap="none"
-                                   {% else %}disabled{% endif %}>
-                            <span class="text-base-content/40 text-xs sm:text-sm">/ {{ assignment.points_possible }}</span>
-                        </div>
-                    </div>
-                    {% endfor %}
-                </div>
+        <!-- Score cards by category, with this student's result in each and their total -->
+        {% if current_row %}
+        <div data-sheet-row>
+            <div class="flex items-center justify-between rounded-xl bg-primary/10 px-3 py-2 mb-3">
+                <span class="text-sm font-semibold">Total so far</span>
+                <span class="text-lg font-bold tabular-nums"><span data-total>{% if current_row.total is not None %}{{ current_row.total|floatformat:1 }}{% else %}–{% endif %}</span><span class="text-xs font-normal text-base-content/60"> / 100</span></span>
             </div>
-            {% endfor %}
-        </div>
-        {% else %}
-        <div class="text-center py-8 text-base-content/40">
-            <i class="fa-solid fa-clipboard-list text-3xl mb-2"></i>
-            <p class="text-sm">No assignments yet</p>
+            <div class="space-y-3 sm:space-y-4">
+                {% for g in current_row.groups %}
+                <div class="bg-base-200/50 rounded-xl p-2 sm:p-3">
+                    <div class="flex items-center justify-between gap-2 mb-2">
+                        <h4 class="font-bold text-sm flex items-center gap-2 min-w-0">
+                            <span class="truncate">{{ g.category.name }}</span>
+                            <span class="badge badge-sm badge-primary badge-outline shrink-0">{{ g.weight }}%</span>
+                        </h4>
+                        <span class="text-sm font-semibold tabular-nums shrink-0" title="Result in {{ g.category.name }}">
+                            <span data-result data-category="{{ g.category.pk }}" data-weight="{{ g.weight }}">{% if g.result is not None %}{{ g.result|floatformat:1 }}{% else %}–{% endif %}</span><span class="text-xs font-normal text-base-content/60"> / {{ g.weight }}</span>
+                        </span>
+                    </div>
+                    {% if g.cells %}
+                    <div class="space-y-1.5 sm:space-y-2">
+                        {% for cell in g.cells %}
+                        <div class="bg-base-100 rounded-lg p-2 sm:p-3 flex items-center gap-2 sm:gap-3">
+                            <div class="flex-1 min-w-0">
+                                <div class="font-medium text-sm truncate">{{ cell.test.name }}</div>
+                                <div class="text-xs text-base-content/60">Out of {{ cell.test.points_possible|floatformat:"-2" }}</div>
+                            </div>
+                            <div class="flex items-center gap-1.5 sm:gap-2">
+                                <input type="number"
+                                       class="input input-bordered w-20 h-11 sm:h-12 text-center text-lg font-bold score-input-mobile {% if not editing_allowed %}input-disabled{% endif %}"
+                                       name="points"
+                                       placeholder="–"
+                                       data-student="{{ current_student.pk }}"
+                                       data-assignment="{{ cell.test.pk }}"
+                                       data-category="{{ g.category.pk }}"
+                                       data-max="{{ cell.test.points_possible }}"
+                                       aria-label="Score for {{ cell.test.name }}"
+                                       min="0" max="{{ cell.test.points_possible }}" step="0.5" inputmode="decimal"
+                                       value="{% if cell.points is not None %}{{ cell.points|floatformat:'-2' }}{% endif %}"
+                                       {% if editing_allowed %}
+                                       hx-post="{% url 'gradebook:score_save' %}"
+                                       hx-trigger="change, blur[this.classList.contains('not-saved')]"
+                                       hx-vals='{"student_id": "{{ current_student.pk }}", "assignment_id": "{{ cell.test.pk }}"}'
+                                       hx-include="this"
+                                       hx-swap="none"
+                                       {% else %}disabled{% endif %}>
+                                <span class="text-base-content/40 text-xs sm:text-sm">/ {{ cell.test.points_possible|floatformat:"-2" }}</span>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <p class="text-xs text-base-content/50 px-1">No tests in this category yet.</p>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </div>
         </div>
         {% endif %}
 
@@ -282,147 +252,32 @@
 </div>
 
 {% else %}
-<!-- TABLE VIEW - Full grid (default view) -->
+<!-- TABLE VIEW: the shared score sheet, grouped by category -->
 <div id="table-score-view">
-    <!-- Mobile hint - suggest student view for easier entry -->
     <div class="md:hidden alert alert-info py-2 mb-3">
         <i class="fa-solid fa-lightbulb text-sm shrink-0"></i>
-        <span class="text-sm flex-1">Tip: Student View is easier on mobile</span>
+        <span class="text-sm flex-1">Tip: Student View is easier on a phone</span>
         <a href="{% url 'core:enter_scores' class_obj.pk subject.pk %}?view=student"
            hx-get="{% url 'core:enter_scores' class_obj.pk subject.pk %}?view=student"
-           hx-target="#main-content"
-           hx-push-url="true"
-           hx-swap="innerHTML"
-           hx-select="unset"
+           hx-target="#main-content" hx-push-url="true" hx-swap="innerHTML" hx-select="unset"
            class="btn btn-info btn-xs shrink-0">
             Switch <i class="fa-solid fa-arrow-right ml-1"></i>
         </a>
     </div>
+    {% if not assignments and editing_allowed %}
+    <div class="alert alert-info mb-3 py-2">
+        <i class="fa-solid fa-circle-info text-sm"></i>
+        <span class="text-sm">No tests yet for this term. Use the <i class="fa-solid fa-plus"></i> beside a category to add one.</span>
+    </div>
+    {% endif %}
     <div class="card bg-base-100 shadow-sm border border-base-200" x-data="{ adding: false, editing: null }">
-        <div class="card-body p-0">
-            {% if editing_allowed %}
-            {% include "gradebook/includes/add_assessment_form.html" %}
-            {% include "gradebook/includes/edit_assessment_forms.html" %}
-            {% endif %}
-            <!-- Category Legend -->
-            <div class="flex flex-wrap items-center gap-3 p-3 border-b border-base-200 bg-base-200/30">
-                <span class="text-xs font-medium">Categories:</span>
-                {% for cat in categories %}
-                <span class="badge badge-outline badge-xs gap-1">{{ cat.name|escape }} ({{ cat.percentage }}%)</span>
-                {% endfor %}
-                {% if editing_allowed %}
-                <span class="flex-1"></span>
-                <button type="button" class="btn btn-sm btn-primary gap-1.5 shrink-0"
-                        title="Add an assessment" aria-label="Add an assessment"
-                        @click="adding = !adding; editing = null">
-                    <i class="fa-solid fa-plus"></i> Add assessment
-                </button>
-                {% endif %}
-            </div>
-
-            <!-- Scores Table -->
-            <div class="overflow-x-auto scroll-shadow-container">
-                <table class="table table-xs sm:table-sm table-pin-rows table-pin-cols">
-                    <thead>
-                        <tr class="bg-base-200">
-                            <th class="sticky left-0 bg-base-200 z-20 min-w-[100px] sm:min-w-[120px] md:min-w-[160px]">
-                                <span class="hidden md:inline">Student</span>
-                                <span class="md:hidden">Name</span>
-                            </th>
-                            {% for assignment in assignments %}
-                            <th class="text-center min-w-[64px] sm:min-w-[70px] md:min-w-20">
-                                {% if editing_allowed %}
-                                <button type="button" class="w-full rounded-md px-1 py-0.5 hover:bg-primary/10 hover:text-primary"
-                                        :class="editing === '{{ assignment.pk }}' && 'bg-primary/10 text-primary'"
-                                        title="Change or delete {{ assignment.name }}"
-                                        @click="editing = editing === '{{ assignment.pk }}' ? null : '{{ assignment.pk }}'; adding = false">
-                                {% endif %}
-                                <div class="text-xs">{{ assignment.assessment_category.short_name }}{% if editing_allowed %} <i class="fa-solid fa-pen text-[9px] opacity-50"></i>{% endif %}</div>
-                                <div class="text-xs font-normal text-base-content/60 truncate max-w-[56px] sm:max-w-[60px] md:max-w-none" title="{{ assignment.name }}">{{ assignment.name }}</div>
-                                <div class="text-xs font-normal text-base-content/40">/ {{ assignment.points_possible }}</div>
-                                {% if editing_allowed %}</button>{% endif %}
-                            </th>
-                            {% endfor %}
-                            <th class="text-center bg-base-200 min-w-[60px]">Total</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for student in students %}
-                        <tr class="hover">
-                            <td class="sticky left-0 bg-base-100 z-10 py-1 sm:py-2">
-                                <a href="{% url 'core:enter_scores' class_obj.pk subject.pk %}?view=student&student_id={{ student.pk }}"
-                                   hx-get="{% url 'core:enter_scores' class_obj.pk subject.pk %}?view=student&student_id={{ student.pk }}"
-                                   hx-target="#main-content"
-                                   hx-push-url="true"
-                                   hx-swap="innerHTML"
-                                   hx-select="unset"
-                                   class="md:pointer-events-none md:no-underline block">
-                                    <div class="font-medium text-xs sm:text-sm md:text-base">
-                                        <span class="md:hidden">{{ student.last_name|slice:":8" }}, {{ student.first_name.0 }}.</span>
-                                        <span class="hidden md:inline">{{ student.last_name }}, {{ student.first_name }}</span>
-                                    </div>
-                                    <div class="text-xs text-base-content/60 hidden md:block">{{ student.admission_number }}</div>
-                                </a>
-                            </td>
-                            {% for assignment in assignments %}
-                            <td class="text-center p-0.5 sm:p-1">
-                                {% with score=scores_dict|get_item:student.id|get_item:assignment.id %}
-                                <input type="number"
-                                       class="input input-bordered w-14 h-9 sm:w-16 sm:h-10 md:h-8 text-center text-sm sm:text-base md:text-sm font-medium score-input {% if not editing_allowed %}input-disabled{% endif %}"
-                                       name="points"
-                                       data-student="{{ student.id }}"
-                                       data-assignment="{{ assignment.id }}"
-                                       data-max="{{ assignment.points_possible }}"
-                                       aria-label="Score for {{ student.full_name }} - {{ assignment.name }}"
-                                       min="0"
-                                       max="{{ assignment.points_possible }}"
-                                       step="0.5"
-                                       inputmode="decimal"
-                                       value="{{ score|default:'' }}"
-                                       {% if editing_allowed %}
-                                       hx-post="{% url 'gradebook:score_save' %}"
-                                       hx-trigger="change"
-                                       hx-vals='{"student_id": "{{ student.id }}", "assignment_id": "{{ assignment.id }}"}'
-                                       hx-include="this"
-                                       hx-swap="none"
-                                       {% else %}disabled{% endif %}>
-                                {% endwith %}
-                            </td>
-                            {% endfor %}
-                            <td class="text-center bg-base-100 font-bold text-xs">
-                                <span class="student-total" data-student="{{ student.id }}">{% with total=student_totals|get_item:student.id %}{{ total|default:"-" }}{% endwith %}</span>
-                            </td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-
-            <!-- Auto-save indicator -->
-            <div class="py-3 text-center text-[11px] text-base-content/40">
-                <i class="fa-solid fa-cloud-arrow-up"></i>
-                Scores save automatically
-            </div>
+        <div class="card-body p-2 sm:p-3">
+            {% include "gradebook/includes/score_sheet.html" %}
         </div>
     </div>
 </div>
-{% endif %}
-
 {% endif %}
 </div><!-- end score-entry-container -->
-
-<!-- Error tooltip (table view — fixed position) -->
-<div id="score-error-tooltip" class="fixed z-[100] hidden pointer-events-none">
-    <div class="bg-error text-error-content text-xs rounded-lg shadow-lg px-3 py-2 max-w-52 pointer-events-auto">
-        <div class="flex items-start gap-2">
-            <i class="fa-solid fa-circle-exclamation mt-0.5 flex-shrink-0"></i>
-            <div>
-                <div class="font-semibold" id="tooltip-message"></div>
-                <div class="text-error-content/80 mt-0.5 text-[11px]" id="tooltip-hint"></div>
-            </div>
-        </div>
-    </div>
-</div>
 
 <!-- Error tooltip (student view — bottom sheet) -->
 <div id="score-error-tooltip-mobile" class="fixed z-50 hidden left-4 right-4 bottom-20">
@@ -703,135 +558,6 @@ function hideErrorTooltipMobile() {
     };
 })();
 
-{% else %}
-// ---- Table view init ----
-(function initTableScoreForm() {
-    if (typeof window.ScoreEntry === 'undefined') {
-        setTimeout(initTableScoreForm, 10);
-        return;
-    }
-
-    var errorTooltipTimeout = null;
-    var currentErrorInput = null;
-    var container = document.getElementById('table-score-view');
-
-    function showErrorTooltip(input, message, hint) {
-        var tooltip = document.getElementById('score-error-tooltip');
-        var messageEl = document.getElementById('tooltip-message');
-        var hintEl = document.getElementById('tooltip-hint');
-        if (!tooltip) return;
-
-        if (errorTooltipTimeout) clearTimeout(errorTooltipTimeout);
-
-        messageEl.textContent = message;
-        hintEl.textContent = hint || '';
-        hintEl.style.display = hint ? 'block' : 'none';
-
-        var rect = input.getBoundingClientRect();
-        var tooltipWidth = 210;
-        var tooltipHeight = 60;
-        var padding = 8;
-
-        var top = rect.bottom + padding;
-        var left = rect.left;
-
-        if (top + tooltipHeight > window.innerHeight) {
-            top = rect.top - tooltipHeight - padding;
-        }
-        if (left + tooltipWidth > window.innerWidth - padding) {
-            left = window.innerWidth - tooltipWidth - padding;
-        }
-        if (left < padding) left = padding;
-        if (top < padding) top = padding;
-
-        tooltip.style.top = top + 'px';
-        tooltip.style.left = left + 'px';
-        tooltip.classList.remove('hidden');
-        currentErrorInput = input;
-
-        errorTooltipTimeout = setTimeout(function() {
-            hideErrorTooltip();
-        }, 4000);
-    }
-
-    function hideErrorTooltip() {
-        var tooltip = document.getElementById('score-error-tooltip');
-        if (tooltip) tooltip.classList.add('hidden');
-        currentErrorInput = null;
-    }
-
-    // Wire callbacks
-    ScoreEntry.callbacks.showErrorTooltip = showErrorTooltip;
-    ScoreEntry.callbacks.hideErrorTooltip = hideErrorTooltip;
-    ScoreEntry.callbacks.markInputError = function(input, message, hint) {
-        var indicator = input.parentElement.querySelector('.error-indicator');
-        if (!indicator) {
-            indicator = document.createElement('div');
-            indicator.className = 'error-indicator absolute -top-1 -right-1 w-4 h-4 bg-error rounded-full flex items-center justify-center cursor-help';
-            indicator.innerHTML = '<i class="fa-solid fa-exclamation text-[10px] text-error-content"></i>';
-            indicator.title = message;
-            input.parentElement.style.position = 'relative';
-            input.parentElement.appendChild(indicator);
-            indicator.addEventListener('click', function(e) {
-                e.stopPropagation();
-                showErrorTooltip(input, message, hint);
-            });
-        }
-    };
-    ScoreEntry.callbacks.clearInputError = function(input) {
-        var indicator = input.parentElement.querySelector('.error-indicator');
-        if (indicator) indicator.remove();
-        if (currentErrorInput === input) hideErrorTooltip();
-    };
-
-    ScoreEntry.setupInputs(container);
-
-    // Calculate totals for table view (teacher-specific total column)
-    function calculateTotals() {
-        if (!container) return;
-        var students = {};
-        container.querySelectorAll('.score-input').forEach(function(input) {
-            var studentId = input.dataset.student;
-            var value = parseFloat(input.value) || 0;
-            if (!students[studentId]) students[studentId] = 0;
-            students[studentId] += value;
-        });
-        container.querySelectorAll('.student-total').forEach(function(span) {
-            var studentId = span.dataset.student;
-            var total = students[studentId] || 0;
-            span.textContent = total > 0 ? total.toFixed(1) : '-';
-        });
-    }
-
-    // Update totals on input
-    if (container) {
-        container.addEventListener('input', function(e) {
-            if (e.target.matches('.score-input')) calculateTotals();
-        });
-    }
-
-    calculateTotals();
-
-    // Clean up previous view's global listeners
-    if (window._scoreFormCleanup) window._scoreFormCleanup();
-
-    function handleClick(e) {
-        if (!e.target.closest('.score-input') && !e.target.closest('#score-error-tooltip') && !e.target.closest('.error-indicator')) {
-            hideErrorTooltip();
-        }
-    }
-    function handleScroll() {
-        hideErrorTooltip();
-    }
-
-    document.addEventListener('click', handleClick);
-    document.addEventListener('scroll', handleScroll, { capture: true });
-
-    window._scoreFormCleanup = function() {
-        document.removeEventListener('click', handleClick);
-        document.removeEventListener('scroll', handleScroll, { capture: true });
-    };
-})();
 {% endif %}
 </script>
 

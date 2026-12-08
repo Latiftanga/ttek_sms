@@ -130,26 +130,34 @@
             <span class="text-sm">You are offline. Scores will be saved locally and synced when you reconnect.</span>
         </div>
 
-        <!-- Score Entry Cards by Category -->
+        <!-- Score cards by category, with this student's result in each and their total -->
         {% if assignments_by_category %}
+        <div data-sheet-row>
+        <div class="flex items-center justify-between rounded-xl bg-primary/10 px-3 py-2 mb-3">
+            <span class="text-sm font-semibold">Total so far</span>
+            <span class="text-lg font-bold tabular-nums"><span data-total>{% if current_row.total is not None %}{{ current_row.total|floatformat:1 }}{% else %}–{% endif %}</span><span class="text-xs font-normal text-base-content/60"> / 100</span></span>
+        </div>
         <div class="space-y-3 sm:space-y-4">
-            {% for category, category_assignments in assignments_by_category.items %}
+            {% for g in current_row.groups %}
             <div class="bg-base-200/50 rounded-xl p-2 sm:p-3">
-                <div class="flex items-center justify-between mb-2 sm:mb-3">
-                    <h4 class="font-bold text-sm flex items-center gap-2">
-                        <span class="badge badge-ghost badge-sm">{{ category.short_name }}</span>
-                        {{ category.name }}
+                <div class="flex items-center justify-between gap-2 mb-2">
+                    <h4 class="font-bold text-sm flex items-center gap-2 min-w-0">
+                        <span class="truncate">{{ g.category.name }}</span>
+                        <span class="badge badge-sm badge-primary badge-outline shrink-0">{{ g.weight }}%</span>
                     </h4>
-                    <span class="text-xs text-base-content/60">{{ category.percentage }}%</span>
+                    <span class="text-sm font-semibold tabular-nums shrink-0" title="Result in {{ g.category.name }}">
+                        <span data-result data-category="{{ g.category.pk }}" data-weight="{{ g.weight }}">{% if g.result is not None %}{{ g.result|floatformat:1 }}{% else %}–{% endif %}</span><span class="text-xs font-normal text-base-content/60"> / {{ g.weight }}</span>
+                    </span>
                 </div>
 
+                {% if not g.cells %}<p class="text-xs text-base-content/50 px-1">No tests in this category yet.</p>{% endif %}
                 <div class="space-y-1.5 sm:space-y-2">
-                    {% for assignment in category_assignments %}
+                    {% for cell in g.cells %}{% with assignment=cell.test %}
                     <div class="bg-base-100 rounded-lg p-2 sm:p-3">
                         <div class="flex items-center gap-2 sm:gap-3">
                             <div class="flex-1 min-w-0">
                                 <div class="font-medium text-sm truncate">{{ assignment.name }}</div>
-                                <div class="text-xs text-base-content/60">Max: {{ assignment.points_possible }}</div>
+                                <div class="text-xs text-base-content/60">Out of {{ assignment.points_possible|floatformat:"-2" }}</div>
                             </div>
                             <div class="flex items-center gap-1.5 sm:gap-2">
                                 <input type="number"
@@ -157,13 +165,15 @@
                                        name="points"
                                        data-student="{{ student.pk }}"
                                        data-assignment="{{ assignment.pk }}"
+                                       data-category="{{ g.category.pk }}"
                                        data-max="{{ assignment.points_possible }}"
+                                       placeholder="–"
                                        aria-label="Score for {{ assignment.name }}"
                                        min="0"
                                        max="{{ assignment.points_possible }}"
                                        step="0.5"
                                        inputmode="decimal"
-                                       value="{{ scores_dict|get_item:assignment.pk|default:'' }}"
+                                       value="{% if cell.points is not None %}{{ cell.points|floatformat:'-2' }}{% endif %}"
                                        {% if editing_allowed %}
                                        hx-post="{% url 'gradebook:score_save' %}"
                                        hx-trigger="change delay:150ms, blur[this.classList.contains('not-saved')]"
@@ -183,7 +193,7 @@
                                    placeholder="Feedback (optional)"
                                    value="{{ feedback_dict|get_item:assignment.pk|default:'' }}"
                                    hx-post="{% url 'gradebook:score_feedback_save' %}"
-                                   hx-trigger="change delay:300ms, blur[this.classList.contains('not-saved')]"
+                                   hx-trigger="change delay:300ms"
                                    hx-vals='{"student_id": "{{ student.pk }}", "assignment_id": "{{ assignment.pk }}"}'
                                    hx-include="this"
                                    hx-swap="none">
@@ -194,10 +204,11 @@
                         </div>
                         {% endif %}
                     </div>
-                    {% endfor %}
+                    {% endwith %}{% endfor %}
                 </div>
             </div>
             {% endfor %}
+        </div>
         </div>
         {% else %}
         <div class="text-center py-8 text-base-content/40">

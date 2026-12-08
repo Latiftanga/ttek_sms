@@ -1,21 +1,32 @@
 {% comment %}
 Adds an assessment (a new column) from beside a score table. Shown while the
 surrounding Alpine scope has `adding` true; the "+" in the table header sets
-it. On success the page's assignmentsChanged handler reloads the table with
-the new column. Needs: subject, new_assessment_categories, new_assessment_date.
+it; a category's + sets it to that category's id, which is then chosen.
+On success the page's assignmentsChanged handler reloads the table with the
+new column. Needs: class_obj, subject, new_assessment_categories,
+new_assessment_date.
 {% endcomment %}
 <form x-show="adding" x-cloak
       class="flex flex-wrap items-end gap-2 sm:gap-3 p-3 border-b border-primary/20 bg-primary/5 rounded-t-box"
       hx-post="{% url 'gradebook:assignment_create' %}" hx-swap="none"
       x-data="{ marks: '' }">
     <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}">
+    <input type="hidden" name="class_id" value="{{ class_obj.pk }}">
     <input type="hidden" name="subject_id" value="{{ subject.pk }}">
     <div class="w-full text-sm font-semibold"><i class="fa-solid fa-plus text-primary"></i> New assessment</div>
     <label class="flex flex-col gap-1">
         <span class="text-xs text-base-content/70">Category</span>
         <select name="category_id" required class="select select-bordered select-sm"
                 x-ref="category"
-                x-init="$watch('adding', open => open && $nextTick(() => $refs.category.focus()))"
+                x-init="$watch('adding', open => open && $nextTick(() => {
+                    // A category's + passes its id: choose it (and its usual marks)
+                    const picked = typeof open === 'string' && $refs.category.querySelector('option[value=&quot;' + open + '&quot;]');
+                    if (picked && !picked.disabled) {
+                        $refs.category.value = open;
+                        $refs.category.dispatchEvent(new Event('change'));
+                    }
+                    $refs.category.focus();
+                }))"
                 @change="marks = $event.target.selectedOptions[0].dataset.defaultMarks || marks">
             <option value="">Choose…</option>
             {% for opt in new_assessment_categories %}

@@ -419,30 +419,16 @@ class AssessmentCategory(models.Model):
             self.full_clean()
         super().save(*args, **kwargs)
 
-    def get_weight_per_assignment(self, subject, term):
-        """
-        Calculate the weight of each assignment in this category for a specific subject/term.
-        Category weight is divided equally among all assignments.
-        """
-        assignment_count = Assignment.objects.filter(
-            assessment_category=self,
-            subject=subject,
-            term=term
-        ).count()
-
-        if assignment_count == 0:
-            return Decimal('0.0')
-        return Decimal(str(self.percentage)) / Decimal(str(assignment_count))
-
-    def get_assessment_count(self, subject, term):
-        """Get the number of assessments for this category in a subject/term."""
+    def get_assessment_count(self, class_obj, subject, term):
+        """How many tests ``class_obj`` has in this category for subject/term."""
         return Assignment.objects.filter(
             assessment_category=self,
+            class_assigned=class_obj,
             subject=subject,
             term=term
         ).count()
 
-    def get_assessment_status(self, subject, term):
+    def get_assessment_status(self, class_obj, subject, term):
         """
         Check if the assessment count for a subject/term meets the advisory guidelines.
 
@@ -454,7 +440,7 @@ class AssessmentCategory(models.Model):
         - status: 'ok', 'below_min', 'above_max', 'below_expected', 'above_expected'
         - message: human-readable status message
         """
-        count = self.get_assessment_count(subject, term)
+        count = self.get_assessment_count(class_obj, subject, term)
 
         result = {
             'count': count,
@@ -488,12 +474,12 @@ class AssessmentCategory(models.Model):
 
         return result
 
-    def validate_assessment_count(self, subject, term):
+    def validate_assessment_count(self, class_obj, subject, term):
         """
         Validate that the assessment count meets minimum/maximum constraints.
         Raises ValidationError if constraints are violated.
         """
-        status = self.get_assessment_status(subject, term)
+        status = self.get_assessment_status(class_obj, subject, term)
 
         if status['status'] == 'below_min':
             raise ValidationError(status['message'])
@@ -517,8 +503,13 @@ class AssessmentCategory(models.Model):
 
 class Assignment(models.Model):
     """
-    Individual assignment within a category for a specific subject/term.
-    e.g., Quiz 1, Mid-term Test, Final Exam
+    One test, quiz, project or exam a class sat in a subject in a term,
+    e.g. Quiz 1, Mid-term Test, Final Exam - in one of the school's
+    assessment categories.
+
+    Each class has its own: Basic 1's Maths quiz isn't on Basic 6's score
+    sheet, the category limits count per class, and only the class's own
+    subject teacher (or an admin) can change it.
     """
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     assessment_category = models.ForeignKey(
@@ -538,6 +529,12 @@ class Assignment(models.Model):
         on_delete=models.CASCADE,
         related_name='assignments',
         db_index=True
+    )
+    class_assigned = models.ForeignKey(
+        'academics.Class',
+        on_delete=models.PROTECT,
+        related_name='assessments',
+        help_text='The class that sat it',
     )
     name = models.CharField(
         max_length=100,
@@ -559,11 +556,7 @@ class Assignment(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
-        return f"{self.subject.name} - {self.assessment_category.short_name}: {self.name}"
-
-    def get_weight(self):
-        """Get this assignment's weight as a percentage of the final grade"""
-        return self.assessment_category.get_weight_per_assignment(self.subject, self.term)
+        return f"{self.class_assigned} {self.subject.name} - {self.assessment_category.short_name}: {self.name}"
 
     def get_student_score(self, student):
         """Get a specific student's score for this assignment"""
@@ -574,8 +567,9 @@ class Assignment(models.Model):
         ordering = ['term', 'subject', 'assessment_category__order', 'name']
         verbose_name = 'Assignment'
         verbose_name_plural = 'Assignments'
-        unique_together = ['assessment_category', 'subject', 'term', 'name']
+        unique_together = ['assessment_category', 'class_assigned', 'subject', 'term', 'name']
         indexes = [
+            models.Index(fields=['class_assigned', 'subject', 'term']),
             models.Index(fields=['subject', 'term', 'assessment_category']),
         ]
         constraints = [
@@ -632,14 +626,6 @@ class Score(models.Model):
         if self.points is None:
             return Decimal('0')
         return round((Decimal(str(self.points)) / Decimal(str(self.assignment.points_possible))) * 100, 2)
-
-    def get_contribution_to_final_grade(self):
-        """Calculate how much this score contributes to the final grade"""
-        if self.points is None:
-            return Decimal('0')
-        percentage = Decimal(str(self.points)) / Decimal(str(self.assignment.points_possible))
-        weight = self.assignment.get_weight()
-        return round(percentage * weight, 2)
 
     class Meta:
         db_table = 'score'

@@ -438,9 +438,9 @@ def attach_category_scores(subject_grades, categories, category_scores_map):
 # ============ Assessment Status ============
 
 
-def get_all_categories_assessment_status(subject, term):
+def get_all_categories_assessment_status(class_obj, subject, term):
     """
-    Get assessment status for all active categories for a subject/term.
+    Assessment status for all active categories for a class's subject/term.
 
     Returns a list of dicts, each containing:
     - category: the AssessmentCategory instance
@@ -450,13 +450,13 @@ def get_all_categories_assessment_status(subject, term):
     - max: maximum allowed
     - status: ASSESSMENT_OK, ASSESSMENT_BELOW_MIN, ASSESSMENT_ABOVE_MAX, etc.
     - message: human-readable status message
-    - weight_per_assignment: the weight each assignment carries
     """
     categories = list(AssessmentCategory.objects.filter(is_active=True).order_by('order'))
 
     # Single query: count assignments per category for this subject/term
     counts_qs = Assignment.objects.filter(
         assessment_category__in=categories,
+        class_assigned=class_obj,
         subject=subject,
         term=term,
     ).values('assessment_category_id').annotate(count=Count('id'))
@@ -491,18 +491,12 @@ def get_all_categories_assessment_status(subject, term):
                 status['status'] = ASSESSMENT_ABOVE_EXPECTED
                 status['message'] = f'Expected {category.expected_assessments}, has {count}'
 
-        # Weight per assignment
-        if count > 0:
-            status['weight_per_assignment'] = float(Decimal(str(category.percentage)) / Decimal(str(count)))
-        else:
-            status['weight_per_assignment'] = 0.0
-
         results.append(status)
 
     return results
 
 
-def check_subject_assessment_completeness(subject, term):
+def check_subject_assessment_completeness(class_obj, subject, term):
     """
     Check if a subject has all required assessments for all categories.
 
@@ -512,7 +506,7 @@ def check_subject_assessment_completeness(subject, term):
     - issues: list of issue messages (for categories below minimum)
     - warnings: list of warning messages (for categories below expected)
     """
-    statuses = get_all_categories_assessment_status(subject, term)
+    statuses = get_all_categories_assessment_status(class_obj, subject, term)
 
     is_complete = True
     has_warnings = False
@@ -575,21 +569,31 @@ def _class_members(class_ids, term):
 
 def _scores_by_class_subject(term, subject_ids, members):
     """
-    {(class id, subject id): {student id: scores entered}} for ``term``,
-    each student's scores counted in the class(es) they were in then.
+    {(class id, subject id): {student id: scores entered}} for ``term``:
+    scores on each class's own tests, by its members during the term.
     """
-    student_ids = set().union(*members.values()) if members else set()
-    per_student = {}
-    for row in Score.objects.filter(
-        assignment__term=term, assignment__subject_id__in=subject_ids, student_id__in=student_ids,
-    ).values('student_id', 'assignment__subject_id').annotate(count=Count('id')):
-        per_student.setdefault(row['student_id'], {})[row['assignment__subject_id']] = row['count']
     result = {}
-    for class_id, class_students in members.items():
-        for student_id in class_students:
-            for subject_id, count in per_student.get(student_id, {}).items():
-                result.setdefault((class_id, subject_id), {})[student_id] = count
+    for row in Score.objects.filter(
+        assignment__term=term, assignment__subject_id__in=subject_ids,
+        assignment__class_assigned_id__in=list(members),
+    ).values('assignment__class_assigned_id', 'assignment__subject_id', 'student_id').annotate(count=Count('id')):
+        class_id = row['assignment__class_assigned_id']
+        if row['student_id'] in members[class_id]:
+            result.setdefault((class_id, row['assignment__subject_id']), {})[row['student_id']] = row['count']
     return result
+
+
+def _test_counts(term, class_ids=None, subject_ids=None):
+    """{(class id, subject id): number of tests} for ``term`` - each class has its own."""
+    tests = Assignment.objects.filter(term=term)
+    if class_ids is not None:
+        tests = tests.filter(class_assigned_id__in=class_ids)
+    if subject_ids is not None:
+        tests = tests.filter(subject_id__in=subject_ids)
+    return {
+        (row['class_assigned_id'], row['subject_id']): row['n']
+        for row in tests.values('class_assigned_id', 'subject_id').annotate(n=Count('id'))
+    }
 
 
 def calculate_score_entry_progress(current_term):
@@ -625,13 +629,7 @@ def calculate_score_entry_progress(current_term):
     enrolled_ids_by_cs = _subject_takers(cs_ids, current_term)
     enrollment_counts = {cs_id: len(ids) for cs_id, ids in enrolled_ids_by_cs.items()}
 
-    subject_assignment_counts = dict(
-        Assignment.objects.filter(
-            term=current_term
-        ).values('subject_id').annotate(
-            count=Count('id')
-        ).values_list('subject_id', 'count')
-    )
+    test_counts = _test_counts(current_term)
 
     # Scores per (class, subject, student), counted in the class they were in this term.
     assigned_subject_ids = list({cs['subject_id'] for cs in class_subject_data})
@@ -642,8 +640,8 @@ def calculate_score_entry_progress(current_term):
     total_possible_scores = 0
     scores_entered = 0
     for subject_id, class_ids_for_subj in subject_classes.items():
-        assignment_count = subject_assignment_counts.get(subject_id, 0)
         for class_id in class_ids_for_subj:
+            assignment_count = test_counts.get((class_id, subject_id), 0)
             cs_id = cs_id_map.get((class_id, subject_id))
             enrolled = enrollment_counts.get(cs_id, 0) if cs_id else 0
             total_possible_scores += assignment_count * enrolled
@@ -680,11 +678,7 @@ def get_classes_needing_scores(current_term, classes, limit=None):
     enrolled_ids_by_cs = _subject_takers(all_cs_ids, current_term)
     enrollment_counts = {cs_id: len(ids) for cs_id, ids in enrolled_ids_by_cs.items()}
 
-    subject_assignment_counts = dict(
-        Assignment.objects.filter(term=current_term).values('subject_id').annotate(
-            count=Count('id')
-        ).values_list('subject_id', 'count')
-    )
+    test_counts = _test_counts(current_term, class_ids=top_class_ids)
 
     all_subject_ids = set()
     for subj_map in class_subjects_map.values():
@@ -712,7 +706,7 @@ def get_classes_needing_scores(current_term, classes, limit=None):
         for subj_id, cs_id in subject_cs_map.items():
             class_enrolled_ids.update(enrolled_ids_by_cs.get(cs_id, set()))
 
-            assign_count = subject_assignment_counts.get(subj_id, 0)
+            assign_count = test_counts.get((cls.id, subj_id), 0)
             if assign_count > 0:
                 total_assignments += assign_count
                 enrolled = enrollment_counts.get(cs_id, 0)
@@ -762,13 +756,7 @@ def get_class_subject_progress(current_term, class_id):
     takers = _subject_takers(cs_ids, current_term)
     enrollment_counts = {cs_id: len(ids) for cs_id, ids in takers.items()}
 
-    assignment_counts = dict(
-        Assignment.objects.filter(
-            term=current_term, subject_id__in=subject_ids
-        ).values('subject_id').annotate(
-            count=Count('id')
-        ).values_list('subject_id', 'count')
-    )
+    test_counts = _test_counts(current_term, class_ids=[class_id], subject_ids=subject_ids)
 
     # Students taking each subject this term, for per-subject score filtering.
     enrolled_student_ids_by_subject = {cs.subject_id: takers[cs.id] for cs in class_subjects}
@@ -777,6 +765,7 @@ def get_class_subject_progress(current_term, class_id):
     # Count scores per (subject, student) for per-subject enrollment filtering.
     raw_score_qs = Score.objects.filter(
         assignment__term=current_term,
+        assignment__class_assigned_id=class_id,
         assignment__subject_id__in=subject_ids,
         student_id__in=class_students,
     ).values('assignment__subject_id', 'student_id').annotate(
@@ -795,7 +784,7 @@ def get_class_subject_progress(current_term, class_id):
 
     results = []
     for cs in class_subjects:
-        assignments = assignment_counts.get(cs.subject_id, 0)
+        assignments = test_counts.get((cs.class_assigned_id, cs.subject_id), 0)
         enrolled = enrollment_counts.get(cs.id, 0)
         expected = assignments * enrolled
 
@@ -1304,3 +1293,49 @@ def compute_term_attendance_stats(class_obj, valid_days, student_ids, holiday_da
             'holiday_breakdown': dict(holiday_breakdown),
         }
     return result
+
+def marking_grid(term):
+    """
+    How far marking has got for ``term``, class by subject: for the admin's
+    grid. Returns {'subjects', 'rows'}: a row per class, with a cell per
+    subject - {'subject', 'tests', 'students', 'entered', 'expected',
+    'percent'}, or None where the class doesn't take it. Each class's own
+    tests; each class's students during the term.
+    """
+    from academics.models import Class, Subject
+
+    if not term:
+        return {'subjects': [], 'rows': []}
+    class_subjects = list(
+        ClassSubject.objects.filter(class_assigned__is_active=True)
+        .values('id', 'class_assigned_id', 'subject_id')
+    )
+    class_ids = sorted({cs['class_assigned_id'] for cs in class_subjects})
+    subject_ids = sorted({cs['subject_id'] for cs in class_subjects})
+    takers = _subject_takers([cs['id'] for cs in class_subjects], term)
+    tests = _test_counts(term, class_ids=class_ids)
+    entered = _scores_by_class_subject(term, subject_ids, _class_members(class_ids, term))
+
+    cells = {}
+    for cs in class_subjects:
+        key = (cs['class_assigned_id'], cs['subject_id'])
+        students = takers.get(cs['id'], set())
+        count = tests.get(key, 0)
+        expected = count * len(students)
+        done = sum(n for sid, n in entered.get(key, {}).items() if sid in students)
+        cells[key] = {
+            'tests': count,
+            'students': len(students),
+            'entered': done,
+            'expected': expected,
+            'percent': round(done / expected * 100) if expected else None,
+        }
+    subjects = list(Subject.objects.filter(pk__in=subject_ids).order_by('name'))
+    rows = []
+    for class_obj in Class.objects.filter(pk__in=class_ids).order_by('level_type', 'level_number', 'name'):
+        row_cells = []
+        for subject in subjects:
+            cell = cells.get((class_obj.pk, subject.pk))
+            row_cells.append(dict(cell, subject=subject) if cell else None)
+        rows.append({'class': class_obj, 'cells': row_cells})
+    return {'subjects': subjects, 'rows': rows}

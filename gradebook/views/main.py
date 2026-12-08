@@ -14,6 +14,7 @@ from ..utils import (
     calculate_score_entry_progress,
     get_classes_needing_scores,
     get_class_subject_progress,
+    marking_grid,
 )
 
 
@@ -43,6 +44,7 @@ def index(request):
     ).order_by('-updated_at')[:5] if current_term else []
 
     classes_needing_scores = get_classes_needing_scores(current_term, classes)
+    grid = marking_grid(current_term)
 
     stats = {
         'classes': classes.count(),
@@ -66,6 +68,7 @@ def index(request):
         'stats': stats,
         'recent_scores': recent_scores,
         'classes_needing_scores': classes_needing_scores,
+        'grid': grid,
         # Navigation
         'breadcrumbs': [
             {'label': 'Home', 'url': '/', 'icon': 'fa-solid fa-home'},

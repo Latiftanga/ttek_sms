@@ -23,13 +23,6 @@ def mark_changed(class_ids, term):
         )
 
 
-def mark_subject_changed(subject, term):
-    """A test of ``subject`` for ``term`` changed: every class taking it."""
-    from academics.models import ClassSubject
-
-    mark_changed(ClassSubject.objects.filter(subject=subject).values_list('class_assigned_id', flat=True), term)
-
-
 def mark_all_changed():
     """
     Assessment categories or grade scales changed: every class's grades for

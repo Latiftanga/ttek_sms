@@ -3255,6 +3255,8 @@ def take_attendance(request, class_id):
 def my_grading(request):
     """Teacher's grading dashboard - view and enter scores for assigned classes."""
     from academics.models import ClassSubject
+    from collections import defaultdict
+    from django.db.models import Count
     from gradebook.models import Assignment, Score, AssessmentCategory
     from gradebook.term_scope import term_scope
 
@@ -3277,18 +3279,32 @@ def my_grading(request):
         'class_assigned__level_number', 'class_assigned__name', 'subject__name'
     )
 
+    categories = list(AssessmentCategory.objects.filter(is_active=True).order_by('order', 'name'))
+
+    # Tests per class subject and category, in one query
+    tests_by_category = defaultdict(dict)
+    if scope:
+        for row in Assignment.objects.filter(
+            term=current_term,
+            class_assigned_id__in={cs.class_assigned_id for cs in assignments},
+            subject_id__in={cs.subject_id for cs in assignments},
+        ).values('class_assigned_id', 'subject_id', 'assessment_category_id').annotate(n=Count('id')):
+            key = (row['class_assigned_id'], row['subject_id'])
+            tests_by_category[key][row['assessment_category_id']] = row['n']
+
     # Progress per class/subject for the selected term, counted over who was
     # in the class during it (last year's class list for an earlier term).
     class_data = []
     for cs in assignments:
         student_ids = set(scope.subject_students(cs).values_list('pk', flat=True)) if scope else set()
         term_assignment_ids = list(Assignment.objects.filter(
-            subject_id=cs.subject_id, term=current_term,
+            class_assigned_id=cs.class_assigned_id, subject_id=cs.subject_id, term=current_term,
         ).values_list('pk', flat=True)) if scope else []
         scores_entered = Score.objects.filter(
             assignment_id__in=term_assignment_ids, student_id__in=student_ids,
         ).count() if student_ids and term_assignment_ids else 0
         total_possible = len(term_assignment_ids) * len(student_ids)
+        counts = tests_by_category[(cs.class_assigned_id, cs.subject_id)]
 
         class_data.append({
             'class': cs.class_assigned,
@@ -3296,11 +3312,15 @@ def my_grading(request):
             'student_count': len(student_ids),
             'assignments': len(term_assignment_ids),
             'scores_entered': scores_entered,
+            'missing': total_possible - scores_entered,
             'progress': round(scores_entered / total_possible * 100) if total_possible else 0,
+            # How many tests each category has (none yet = flagged)
+            'categories': [
+                {'category': cat, 'count': counts.get(cat.id, 0), 'limit': cat.max_assessments}
+                for cat in categories
+            ],
+            'empty_categories': [cat for cat in categories if not counts.get(cat.id)],
         })
-
-    # Get categories for reference
-    categories = AssessmentCategory.objects.filter(is_active=True).order_by('order')
 
     context = {
         'teacher': teacher,
@@ -3308,6 +3328,7 @@ def my_grading(request):
         'class_data': class_data,
         'categories': categories,
         'total_classes': len(class_data),
+        'total_missing': sum(item['missing'] for item in class_data),
     }
 
     return htmx_render(request, 'core/teacher/my_grading.html', 'core/teacher/partials/my_grading_content.html', context)
@@ -3321,6 +3342,7 @@ def enter_scores(request, class_id, subject_id):
     from collections import defaultdict
 
     from gradebook.views.scores import add_assessment_context
+    from gradebook.sheet import build_score_sheet
     from gradebook.term_scope import term_scope
 
     user = request.user
@@ -3358,29 +3380,23 @@ def enter_scores(request, class_id, subject_id):
 
     # Get assignments for this subject/term
     assignments_list = list(Assignment.objects.filter(
+        class_assigned=class_obj,
         subject=subject,
         term=current_term
-    ).select_related('assessment_category').order_by('assessment_category__order', 'name'))
+    ).select_related('assessment_category').order_by('assessment_category__order', 'date', 'name'))
 
-    # Get existing scores - build nested dict for O(1) lookup
+    # The grouped sheet: category results and totals as report cards work them out
+    sheet_url = reverse('core:enter_scores', args=[class_obj.pk, subject.pk])
+    sheet = build_score_sheet(
+        subject, assignments_list, students,
+        student_url=lambda s: f'{sheet_url}?view=student&student_id={s.pk}',
+    )
     scores_dict = defaultdict(dict)
-    student_totals = {}  # Server-side totals calculation
-    if students and assignments_list:
-        student_ids = [s.id for s in students]
-        assignment_ids = [a.id for a in assignments_list]
-        for score in Score.objects.filter(
-            student_id__in=student_ids,
-            assignment_id__in=assignment_ids
-        ).only('student_id', 'assignment_id', 'points'):
-            scores_dict[score.student_id][score.assignment_id] = score.points
-
-        # Calculate totals server-side
-        for student in students:
-            total = sum(
-                scores_dict[student.id].get(a.id, 0) or 0
-                for a in assignments_list
-            )
-            student_totals[student.id] = round(total, 1) if total > 0 else None
+    for row in sheet['rows']:
+        for group in row['groups']:
+            for cell in group['cells']:
+                if cell['points'] is not None:
+                    scores_dict[row['student'].id][cell['test'].id] = cell['points']
 
     # Get categories
     categories = AssessmentCategory.objects.filter(is_active=True).order_by('order')
@@ -3392,6 +3408,7 @@ def enter_scores(request, class_id, subject_id):
     prev_student = None
     next_student = None
     current_student_scores = {}
+    current_row = None
     assignments_by_category = {}
     filled_scores = 0
 
@@ -3414,6 +3431,7 @@ def enter_scores(request, class_id, subject_id):
 
         # Get scores for current student
         current_student_scores = scores_dict.get(current_student.id, {})
+        current_row = next((r for r in sheet['rows'] if r['student'].id == current_student.id), None)
 
         # Group assignments by category for student view
         assignments_by_category = {}
@@ -3439,7 +3457,7 @@ def enter_scores(request, class_id, subject_id):
         'assignments': assignments_list,
         'categories': categories,
         'scores_dict': dict(scores_dict),
-        'student_totals': student_totals,
+        'sheet': sheet,
         'grades_locked': grades_locked,
         'change_refusal': change_refusal,
         'can_edit': not change_refusal,
@@ -3452,10 +3470,11 @@ def enter_scores(request, class_id, subject_id):
         'prev_student': prev_student,
         'next_student': next_student,
         'current_student_scores': current_student_scores,
+        'current_row': current_row,
         'assignments_by_category': assignments_by_category if view_mode == 'student' else {},
         'filled_scores': filled_scores if view_mode == 'student' else 0,
         'total_assignments': len(assignments_list),
-        **add_assessment_context(subject, current_term, assignments_list),
+        **add_assessment_context(class_obj, subject, current_term, assignments_list),
         'is_admin': is_school_admin(user),
     }
 
@@ -3463,89 +3482,6 @@ def enter_scores(request, class_id, subject_id):
         request, 'core/teacher/enter_scores.html',
         'core/teacher/partials/enter_scores_content.html', context
     )
-
-
-@login_required
-def enter_scores_student(request, class_id, subject_id, student_id):
-    """HTMX endpoint for per-student score entry (mobile-optimized)."""
-    from academics.models import Class, ClassSubject, Subject
-    from gradebook.models import Assignment, Score
-
-    from gradebook.term_scope import term_scope
-
-    user = request.user
-
-    # Must be a teacher
-    if not getattr(user, 'is_teacher', False) or not hasattr(user, 'teacher_profile'):
-        return HttpResponse('Unauthorized', status=403)
-
-    teacher = user.teacher_profile
-    class_obj = get_object_or_404(Class, pk=class_id)
-    subject = get_object_or_404(Subject, pk=subject_id)
-    scope = term_scope(request)
-    current_term = scope.term if scope else None
-
-    # Check permission
-    class_subject = ClassSubject.objects.filter(
-        class_assigned=class_obj,
-        subject=subject,
-        teacher=teacher
-    ).first()
-
-    if not class_subject:
-        return HttpResponse('Not authorized', status=403)
-
-    grades_locked = current_term.grades_locked if current_term else True
-    change_refusal = scope.change_refusal(user) if scope else 'No current term set.'
-
-    # Students taking this subject in this class during the term, for navigation
-    students = list(scope.subject_students(class_subject).only(
-        'id', 'first_name', 'last_name', 'admission_number', 'photo'
-    ).order_by('last_name', 'first_name')) if scope else []
-
-    # The student must be on that list
-    student = next((s for s in students if s.pk == student_id), None)
-    if student is None:
-        messages.error(request, 'Student is not enrolled in this subject.')
-        return redirect('core:enter_scores', class_id=class_id, subject_id=subject_id)
-
-    # Find index for prev/next
-    current_index = next((i for i, s in enumerate(students) if s.id == student.id), 0)
-    prev_student = students[current_index - 1] if current_index > 0 else None
-    next_student = students[current_index + 1] if current_index < len(students) - 1 else None
-
-    # Get assignments (only if current_term exists)
-    assignments = []
-    if current_term:
-        assignments = list(Assignment.objects.filter(
-            subject=subject,
-            term=current_term
-        ).select_related('assessment_category').order_by('assessment_category__order', 'name'))
-
-    # Get scores for this student
-    scores_dict = {}
-    for score in Score.objects.filter(
-        student=student,
-        assignment__in=assignments
-    ).only('assignment_id', 'points'):
-        scores_dict[score.assignment_id] = score.points
-
-    context = {
-        'class_obj': class_obj,
-        'subject': subject,
-        'student': student,
-        'students': students,
-        'current_index': current_index,
-        'prev_student': prev_student,
-        'next_student': next_student,
-        'assignments': assignments,
-        'scores_dict': scores_dict,
-        'grades_locked': grades_locked,
-        'change_refusal': change_refusal,
-        'editing_allowed': not change_refusal,
-    }
-
-    return render(request, 'core/teacher/partials/enter_scores_student.html', context)
 
 
 @login_required
@@ -3591,9 +3527,10 @@ def export_scores(request, class_id, subject_id):
 
     # Get assignments
     assignments = Assignment.objects.filter(
+        class_assigned=class_obj,
         subject=subject,
         term=current_term
-    ).select_related('assessment_category').order_by('assessment_category__order', 'name')
+    ).select_related('assessment_category').order_by('assessment_category__order', 'date', 'name')
 
     # Get existing scores
     scores_dict = {}
@@ -3740,9 +3677,10 @@ def import_scores(request, class_id, subject_id):
 
     # Get assignments for validation
     assignments = list(Assignment.objects.filter(
+        class_assigned=class_obj,
         subject=subject,
         term=current_term
-    ).select_related('assessment_category').order_by('assessment_category__order', 'name'))
+    ).select_related('assessment_category').order_by('assessment_category__order', 'date', 'name'))
 
     # Get students for validation
     students = {s.admission_number: s for s in scope.subject_students(class_subject)}
@@ -3999,7 +3937,7 @@ def import_scores_confirm(request, class_id, subject_id):
     valid_students = set(scope.subject_students(class_subject).values_list('pk', flat=True))
     valid_assignments = {
         str(pk): pk for pk in Assignment.objects.filter(
-            subject=subject, term=current_term,
+            class_assigned=class_obj, subject=subject, term=current_term,
         ).values_list('pk', flat=True)
     }
 

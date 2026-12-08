@@ -701,7 +701,7 @@ class ClassSubjectDeleteCascadeTests(AcademicsTestCase):
 
     def _score(self, student, subject, term=None):
         assignment, _ = Assignment.objects.get_or_create(
-            assessment_category=self.cat, subject=subject, term=term or self.term,
+            class_assigned=self.klass, assessment_category=self.cat, subject=subject, term=term or self.term,
             name='Final', defaults={'points_possible': 100, 'date': date(2024, 12, 1)},
         )
         return Score.objects.create(student=student, assignment=assignment, points=70)

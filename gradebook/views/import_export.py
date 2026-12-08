@@ -55,9 +55,10 @@ def score_import_template(request, class_id, subject_id):
     ) if class_subject and scope else Student.objects.none()
 
     assignments = Assignment.objects.filter(
+        class_assigned=class_obj,
         subject=subject,
         term=current_term
-    ).select_related('assessment_category').order_by('assessment_category__order', 'name')
+    ).select_related('assessment_category').order_by('assessment_category__order', 'date', 'name')
 
     # Create workbook
     wb = openpyxl.Workbook()
@@ -196,9 +197,10 @@ def score_import_upload(request, class_id, subject_id):
 
         # Get assignments for validation
         assignments = list(Assignment.objects.filter(
+            class_assigned=class_obj,
             subject=subject,
             term=current_term
-        ).select_related('assessment_category').order_by('assessment_category__order', 'name'))
+        ).select_related('assessment_category').order_by('assessment_category__order', 'date', 'name'))
 
         # Get only students enrolled in this subject
         class_subject = ClassSubject.objects.filter(
@@ -364,6 +366,7 @@ def score_import_confirm(request, class_id, subject_id):
     ) if class_subject else set()
     valid_assignment_ids = set(
         Assignment.objects.filter(
+            class_assigned=class_obj,
             subject=subject,
             term=current_term
         ).values_list('pk', flat=True)
