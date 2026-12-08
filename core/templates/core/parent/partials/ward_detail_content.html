@@ -155,8 +155,9 @@
                         <thead>
                             <tr>
                                 <th>Subject</th>
-                                <th class="text-center">Class</th>
-                                <th class="text-center">Exam</th>
+                                {% for cat in categories %}
+                                <th class="text-center" title="{{ cat.name }}: {{ cat.percentage }} of the 100 marks">{{ cat.short_name }}<span class="block text-[10px] font-normal text-base-content/50">/{{ cat.percentage }}</span></th>
+                                {% endfor %}
                                 <th class="text-center">Total</th>
                                 <th class="text-center">Grade</th>
                             </tr>
@@ -165,8 +166,9 @@
                             {% for grade in subject_grades %}
                             <tr class="hover">
                                 <td>{{ grade.subject.name }}</td>
-                                <td class="text-center">{{ grade.class_score|default:"-" }}</td>
-                                <td class="text-center">{{ grade.exam_score|default:"-" }}</td>
+                                {% for cat in categories %}
+                                <td class="text-center">{% with score=grade|get_category_score:cat %}{% if score is None %}-{% else %}{{ score }}{% endif %}{% endwith %}</td>
+                                {% endfor %}
                                 <td class="text-center font-medium">{{ grade.total_score|floatformat:0|default:"-" }}</td>
                                 <td class="text-center">
                                     {% if grade.grade %}

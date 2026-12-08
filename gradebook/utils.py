@@ -419,6 +419,20 @@ def compute_report_category_scores_bulk(students, term, categories):
     return result
 
 
+def result_categories(grades):
+    """
+    The category columns for a student's results: every category in use,
+    plus any no longer in use that still has a score on these grades, in
+    the school's order. Each grade's category_scores holds the score per
+    category (gradebook.utils.calculate_category_scores).
+    """
+    used = {key for grade in grades for key in (grade.category_scores or {})}
+    return [
+        cat for cat in AssessmentCategory.objects.order_by('order', 'name')
+        if cat.is_active or str(cat.pk) in used
+    ]
+
+
 def attach_category_scores(subject_grades, categories, category_scores_map):
     """
     Attach category scores to SubjectTermGrade objects for template rendering.

@@ -22,14 +22,15 @@
 </div>
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-    <!-- Assessment Categories -->
+    <!-- Assessment categories -->
     <div class="card bg-base-100 shadow-sm border border-base-200">
         <div class="card-body p-4">
-            <div class="flex items-center justify-between mb-4">
+            <div class="flex items-center justify-between mb-2">
                 <h2 class="font-bold flex items-center gap-2">
                     <i class="fa-solid fa-layer-group text-primary"></i>
-                    Assessment Categories
+                    Assessment categories
                 </h2>
+                {% if categories %}
                 <button class="btn btn-sm btn-primary"
                         hx-get="{% url 'gradebook:category_create' %}"
                         hx-target="#modal-content"
@@ -37,73 +38,119 @@
                     <i class="fa-solid fa-plus"></i>
                     Add
                 </button>
+                {% endif %}
             </div>
 
+            <!-- What categories are -->
+            <details class="mb-4 rounded-lg bg-base-200/50 p-3 text-sm"{% if not categories %} open{% endif %}>
+                <summary class="cursor-pointer font-medium">
+                    <i class="fa-solid fa-circle-info text-info mr-1"></i>
+                    How categories work
+                </summary>
+                <div class="mt-2 space-y-2 text-base-content/80">
+                    <p>A <strong>category</strong> is a kind of work with its own share of the final 100 marks. Teachers record <strong>tests</strong> inside a category, as many as you allow.</p>
+                    <p>Set it up whichever way your school works:</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div class="rounded-lg border border-base-300 bg-base-100 p-2">
+                            <div class="font-medium text-xs mb-1">Few categories, many tests</div>
+                            <div class="text-xs">Continuous Assessment <strong>30%</strong><br><span class="text-base-content/60">class exercises, class tests, mid-term all go in here</span></div>
+                            <div class="text-xs mt-1">End of Term Exam <strong>70%</strong></div>
+                        </div>
+                        <div class="rounded-lg border border-base-300 bg-base-100 p-2">
+                            <div class="font-medium text-xs mb-1">A category for each kind of work</div>
+                            <div class="text-xs">Class Exercise <strong>10%</strong> · Class Test <strong>10%</strong></div>
+                            <div class="text-xs">Mid-term Test <strong>20%</strong> · End of Term Exam <strong>60%</strong></div>
+                        </div>
+                    </div>
+                    <p class="text-xs text-base-content/60">Report cards and the student and parent results pages show a column for each category, then the total. The shares must add up to 100. Inside a category, the marks of its tests are added up: a student with 8/10 and 15/20 has 23 of 30 there.</p>
+                </div>
+            </details>
+
+            {% if categories %}
             <div class="mb-4 p-3 rounded-lg {% if total_percentage == 100 %}bg-success/10 border border-success/30{% elif total_percentage > 100 %}bg-error/10 border border-error/30{% else %}bg-warning/10 border border-warning/30{% endif %}">
                 <div class="flex items-center justify-between">
-                    <span class="text-sm font-medium">Total Weight</span>
+                    <span class="text-sm font-medium">Marks shared out</span>
                     <span class="font-bold {% if total_percentage == 100 %}text-success{% elif total_percentage > 100 %}text-error{% else %}text-warning{% endif %}">
-                        {{ total_percentage }}%
+                        {{ total_percentage }} of 100
                     </span>
                 </div>
                 {% if total_percentage != 100 %}
                 <p class="text-xs mt-1 {% if total_percentage > 100 %}text-error{% else %}text-warning{% endif %}">
-                    {% if total_percentage > 100 %}
-                    Exceeds 100% - please adjust categories
-                    {% else %}
-                    Should equal 100%
-                    {% endif %}
+                    {% if total_percentage > 100 %}More than 100 - lower some shares.{% else %}{{ marks_left }} marks still to share out - raise some shares or add a category.{% endif %}
                 </p>
                 {% endif %}
             </div>
 
-            {% if categories %}
             <div class="space-y-2">
                 {% for cat in categories %}
-                <div class="flex items-center justify-between p-3 rounded-lg border border-base-200 {% if not cat.is_active %}opacity-50{% endif %}">
-                    <div class="flex items-center gap-3">
+                <div class="flex items-center justify-between gap-2 p-3 rounded-lg border border-base-200 {% if not cat.is_active %}opacity-50{% endif %}">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <div class="flex flex-col">
+                            <button class="btn btn-ghost btn-xs btn-square" title="Move up" aria-label="Move {{ cat.name }} up"
+                                    hx-post="{% url 'gradebook:category_move' cat.pk 'up' %}" hx-swap="none"
+                                    {% if forloop.first %}disabled{% endif %}>
+                                <i class="fa-solid fa-chevron-up text-[10px]"></i>
+                            </button>
+                            <button class="btn btn-ghost btn-xs btn-square" title="Move down" aria-label="Move {{ cat.name }} down"
+                                    hx-post="{% url 'gradebook:category_move' cat.pk 'down' %}" hx-swap="none"
+                                    {% if forloop.last %}disabled{% endif %}>
+                                <i class="fa-solid fa-chevron-down text-[10px]"></i>
+                            </button>
+                        </div>
                         <div class="badge badge-primary badge-lg font-mono">{{ cat.short_name }}</div>
-                        <div>
-                            <div class="font-medium">{{ cat.name }}</div>
+                        <div class="min-w-0">
+                            <div class="font-medium">{{ cat.name }} <span class="font-bold">{{ cat.percentage }}%</span></div>
                             <div class="text-xs text-base-content/60">
-                                Weight: {{ cat.percentage }}%
-                                {% if not cat.is_active %}<span class="text-warning">(Inactive)</span>{% endif %}
+                                {% if cat.max_assessments == 1 %}One test a term{% elif cat.max_assessments %}Up to {{ cat.max_assessments }} tests a term{% else %}As many tests as needed{% endif %}{% if cat.default_max_marks %} · usually out of {{ cat.default_max_marks|floatformat:"-2" }}{% endif %}
+                                {% if not cat.is_active %}<span class="text-warning">· Not in use</span>{% endif %}
                             </div>
-                            {% if cat.min_assessments or cat.max_assessments %}
-                            <div class="text-xs text-base-content/50 mt-0.5">
-                                <i class="fa-solid fa-clipboard-list mr-1"></i>
-                                {% if cat.min_assessments %}Min: {{ cat.min_assessments }}{% endif %}
-                                {% if cat.max_assessments %}{% if cat.min_assessments %} · {% endif %}Max: {{ cat.max_assessments }}{% endif %}
-                            </div>
-                            {% endif %}
                         </div>
                     </div>
-                    <div class="flex gap-1">
-                        <button class="btn btn-ghost btn-sm btn-square"
+                    <div class="flex gap-1 shrink-0">
+                        <button class="btn btn-ghost btn-sm btn-square" title="Change" aria-label="Change {{ cat.name }}"
                                 hx-get="{% url 'gradebook:category_edit' cat.pk %}"
                                 hx-target="#modal-content"
                                 onclick="document.getElementById('modal_gradebook').showModal()">
                             <i class="fa-solid fa-pen text-xs"></i>
                         </button>
-                        <button class="btn btn-ghost btn-sm btn-square text-error"
+                        {% if not cat.assignment_count %}
+                        <button class="btn btn-ghost btn-sm btn-square text-error" title="Delete" aria-label="Delete {{ cat.name }}"
                                 hx-post="{% url 'gradebook:category_delete' cat.pk %}"
-                                hx-confirm="Delete {{ cat.name }}?{% if cat.assignment_count %} This will permanently delete {{ cat.assignment_count }} assignment{{ cat.assignment_count|pluralize }} and all their scores.{% endif %}">
+                                hx-confirm="Delete {{ cat.name }}? It has no tests yet.">
                             <i class="fa-solid fa-trash text-xs"></i>
                         </button>
+                        {% endif %}
                     </div>
                 </div>
                 {% endfor %}
             </div>
+            <p class="text-xs text-base-content/50 mt-2">The order here is the order on score sheets and report cards. A category with tests can't be deleted; change it and untick "In use" instead.</p>
             {% else %}
-            <div class="text-center py-8 text-base-content/40">
-                <i class="fa-solid fa-layer-group text-3xl mb-2"></i>
-                <p class="text-sm">No categories configured</p>
-                <p class="text-xs">Add categories like "Class Score" and "Examination"</p>
+            <!-- Starting setups -->
+            <div class="space-y-2">
+                <p class="text-sm font-medium">No categories yet. Start from one of these, then change anything:</p>
+                {% for key, preset in category_presets.items %}
+                <form hx-post="{% url 'gradebook:category_preset' %}" hx-swap="none">
+                    {% csrf_token %}
+                    <input type="hidden" name="preset" value="{{ key }}">
+                    <button type="submit" class="w-full text-left p-3 rounded-lg border border-base-300 hover:border-primary hover:bg-primary/5">
+                        <div class="font-medium text-sm">{{ preset.label }}</div>
+                        <div class="text-xs text-base-content/60">
+                            {% for name, short, weight, tests in preset.categories %}{{ name }} {{ weight }}%{% if not forloop.last %} · {% endif %}{% endfor %}
+                        </div>
+                    </button>
+                </form>
+                {% endfor %}
+                <button class="btn btn-sm btn-ghost w-full"
+                        hx-get="{% url 'gradebook:category_create' %}"
+                        hx-target="#modal-content"
+                        onclick="document.getElementById('modal_gradebook').showModal()">
+                    <i class="fa-solid fa-plus"></i> Build my own, one category at a time
+                </button>
             </div>
             {% endif %}
         </div>
     </div>
-
     <!-- Grading Systems -->
     <div class="card bg-base-100 shadow-sm border border-base-200">
         <div class="card-body p-4">

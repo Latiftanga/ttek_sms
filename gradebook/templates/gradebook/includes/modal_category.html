@@ -1,8 +1,12 @@
-{% load core_tags %}
-
-<h3 class="font-bold text-lg mb-4">
-    {% if category %}Edit Category{% else %}Add Assessment Category{% endif %}
-</h3>
+{% comment %}
+Add or change an assessment category, in plain language. A category is a
+kind of work with its own share of the final 100 marks (e.g. Class
+Exercise 10%, End of Term Exam 60%); teachers record tests in it.
+Needs: v (the answers), others_total, left; category when
+changing one; error.
+{% endcomment %}
+<h3 class="font-bold text-lg mb-1">{% if category %}Change “{{ category.name }}”{% else %}Add a category{% endif %}</h3>
+<p class="text-xs text-base-content/60 mb-4">A kind of work with its own share of the final 100 marks, e.g. Class Exercise, Mid-term Test, End of Term Exam. Each category gets its own column on report cards.</p>
 
 {% if error %}
 <div class="alert alert-error mb-3 py-2 text-sm">
@@ -14,29 +18,94 @@
 <form method="post"
       hx-post="{% if category %}{% url 'gradebook:category_edit' category.pk %}{% else %}{% url 'gradebook:category_create' %}{% endif %}"
       hx-target="#modal-content"
-      hx-swap="innerHTML">
-
-    <div class="space-y-3">
-        {% select_input "category_type" options=category_types value=category.category_type label="Type" size="sm" %}
-        {% text_input "name" value=category.name label="Category Name" placeholder="e.g., Class Score" required=True size="sm" %}
-        {% text_input "short_name" value=category.short_name label="Short Name" placeholder="e.g., CA" required=True size="sm" %}
-        {% number_input "percentage" value=category.percentage|default:"30" label="Weight %" min=0 max=100 required=True size="sm" %}
-        {% number_input "order" value=category.order|default:"0" label="Display Order" min=0 size="sm" %}
-        <div class="grid grid-cols-2 gap-3">
-            <div>{% number_input "min_assessments" value=category.min_assessments|default:"0" label="Min Assessments" min=0 size="sm" help_text="0 = no limit" %}</div>
-            <div>{% number_input "max_assessments" value=category.max_assessments|default:"1" label="Max Assessments" min=0 size="sm" help_text="0 = no limit. Set to 1 for one assignment per subject per term in this category." %}</div>
+      hx-swap="innerHTML"
+      x-data="{
+          tests: '{{ v.tests }}',
+          weight: '{{ v.percentage }}',
+          short: '{{ v.short_name|escapejs }}',
+          shortTouched: {% if v.short_name %}true{% else %}false{% endif %},
+          suggest(name) {
+              if (this.shortTouched) return;
+              this.short = name.split(/\s+/).filter(w => w && !['of', 'the', 'and'].includes(w.toLowerCase()))
+                  .map(w => w[0]).join('').toUpperCase().slice(0, 6);
+          }
+      }">
+    {% csrf_token %}
+    <div class="space-y-4">
+        <!-- Name -->
+        <div class="grid grid-cols-3 gap-3">
+            <label class="col-span-2 flex flex-col gap-1">
+                <span class="text-sm font-medium">Name</span>
+                <input type="text" name="name" required maxlength="100" value="{{ v.name }}"
+                       class="input input-sm w-full" placeholder="e.g. Class Exercise"
+                       @input="suggest($event.target.value)">
+            </label>
+            <label class="flex flex-col gap-1">
+                <span class="text-sm font-medium">Short name</span>
+                <input type="text" name="short_name" required maxlength="10" x-model="short"
+                       class="input input-sm w-full uppercase" placeholder="e.g. CE"
+                       @input="shortTouched = true">
+            </label>
         </div>
-        {% number_input "default_max_marks" value=category.default_max_marks label="Default Max Marks" min=0.01 step=0.01 size="sm" help_text="Pre-fills a new assignment's marks in this category. Leave blank to require teachers to enter it manually." %}
+
+        <!-- Weight -->
+        <div class="flex flex-col gap-1">
+            <span class="text-sm font-medium">Share of the final 100 marks</span>
+            <div class="flex items-center gap-2">
+                <input type="number" name="percentage" required min="0" max="100" x-model="weight"
+                       class="input input-sm w-24">
+                <span class="text-sm">%</span>
+            </div>
+            <span class="text-xs"
+                  :class="({{ others_total }} + (+weight || 0)) > 100 ? 'text-error' : (({{ others_total }} + (+weight || 0)) === 100 ? 'text-success' : 'text-base-content/60')">
+                The other categories use {{ others_total }}%.
+                <span x-text="({{ others_total }} + (+weight || 0)) > 100 ? 'That is more than 100 - lower it to ' + (100 - {{ others_total }}) + ' or less.'
+                    : (({{ others_total }} + (+weight || 0)) === 100 ? 'All 100 marks are shared out.'
+                    : (100 - {{ others_total }} - (+weight || 0)) + '% still to share out.')"></span>
+            </span>
+        </div>
+
+        <!-- How many tests -->
+        <fieldset class="flex flex-col gap-1.5">
+            <legend class="text-sm font-medium mb-1">How many tests can a teacher record in it each term?</legend>
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="radio" name="tests" value="one" class="radio radio-sm radio-primary" x-model="tests">
+                Just one <span class="text-xs text-base-content/50">e.g. the end-of-term exam</span>
+            </label>
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="radio" name="tests" value="up_to" class="radio radio-sm radio-primary" x-model="tests">
+                Up to
+                <input type="number" name="tests_limit" min="2" max="50" value="{{ v.tests_limit }}"
+                       class="input input-xs w-16" :disabled="tests !== 'up_to'" @focus="tests = 'up_to'">
+                tests
+            </label>
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="radio" name="tests" value="many" class="radio radio-sm radio-primary" x-model="tests">
+                As many as they need <span class="text-xs text-base-content/50">e.g. class exercises</span>
+            </label>
+            <span class="text-xs text-base-content/60">Inside a category the marks are added up, so a test out of 30 counts more than one out of 10.</span>
+        </fieldset>
+
+        <!-- Usual marks -->
+        <label class="flex flex-col gap-1">
+            <span class="text-sm font-medium">Usually marked out of <span class="font-normal text-base-content/50">(optional)</span></span>
+            <input type="number" name="default_max_marks" min="1" max="9999" step="0.5" value="{{ v.default_max_marks }}"
+                   class="input input-sm w-24" placeholder="e.g. 20">
+            <span class="text-xs text-base-content/60">Filled in when a teacher adds a test here; they can change it.</span>
+        </label>
 
         {% if category %}
-        {% checkbox_input "is_active" checked=category.is_active label="Active" size="sm" %}
+        <label class="flex items-start gap-2 text-sm cursor-pointer">
+            <input type="checkbox" name="is_active" class="checkbox checkbox-sm checkbox-primary mt-0.5"{% if v.is_active %} checked{% endif %}>
+            <span>In use
+                <span class="block text-xs text-base-content/60">Untick to stop using it: teachers can't add tests to it and it no longer counts in the 100 marks. Marks already entered are kept.</span>
+            </span>
+        </label>
         {% endif %}
     </div>
 
     <div class="modal-action">
         <button type="button" class="btn btn-sm btn-ghost" onclick="document.getElementById('modal_gradebook').close()">Cancel</button>
-        <button type="submit" class="btn btn-sm btn-primary">
-            {% if category %}Save{% else %}Add{% endif %}
-        </button>
+        <button type="submit" class="btn btn-sm btn-primary">{% if category %}Save{% else %}Add{% endif %}</button>
     </div>
 </form>

@@ -7,6 +7,12 @@ the total out of 100. These are worked out the way grade calculation does
 (gradebook/sheet.py), and kept up to date in the browser as scores are typed
 (ScoreEntry.recalc in score-entry.js).
 
+Many columns don't fit a screen, so a big sheet (sheet.tabbed) shows one
+category at a time: tabs pick it (remembered per class and subject), and
+an Overview tab shows each category's result and the total. Every column
+stays on the page - the tabs only hide them (data-col, data-test-col) - so
+saving, offline entry and the live totals work the same.
+
 Optional: sheet_link_target / sheet_link_swap, where a student's name loads
 their one-student view (default: the whole page).
 Needs: sheet (build_score_sheet), class_obj, subject, assignments (with the
@@ -32,6 +38,23 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
     <p class="text-sm">No students take {{ subject.name }} in {{ class_obj.name }} this term.</p>
 </div>
 {% else %}
+<div x-data="{
+        view: '{{ sheet.start_view }}',
+        key: 'score-sheet-view:{{ class_obj.pk }}:{{ subject.pk }}',
+        tick: 0,
+        init() {
+            {% if sheet.tabbed %}
+            const saved = localStorage.getItem(this.key);
+            if (saved && (saved === 'overview' || this.$el.querySelector(`[data-tab='${saved}']`))) this.view = saved;
+            this.$watch('view', v => localStorage.setItem(this.key, v));
+            {% endif %}
+        },
+        missing(cat) {
+            this.tick;
+            return Array.from(this.$el.querySelectorAll(`.score-input[data-category='${cat}']`)).filter(i => i.value === '').length;
+        }
+     }"
+     @score-sheet-changed.document="tick++">
 
 <!-- Summary line -->
 <div class="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 py-2 text-xs text-base-content/70">
@@ -47,16 +70,79 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
     <span class="text-base-content/50">Blank = not marked yet. Type 0 for a missed test.</span>
 </div>
 
-<div id="score-table-scroll" class="overflow-x-auto border border-base-200 rounded-box">
+{% if sheet.tabbed %}
+<!-- One tab per category: only its tests are shown, so the sheet fits the screen -->
+<div class="flex gap-1 overflow-x-auto pb-2" role="tablist" aria-label="Categories">
+    <button type="button" role="tab" class="btn btn-sm whitespace-nowrap"
+            :class="view === 'overview' ? 'btn-primary' : 'btn-ghost'"
+            :aria-selected="view === 'overview'"
+            @click="view = 'overview'">
+        <i class="fa-solid fa-table-cells"></i> Overview
+    </button>
+    {% for group in sheet.groups %}
+    <button type="button" role="tab" class="btn btn-sm whitespace-nowrap gap-1.5"
+            data-tab="{{ group.category.pk }}"
+            :class="view === '{{ group.category.pk }}' ? 'btn-primary' : 'btn-ghost'"
+            :aria-selected="view === '{{ group.category.pk }}'"
+            @click="view = '{{ group.category.pk }}'">
+        {{ group.category.name }}
+        <span class="badge badge-xs" title="{{ group.count }} test{{ group.count|pluralize }}">{{ group.count }}</span>
+        <span class="badge badge-xs badge-warning" x-show="missing('{{ group.category.pk }}')"
+              x-text="missing('{{ group.category.pk }}') + ' missing'">{% if group.missing %}{{ group.missing }} missing{% endif %}</span>
+    </button>
+    {% endfor %}
+</div>
+
+<div x-show="view === 'overview'" class="px-1 pb-2 text-xs text-base-content/60">
+    Each category's result and the total, as on the report card. Open a category to enter its marks.
+</div>
+{% for group in sheet.groups %}
+<div x-show="view === '{{ group.category.pk }}'" x-cloak class="flex flex-wrap items-center gap-2 px-1 pb-2">
+    <span class="font-semibold text-sm">{{ group.category.name }}</span>
+    <span class="text-xs text-base-content/60">
+        {{ group.weight }}% of the final marks ·
+        {% if group.limit == 1 %}one test a term{% elif group.limit %}up to {{ group.limit }} tests a term{% else %}as many tests as needed{% endif %}
+    </span>
+    <span class="flex-1"></span>
+    {% if editing_allowed %}
+        {% if group.full %}
+        <span class="text-xs text-base-content/50">{{ group.count }}/{{ group.limit }} tests · full</span>
+        {% else %}
+        <button type="button" class="btn btn-sm btn-primary btn-outline" @click="adding = '{{ group.category.pk }}'; editing = null">
+            <i class="fa-solid fa-plus"></i> Add a test{% if group.limit %} <span class="text-xs font-normal">{{ group.count }}/{{ group.limit }}</span>{% endif %}
+        </button>
+        {% endif %}
+    {% endif %}
+</div>
+{% endfor %}
+
+<style>
+[data-view="overview"] .score-sheet [data-test-col] { display: none; }
+[data-view="overview"] .score-sheet [data-col]:not([data-test-col]) { border-left: 2px solid var(--color-base-300); }
+{% for group in sheet.groups %}[data-view="{{ group.category.pk }}"] .score-sheet [data-col]:not([data-col="{{ group.category.pk }}"]) { display: none; }
+{% endfor %}</style>
+{% endif %}
+
+<div id="score-table-scroll" class="overflow-x-auto border border-base-200 rounded-box"
+     data-view="{{ sheet.start_view }}" :data-view="view">
     <table class="table table-xs sm:table-sm score-sheet" data-score-sheet>
         <thead>
             <!-- Category bands -->
             <tr class="bg-base-200">
                 <th rowspan="2" class="sticky left-0 z-20 bg-base-200 min-w-[100px] md:min-w-[160px]">Student</th>
                 {% for group in sheet.groups %}
-                <th colspan="{{ group.tests|length|add:1 }}" class="text-center border-l-2 border-base-300 py-1.5 {% cycle 'band-a' 'band-b' as band %}">
+                <th colspan="{{ group.tests|length|add:1 }}" data-col="{{ group.category.pk }}"
+                    {% if sheet.tabbed %}:colspan="view === 'overview' ? 1 : {{ group.tests|length|add:1 }}"{% endif %}
+                    class="text-center border-l-2 border-base-300 py-1.5 {% cycle 'band-a' 'band-b' as band %}">
                     <div class="flex items-center justify-center gap-1.5 whitespace-nowrap">
+                        {% if sheet.tabbed %}
+                        <button type="button" class="font-semibold hover:text-primary" x-show="view === 'overview'"
+                                title="Open {{ group.category.name }} to enter its marks"
+                                @click="view = '{{ group.category.pk }}'">{{ group.category.name }}</button>
+                        <span class="font-semibold" x-show="view !== 'overview'">{{ group.category.name }}</span>
+                        {% else %}
                         <span class="font-semibold">{{ group.category.name }}</span>
+                        {% endif %}
                         <span class="badge badge-sm badge-primary badge-outline">{{ group.weight }}%</span>
                         {% if editing_allowed %}
                             {% if group.full %}
@@ -79,7 +165,7 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
             <tr class="bg-base-200">
                 {% for group in sheet.groups %}
                     {% for test in group.tests %}
-                    <th class="text-center min-w-[64px] font-normal {% if forloop.first %}border-l-2 border-base-300{% endif %}">
+                    <th data-col="{{ group.category.pk }}" data-test-col class="text-center min-w-[64px] font-normal {% if forloop.first %}border-l-2 border-base-300{% endif %}">
                         {% if editing_allowed %}
                         <button type="button" class="w-full rounded-md px-1 py-0.5 hover:bg-primary/10 hover:text-primary"
                                 :class="editing === '{{ test.pk }}' && 'bg-primary/10 text-primary'"
@@ -91,7 +177,7 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
                         {% if editing_allowed %}</button>{% endif %}
                     </th>
                     {% endfor %}
-                    <th class="text-center min-w-[60px] bg-base-200 {% if not group.tests %}border-l-2 border-base-300{% endif %}">
+                    <th data-col="{{ group.category.pk }}" class="text-center min-w-[60px] bg-base-200 {% if not group.tests %}border-l-2 border-base-300{% endif %}">
                         <div class="text-[11px]">{% if group.tests %}Result{% else %}<span class="font-normal text-base-content/50">No tests yet</span>{% endif %}</div>
                         <div class="text-[10px] font-normal text-base-content/50">/ {{ group.weight }}</div>
                     </th>
@@ -115,7 +201,7 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
                 </td>
                 {% for g in row.groups %}
                     {% for cell in g.cells %}
-                    <td class="text-center p-0.5 sm:p-1 {% if forloop.first %}border-l-2 border-base-300{% endif %}">
+                    <td data-col="{{ g.category.pk }}" data-test-col class="text-center p-0.5 sm:p-1 {% if forloop.first %}border-l-2 border-base-300{% endif %}">
                         <input type="number"
                                class="input input-bordered w-14 h-10 sm:w-16 md:h-8 text-center text-sm font-medium score-input {% if not editing_allowed %}input-disabled{% endif %}"
                                name="points"
@@ -136,7 +222,7 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
                                {% else %}disabled{% endif %}>
                     </td>
                     {% endfor %}
-                    <td class="text-center font-semibold bg-base-200/60 tabular-nums {% if not g.cells %}border-l-2 border-base-300{% endif %}"
+                    <td data-col="{{ g.category.pk }}" class="text-center font-semibold bg-base-200/60 tabular-nums {% if not g.cells %}border-l-2 border-base-300{% endif %}"
                         data-result data-category="{{ g.category.pk }}" data-weight="{{ g.weight }}">{% if g.result is not None %}{{ g.result|floatformat:1 }}{% else %}–{% endif %}</td>
                 {% endfor %}
                 <td class="text-center font-bold bg-base-200 tabular-nums" data-total>{% if row.total is not None %}{{ row.total|floatformat:1 }}{% else %}–{% endif %}</td>
@@ -148,9 +234,9 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
                 <td class="sticky left-0 z-10 bg-base-200 text-xs font-semibold">Class average</td>
                 {% for g in sheet.footer.groups %}
                     {% for t in g.tests %}
-                    <td class="text-center text-xs tabular-nums {% if forloop.first %}border-l-2 border-base-300{% endif %}" data-average-for="{{ t.test.pk }}">{% if t.average is not None %}{{ t.average|floatformat:1 }}{% else %}–{% endif %}</td>
+                    <td data-col="{{ g.category.pk }}" data-test-col class="text-center text-xs tabular-nums {% if forloop.first %}border-l-2 border-base-300{% endif %}" data-average-for="{{ t.test.pk }}">{% if t.average is not None %}{{ t.average|floatformat:1 }}{% else %}–{% endif %}</td>
                     {% endfor %}
-                    <td class="text-center text-xs font-semibold tabular-nums {% if not g.tests %}border-l-2 border-base-300{% endif %}" data-average-result="{{ g.category.pk }}">{% if g.result is not None %}{{ g.result|floatformat:1 }}{% else %}–{% endif %}</td>
+                    <td data-col="{{ g.category.pk }}" class="text-center text-xs font-semibold tabular-nums {% if not g.tests %}border-l-2 border-base-300{% endif %}" data-average-result="{{ g.category.pk }}">{% if g.result is not None %}{{ g.result|floatformat:1 }}{% else %}–{% endif %}</td>
                 {% endfor %}
                 <td class="text-center text-xs font-bold tabular-nums" data-average-total>{% if sheet.footer.total is not None %}{{ sheet.footer.total|floatformat:1 }}{% else %}–{% endif %}</td>
             </tr>
@@ -161,6 +247,7 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
 <div class="mt-2 text-center text-[11px] text-base-content/40">
     <i class="fa-solid fa-cloud-arrow-up"></i>
     Scores save as you type · Results and totals are worked out the same way as report cards
+</div>
 </div>
 {% endif %}
 

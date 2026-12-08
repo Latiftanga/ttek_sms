@@ -105,6 +105,8 @@ window.ScoreEntry = (function() {
         recalcRow(row);
         var table = row.closest('table');
         if (table) recalcAverages(table);
+        // Lets the sheet's category tabs update their "N missing"
+        document.dispatchEvent(new CustomEvent('score-sheet-changed'));
     }
 
     // --- Global handlers (attached once) ---

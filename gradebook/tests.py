@@ -1738,12 +1738,9 @@ class AssignmentCreateLimitTests(GradebookTenantTestCase):
 
 class CategoryMaxAssessmentsDefaultTests(GradebookTenantTestCase):
     """
-    category_create/category_edit parse max_assessments via
-    `_safe_int(request.POST.get('max_assessments', 1))` - the `1` there is
-    dict.get's fallback for a MISSING key, not _safe_int's own default, so
-    it never actually applied when the form field was present but blank;
-    _safe_int would silently fall back to its own default of 0 ('no
-    maximum') instead, defeating the one-assignment-per-category default.
+    The category form asks "how many tests" as a choice. A post without that
+    answer (an old page still open) must not silently change a limit: a new
+    category gets the default (as many as needed), a changed one keeps its own.
     """
 
     def setUp(self):
@@ -1753,26 +1750,25 @@ class CategoryMaxAssessmentsDefaultTests(GradebookTenantTestCase):
         )
         self.client.login(email='admin@school.com', password='testpass123')
 
-    def test_create_with_blank_max_assessments_defaults_to_one(self):
+    def test_create_without_a_tests_answer_allows_as_many_as_needed(self):
         response = self.client.post(reverse('gradebook:category_create'), {
             'name': 'Class Score', 'short_name': 'CA', 'percentage': '30',
-            'max_assessments': '',
         })
         self.assertEqual(response.status_code, 204)
         category = AssessmentCategory.objects.get(short_name='CA')
-        self.assertEqual(category.max_assessments, 1)
+        self.assertEqual(category.max_assessments, 0)
+        self.assertEqual(AssessmentCategory._meta.get_field('max_assessments').default, 0)
 
-    def test_edit_with_blank_max_assessments_defaults_to_one(self):
+    def test_edit_without_a_tests_answer_keeps_the_limit(self):
         category = AssessmentCategory.objects.create(
             name='Class Score', short_name='CA', percentage=30, max_assessments=5,
         )
         response = self.client.post(reverse('gradebook:category_edit', args=[category.pk]), {
-            'name': 'Class Score', 'short_name': 'CA', 'percentage': '30',
-            'max_assessments': '', 'is_active': 'on',
+            'name': 'Class Score', 'short_name': 'CA', 'percentage': '30', 'is_active': 'on',
         })
         self.assertEqual(response.status_code, 204)
         category.refresh_from_db()
-        self.assertEqual(category.max_assessments, 1)
+        self.assertEqual(category.max_assessments, 5)
 
 
 class RemarkTemplateModalRendersTests(GradebookTenantTestCase):
@@ -2988,3 +2984,103 @@ class TestsBelongToAClassTests(PastTermTestCase):
         self.assertEqual((item['assignments'], item['missing'], item['progress']), (1, 0, 100))
         exam = next(c for c in item['categories'] if c['category'] == self.exam)
         self.assertEqual(exam['count'], 1)
+
+    # ---- Category setup in plain language ----
+
+    def _category_post(self, **overrides):
+        data = {'name': 'Class Test', 'short_name': 'ct', 'percentage': '0', 'tests': 'up_to',
+                'tests_limit': '4', 'default_max_marks': '20'}
+        data.update(overrides)
+        return data
+
+    def test_category_form_saves_plain_answers(self):
+        self._login(self.admin)
+        response = self.client.get(reverse('gradebook:category_create'))
+        self.assertContains(response, 'Share of the final 100 marks')
+
+        response = self.client.post(reverse('gradebook:category_create'), self._category_post())
+        self.assertEqual(response.status_code, 204)
+        added = AssessmentCategory.objects.get(short_name='CT')
+        self.assertEqual((added.max_assessments, added.default_max_marks), (4, Decimal('20')))
+        self.assertGreater(added.order, self.exam.order)  # goes to the end
+
+        # Changing it keeps its place; "Just one" and "As many as needed"
+        self.exam.refresh_from_db()
+        place = self.exam.order
+        self.client.post(reverse('gradebook:category_edit', args=[self.exam.pk]), self._category_post(
+            name='Exam', short_name='EX', percentage=str(self.exam.percentage), tests='one',
+            default_max_marks='', is_active='on'))
+        self.exam.refresh_from_db()
+        self.assertEqual((self.exam.max_assessments, self.exam.order, self.exam.default_max_marks), (1, place, None))
+        self.client.post(reverse('gradebook:category_edit', args=[added.pk]), self._category_post(tests='many', is_active='on'))
+        added.refresh_from_db()
+        self.assertEqual(added.max_assessments, 0)
+
+    def test_category_form_explains_refusals_and_keeps_answers(self):
+        self._login(self.admin)
+        others = AssessmentCategory.objects.filter(is_active=True).aggregate(t=models.Sum('percentage'))['t']
+        response = self.client.post(reverse('gradebook:category_create'),
+                                    self._category_post(percentage=str(101 - others)))
+        self.assertContains(response, f'can have at most {100 - others}%')
+        self.assertContains(response, 'value="Class Test"')  # answers kept
+        response = self.client.post(reverse('gradebook:category_create'), self._category_post(tests_limit='1'))
+        self.assertContains(response, '2 or more')
+        self.assertFalse(AssessmentCategory.objects.filter(short_name='CT').exists())
+
+    def test_categories_move_up_and_down(self):
+        self._login(self.admin)
+        AssessmentCategory.objects.create(name='Zz Last', short_name='ZZ', percentage=0, order=99)
+        first, second = AssessmentCategory.objects.order_by('order', 'name')[:2]
+        self.client.post(reverse('gradebook:category_move', args=[second.pk, 'up']))
+        self.assertEqual(list(AssessmentCategory.objects.order_by('order', 'name')[:2]), [second, first])
+
+    def test_starting_setups_only_for_a_school_without_categories(self):
+        self._login(self.admin)
+        url = reverse('gradebook:category_preset')
+        before = AssessmentCategory.objects.count()
+        self.client.post(url, {'preset': 'ca_exam'})
+        self.assertEqual(AssessmentCategory.objects.count(), before)  # has some: refused
+
+        Score.objects.all().delete()
+        Assignment.objects.all().delete()
+        AssessmentCategory.objects.all().delete()
+        response = self.client.get(reverse('gradebook:settings'))
+        self.assertContains(response, 'No categories yet')
+        self.client.post(url, {'preset': 'detailed'})
+        cats = list(AssessmentCategory.objects.order_by('order'))
+        self.assertEqual([c.short_name for c in cats], ['CE', 'CT', 'MT', 'EXAM'])
+        self.assertEqual(sum(c.percentage for c in cats), 100)
+        self.assertEqual([c.max_assessments for c in cats], [0, 0, 1, 1])
+
+    def test_big_sheets_show_one_category_at_a_time(self):
+        from gradebook.sheet import TABS_ABOVE_COLUMNS
+
+        url = reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk])
+        self._login(self.teacher_user)
+        small = self.client.get(url).context['sheet']
+        self.assertEqual((small['tabbed'], small['start_view']), (False, 'all'))
+
+        # Enough class work tests to go over the limit, all marked for Esi
+        AssessmentCategory.objects.filter(pk=self.exam.pk).update(percentage=70, order=2)
+        ca = AssessmentCategory.objects.create(
+            name='Class Work', short_name='CW', percentage=30, max_assessments=0, order=1,
+        )
+        for n in range(TABS_ABOVE_COLUMNS):
+            test = Assignment.objects.create(
+                class_assigned=self.b4, assessment_category=ca, subject=self.maths, term=self.term,
+                name=f'Exercise {n + 1}', points_possible=10, date=date(2025, 9, 20),
+            )
+            Score.objects.create(student=self.esi, assignment=test, points=5)
+
+        response = self.client.get(url)
+        sheet = response.context['sheet']
+        self.assertTrue(sheet['tabbed'])
+        # Opens on the first category with blanks: the exam, not class work
+        self.assertEqual(sheet['start_view'], str(self.exam.pk))
+        self.assertEqual([g['missing'] for g in sheet['groups']], [0, 1])
+        self.assertContains(response, f'data-tab="{ca.pk}"')
+        self.assertContains(response, 'Overview')
+        self.assertContains(response, '1 missing')
+
+        Score.objects.create(student=self.esi, assignment=self.b4_test, points=40)
+        self.assertEqual(self.client.get(url).context['sheet']['start_view'], 'overview')

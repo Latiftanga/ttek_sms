@@ -362,12 +362,10 @@ class AssessmentCategory(models.Model):
         help_text='Minimum required assessments per term (0 = no minimum)'
     )
     max_assessments = models.PositiveSmallIntegerField(
-        default=1,
+        default=0,
         help_text=(
-            'Maximum allowed assessments per subject per term (0 = no maximum). '
-            'Defaults to 1 (one assignment per category) - raise it for a category '
-            'a school wants to allow multiple assignments in, e.g. several small quizzes '
-            'under "Class Score".'
+            'Most tests a class can have in this category per subject per term '
+            '(0 = as many as needed, the default; 1 for e.g. the end-of-term exam).'
         )
     )
     default_max_marks = models.DecimalField(

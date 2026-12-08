@@ -175,7 +175,7 @@
                         {% for cat in categories %}
                         <td class="text-center">
                             {% with score=grade|get_category_score:cat %}
-                            {{ score|default:'-' }}
+                            {% if score is None %}-{% else %}{{ score }}{% endif %}
                             {% endwith %}
                         </td>
                         {% endfor %}

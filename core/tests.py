@@ -1,3 +1,4 @@
+from decimal import Decimal
 from datetime import date
 
 from django.test import TestCase
@@ -656,6 +657,31 @@ class WardDetailAttendanceStatsTests(SchoolTestCase):
     def _valid_days(self):
         from core.utils import get_valid_school_days
         return get_valid_school_days(self.term.start_date, self.term.end_date, term=self.term)
+
+    def test_results_show_a_column_for_each_category(self):
+        from academics.models import Subject
+        from gradebook.models import AssessmentCategory, SubjectTermGrade
+
+        cats = [AssessmentCategory.objects.create(name=n, short_name=sn, percentage=p, order=o)
+                for o, (n, sn, p) in enumerate([('Class Exercise', 'CE', 10), ('Mid-term Test', 'MT', 30),
+                                                ('End of Term Exam', 'EXAM', 60)], 1)]
+        old = AssessmentCategory.objects.create(name='Old Quiz', short_name='OQ', percentage=0,
+                                                is_active=False, order=9)
+        unused = AssessmentCategory.objects.create(name='Unused', short_name='UN', percentage=0,
+                                                   is_active=False, order=10)
+        maths = Subject.objects.create(name='Mathematics', short_name='MATH')
+        SubjectTermGrade.objects.create(
+            student=self.student, subject=maths, term=self.term, total_score=Decimal('48'),
+            category_scores={str(cats[0].pk): {'score': 8.0}, str(cats[1].pk): {'score': 0.0},
+                             str(cats[2].pk): {'score': 40.0}, str(old.pk): {'score': 0.0}},
+        )
+        resp = self.client.get(reverse('core:ward_detail', args=[self.student.pk]))
+        self.assertEqual(resp.context['categories'], cats + [old])  # not the unused one
+        body = resp.content.decode()
+        for name in ('Class Exercise', 'Mid-term Test', 'End of Term Exam', 'Old Quiz'):
+            self.assertIn(f'title="{name}:', body)
+        self.assertNotIn('title="Unused:', body)
+        self.assertIn('<td class="text-center">0.0</td>', body)  # a real 0 is shown, not "-"
 
     def test_holiday_dated_record_excluded_from_stats(self):
         """A day later marked a holiday must not count toward present/total,

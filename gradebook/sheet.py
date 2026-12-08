@@ -17,6 +17,10 @@ from .models import AssessmentCategory, Score
 from .utils import calculate_category_scores
 
 
+# A sheet with more test and result columns than this gets category tabs.
+TABS_ABOVE_COLUMNS = 10
+
+
 def _average(values):
     values = [v for v in values if v is not None]
     if not values:
@@ -32,9 +36,11 @@ def build_score_sheet(subject, assignments, students, student_url=None):
     assessment_category loaded); ``students``: who takes it, in order;
     ``student_url``: optional function giving a student's one-student view.
 
-    Returns {'groups', 'rows', 'footer', 'missing', 'expected'}:
+    Returns {'groups', 'tabbed', 'start_view', 'rows', 'footer', 'missing', 'expected'}:
     - groups: per category (active ones, plus any no-longer-used one that
-      still has tests): category, tests, weight, count and limit;
+      still has tests): category, tests, weight, count, limit, missing;
+    - tabbed: too many columns for one screen, so one category at a time;
+      start_view: 'all', 'overview' or the category id to open first;
     - rows: per student: their cells grouped like the columns, each
       category's result (None while nothing in it is marked) and total;
     - footer: class averages per test, per category result and total;
@@ -70,6 +76,7 @@ def build_score_sheet(subject, assignments, students, student_url=None):
 
     rows = []
     missing = 0
+    missing_by_category = {cat.id: 0 for cat in categories}
     for student in students:
         calc = calculate_category_scores(
             student_id=student.id,
@@ -87,6 +94,7 @@ def build_score_sheet(subject, assignments, students, student_url=None):
                 points = score.points if score is not None else None
                 if points is None:
                     missing += 1
+                    missing_by_category[group['category'].id] += 1
                 else:
                     marked_here = True
                 cells.append({'test': test, 'points': points})
@@ -115,8 +123,20 @@ def build_score_sheet(subject, assignments, students, student_url=None):
             'result': _average([r['groups'][index]['result'] for r in rows]),
         })
 
+    for group in groups:
+        group['missing'] = missing_by_category[group['category'].id]
+
+    # Many columns don't fit a screen: show one category at a time (tabs),
+    # with an overview of the results. A small sheet shows everything.
+    columns = len(assignments) + len(groups)
+    tabbed = columns > TABS_ABOVE_COLUMNS
+    first_gap = next((g for g in groups if g['missing']), None)
+
     return {
         'groups': groups,
+        'tabbed': tabbed,
+        # The tab to open when the teacher has none remembered
+        'start_view': 'all' if not tabbed else (str(first_gap['category'].pk) if first_gap else 'overview'),
         'rows': rows,
         'footer': footer,
         'missing': missing,

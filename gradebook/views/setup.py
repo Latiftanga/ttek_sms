@@ -1,5 +1,5 @@
 from decimal import Decimal, InvalidOperation
-from django.db import connection, models
+from django.db import connection, models, transaction
 from django.db.models import Count
 from django.shortcuts import render, get_object_or_404
 from django.contrib.auth.decorators import login_required
@@ -52,7 +52,7 @@ def gradebook_settings(request):
     grading_systems = GradingSystem.objects.prefetch_related('scales')
     categories = AssessmentCategory.objects.annotate(
         assignment_count=Count('assignments')
-    ).order_by('order')
+    ).order_by('order', 'name')
 
     # Check if percentages sum to 100
     total_percentage = sum(c.percentage for c in categories if c.is_active)
@@ -65,6 +65,8 @@ def gradebook_settings(request):
         'grading_systems': grading_systems,
         'categories': categories,
         'total_percentage': total_percentage,
+        'marks_left': 100 - total_percentage,
+        'category_presets': CATEGORY_PRESETS,
         'school_settings': school_settings,
         'current_term': Term.get_current(),
         'school': get_school_context()['school'],
@@ -381,69 +383,129 @@ def grade_scale_delete(request, pk):
 
 # ============ Assessment Category CRUD ============
 
-@login_required
-@admin_required
-def category_create(request):
-    """Create a new assessment category (Admin only)."""
-    if request.method == 'GET':
-        return render(request, 'gradebook/includes/modal_category.html', {
-            'category_types': AssessmentCategory.CATEGORY_TYPES,
-        })
+# Ready-made starting points for a school with no categories yet. Each
+# category: (name, short name, weight, tests per term (0 = as many as
+# needed)). Schools change any of it afterwards.
+CATEGORY_PRESETS = {
+    'ca_exam': {
+        'label': 'Class assessment + exam',
+        'categories': [
+            ('Continuous Assessment', 'CA', 30, 0),
+            ('End of Term Exam', 'EXAM', 70, 1),
+        ],
+    },
+    'detailed': {
+        'label': 'Several kinds of class work + exam',
+        'categories': [
+            ('Class Exercise', 'CE', 10, 0),
+            ('Class Test', 'CT', 10, 0),
+            ('Mid-term Test', 'MT', 20, 1),
+            ('End of Term Exam', 'EXAM', 60, 1),
+        ],
+    },
+    'shs': {
+        'label': 'SHS',
+        'categories': [
+            ('Individual Assessment', 'IA', 10, 0),
+            ('Mid-semester Exam', 'MS', 15, 1),
+            ('Portfolio', 'PF', 10, 0),
+            ('Group Work', 'GW', 15, 0),
+            ('Supervised Termly Assessment', 'STA', 50, 1),
+        ],
+    },
+}
 
-    if request.method != 'POST':
-        return HttpResponse(status=405)
 
-    name = request.POST.get('name', '').strip()
-    short_name = request.POST.get('short_name', '').strip().upper()
-    percentage = _safe_int(request.POST.get('percentage', 0))
+def _others_total(category=None):
+    """Weight already given to the other active categories."""
+    others = AssessmentCategory.objects.filter(is_active=True)
+    if category is not None:
+        others = others.exclude(pk=category.pk)
+    return others.aggregate(total=models.Sum('percentage'))['total'] or 0
 
-    if not name or not short_name:
-        return render(request, 'gradebook/includes/modal_category.html', {
-            'error': 'Name and short name are required.',
-            'category_types': AssessmentCategory.CATEGORY_TYPES,
-        })
 
-    # Check total won't exceed 100%
-    current_total = AssessmentCategory.objects.filter(
-        is_active=True
-    ).aggregate(total=models.Sum('percentage'))['total'] or 0
+def _category_form(request, category=None, error='', values=None):
+    others = _others_total(category)
+    limit = category.max_assessments if category else 0
+    return render(request, 'gradebook/includes/modal_category.html', {
+        'category': category,
+        'error': error,
+        'others_total': others,
+        'left': max(0, 100 - others),
+        # The form's answers: the category's, or what was just posted
+        'v': values or {
+            'name': category.name if category else '',
+            'short_name': category.short_name if category else '',
+            'percentage': category.percentage if category else max(0, 100 - others),
+            'tests': ('one' if limit == 1 else 'up_to' if limit > 1 else 'many') if category else 'many',
+            'tests_limit': limit if limit > 1 else 5,
+            'default_max_marks': category.default_max_marks if category and category.default_max_marks else '',
+            'is_active': category.is_active if category else True,
+        },
+    })
 
-    if current_total + percentage > 100:
-        return render(request, 'gradebook/includes/modal_category.html', {
-            'error': f'Total percentage would exceed 100%. Current: {current_total}%',
-            'category_types': AssessmentCategory.CATEGORY_TYPES,
-        })
 
-    # Parse advisory fields
-    expected_assessments = _safe_int(request.POST.get('expected_assessments'), default=0)
-    min_assessments = _safe_int(request.POST.get('min_assessments'), default=0)
-    max_assessments = _safe_int(request.POST.get('max_assessments'), default=1)
-    default_max_marks = _safe_decimal_or_none(request.POST.get('default_max_marks'))
+def _save_category(request, category=None):
+    """Create (``category`` None) or change a category from the plain-language form."""
+    post = request.POST
+    values = {
+        'name': post.get('name', '').strip(),
+        'short_name': post.get('short_name', '').strip().upper(),
+        'percentage': post.get('percentage', '').strip(),
+        # No answer (an old page) keeps the category's setting; a new one allows as many as needed.
+        'tests': post.get('tests') or (
+            None if category is None else
+            'one' if category.max_assessments == 1 else 'up_to' if category.max_assessments else 'many'),
+        'tests_limit': post.get('tests_limit', '').strip() or (str(category.max_assessments) if category else ''),
+        'default_max_marks': post.get('default_max_marks', '').strip(),
+        'is_active': post.get('is_active') == 'on' if category else True,
+    }
 
-    # Validate advisory fields
-    if min_assessments > 0 and max_assessments > 0 and min_assessments > max_assessments:
-        return render(request, 'gradebook/includes/modal_category.html', {
-            'error': 'Minimum assessments cannot be greater than maximum assessments.',
-            'category_types': AssessmentCategory.CATEGORY_TYPES,
-        })
+    def refuse(why):
+        return _category_form(request, category, error=why, values=values)
 
-    try:
-        AssessmentCategory.objects.create(
-            name=name,
-            short_name=short_name,
-            category_type=request.POST.get('category_type', 'OTHER'),
-            percentage=percentage,
-            order=_safe_int(request.POST.get('order', 0)),
-            expected_assessments=expected_assessments,
-            min_assessments=min_assessments,
-            max_assessments=max_assessments,
-            default_max_marks=default_max_marks,
+    if not values['name'] or not values['short_name']:
+        return refuse('Give the category a name and a short name.')
+    if len(values['short_name']) > 10:
+        return refuse('The short name can be at most 10 letters.')
+    percentage = _safe_int(values['percentage'], default=-1)
+    if not 0 <= percentage <= 100:
+        return refuse('Its share of the final marks must be a number from 0 to 100.')
+    others = _others_total(category)
+    if values['is_active'] and others + percentage > 100:
+        return refuse(
+            f'That makes more than 100 marks: the other categories already use {others}%, '
+            f'so this one can have at most {100 - others}%.'
         )
+    if values['tests'] is None:
+        values['tests'] = 'many'
+    if values['tests'] == 'one':
+        max_assessments = 1
+    elif values['tests'] == 'up_to':
+        max_assessments = _safe_int(values['tests_limit'], default=0)
+        if max_assessments < 2:
+            return refuse('For "up to", give a number of tests, 2 or more.')
+    else:
+        max_assessments = 0
+    default_max_marks = _safe_decimal_or_none(values['default_max_marks'])
+    if values['default_max_marks'] and default_max_marks is None:
+        return refuse('"Usually marked out of" must be a number.')
+
+    if category is None:
+        category = AssessmentCategory(
+            order=(AssessmentCategory.objects.aggregate(m=models.Max('order'))['m'] or 0) + 1,
+        )
+    # Only what the form asks; position and the unused minimum stay as they were.
+    category.name = values['name']
+    category.short_name = values['short_name']
+    category.percentage = percentage
+    category.max_assessments = max_assessments
+    category.default_max_marks = default_max_marks
+    category.is_active = values['is_active']
+    try:
+        category.save()
     except ValidationError as e:
-        return render(request, 'gradebook/includes/modal_category.html', {
-            'error': '; '.join(e.messages),
-            'category_types': AssessmentCategory.CATEGORY_TYPES,
-        })
+        return refuse('; '.join(e.messages))
 
     response = HttpResponse(status=204)
     response['HX-Trigger'] = 'closeModal, refreshSettings'
@@ -452,71 +514,67 @@ def category_create(request):
 
 @login_required
 @admin_required
-def category_edit(request, pk):
-    """Edit an assessment category (Admin only)."""
-    category = get_object_or_404(AssessmentCategory, pk=pk)
-
+def category_create(request):
+    """Add an assessment category (Admin only)."""
     if request.method == 'GET':
-        return render(request, 'gradebook/includes/modal_category.html', {
-            'category': category,
-            'category_types': AssessmentCategory.CATEGORY_TYPES,
-        })
-
+        return _category_form(request)
     if request.method != 'POST':
         return HttpResponse(status=405)
+    return _save_category(request)
 
-    # Parse advisory fields
-    expected_assessments = _safe_int(request.POST.get('expected_assessments'), default=0)
-    min_assessments = _safe_int(request.POST.get('min_assessments'), default=0)
-    max_assessments = _safe_int(request.POST.get('max_assessments'), default=1)
-    default_max_marks = _safe_decimal_or_none(request.POST.get('default_max_marks'))
 
-    # Validate advisory fields
-    if min_assessments > 0 and max_assessments > 0 and min_assessments > max_assessments:
-        return render(request, 'gradebook/includes/modal_category.html', {
-            'category': category,
-            'category_types': AssessmentCategory.CATEGORY_TYPES,
-            'error': 'Minimum assessments cannot be greater than maximum assessments.',
-        })
+@login_required
+@admin_required
+def category_edit(request, pk):
+    """Change an assessment category (Admin only)."""
+    category = get_object_or_404(AssessmentCategory, pk=pk)
+    if request.method == 'GET':
+        return _category_form(request, category)
+    if request.method != 'POST':
+        return HttpResponse(status=405)
+    return _save_category(request, category)
 
-    new_percentage = _safe_int(request.POST.get('percentage', 0))
-    new_is_active = request.POST.get('is_active') == 'on'
 
-    # Check total won't exceed 100% (only when category will be active)
-    if new_is_active:
-        current_total = AssessmentCategory.objects.filter(
-            is_active=True
-        ).exclude(pk=category.pk).aggregate(total=models.Sum('percentage'))['total'] or 0
-
-        if current_total + new_percentage > 100:
-            return render(request, 'gradebook/includes/modal_category.html', {
-                'category': category,
-                'category_types': AssessmentCategory.CATEGORY_TYPES,
-                'error': f'Total percentage would exceed 100%. Other categories: {current_total}%',
-            })
-
-    category.name = request.POST.get('name', '').strip()
-    category.short_name = request.POST.get('short_name', '').strip().upper()
-    category.category_type = request.POST.get('category_type', 'OTHER')
-    category.percentage = new_percentage
-    category.order = _safe_int(request.POST.get('order', 0))
-    category.expected_assessments = expected_assessments
-    category.min_assessments = min_assessments
-    category.max_assessments = max_assessments
-    category.default_max_marks = default_max_marks
-    category.is_active = new_is_active
-
-    try:
-        category.save()
-    except ValidationError as e:
-        return render(request, 'gradebook/includes/modal_category.html', {
-            'category': category,
-            'category_types': AssessmentCategory.CATEGORY_TYPES,
-            'error': '; '.join(e.messages),
-        })
-
+@login_required
+@admin_required
+def category_move(request, pk, direction):
+    """Move a category up or down: its place on score sheets and report cards."""
+    if request.method != 'POST':
+        return HttpResponse(status=405)
+    categories = list(AssessmentCategory.objects.order_by('order', 'name'))
+    index = next((i for i, c in enumerate(categories) if str(c.pk) == str(pk)), None)
+    if index is None:
+        return HttpResponse(status=404)
+    other = index - 1 if direction == 'up' else index + 1
+    if 0 <= other < len(categories):
+        categories[index], categories[other] = categories[other], categories[index]
+    for position, cat in enumerate(categories, 1):
+        if cat.order != position:
+            AssessmentCategory.objects.filter(pk=cat.pk).update(order=position)
     response = HttpResponse(status=204)
-    response['HX-Trigger'] = 'closeModal, refreshSettings'
+    response['HX-Trigger'] = 'refreshSettings'
+    return response
+
+
+@login_required
+@admin_required
+def category_preset(request):
+    """Set up a school's categories from a ready-made starting point (only while it has none)."""
+    if request.method != 'POST':
+        return HttpResponse(status=405)
+    preset = CATEGORY_PRESETS.get(request.POST.get('preset', ''))
+    if preset is None or AssessmentCategory.objects.exists():
+        return toast_redirect(
+            request, 'Starting setups are only for a school with no categories yet.', 'gradebook:settings',
+        )
+    with transaction.atomic():
+        for position, (name, short, weight, tests) in enumerate(preset['categories'], 1):
+            AssessmentCategory.objects.create(
+                name=name, short_name=short, percentage=weight, max_assessments=tests,
+                order=position,
+            )
+    response = HttpResponse(status=204)
+    response['HX-Trigger'] = 'refreshSettings'
     return response
 
 
@@ -533,10 +591,9 @@ def category_delete(request, pk):
     if assignment_count:
         return toast_redirect(
             request,
-            f'Cannot delete "{category.name}" — it has {assignment_count} assignment'
-            f'{"s" if assignment_count != 1 else ""} with recorded scores. '
-            'Deactivate it instead (edit and uncheck Active) to hide it from new '
-            'assessments without losing existing student scores.',
+            f'"{category.name}" can\'t be deleted: it has {assignment_count} test'
+            f'{"s" if assignment_count != 1 else ""}, and their marks would be lost. '
+            'To stop using it, edit it and untick "In use" - its marks are kept.',
             'gradebook:settings',
         )
 
