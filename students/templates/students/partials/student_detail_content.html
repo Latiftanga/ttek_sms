@@ -45,6 +45,23 @@
                         <i class="fa-solid fa-pen"></i> Edit
                     </a>
                 </li>
+                {% if student.status == 'active' or student.status == 'suspended' %}
+                <li>
+                    <button hx-get="{% url 'students:student_leave' student.pk %}"
+                            hx-target="#student-status-modal-content"
+                            onclick="document.getElementById('student-status-modal').showModal()">
+                        <i class="fa-solid fa-person-walking-arrow-right"></i> Record leaving
+                    </button>
+                </li>
+                {% elif student.status == 'withdrawn' or student.status == 'transferred' %}
+                <li>
+                    <button hx-get="{% url 'students:student_readmit' student.pk %}"
+                            hx-target="#student-status-modal-content"
+                            onclick="document.getElementById('student-status-modal').showModal()">
+                        <i class="fa-solid fa-user-check"></i> Re-admit
+                    </button>
+                </li>
+                {% endif %}
                 <li>
                     <a href="{% url 'students:student_detail_pdf' student.pk %}" download>
                         <i class="fa-solid fa-file-pdf"></i> Download PDF
@@ -540,6 +557,15 @@
 </div>
 
 <!-- Create Account Modal -->
+<dialog id="student-status-modal" class="modal modal-bottom sm:modal-middle">
+    <div class="modal-box">
+        <div id="student-status-modal-content">
+            <div class="flex justify-center py-8"><span class="loading loading-spinner loading-lg"></span></div>
+        </div>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+
 <dialog id="modal_create_account" class="modal modal-bottom sm:modal-middle">
     <div class="modal-box max-w-lg">
         <form method="dialog">

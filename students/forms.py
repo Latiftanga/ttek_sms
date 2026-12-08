@@ -149,6 +149,21 @@ class StudentForm(forms.ModelForm):
         if self.instance and self.instance.pk:
             self.fields['admission_number'].disabled = True
 
+        # Leaving (with a date and reason) and re-admitting have their own
+        # forms on the student page; here a student is only Active or
+        # Suspended, and a student who has left keeps their status.
+        if 'status' in self.fields:
+            in_school = [Student.Status.ACTIVE, Student.Status.SUSPENDED]
+            current = self.instance.status if self.instance and self.instance.pk else None
+            if current and current not in in_school:
+                self.fields['status'].disabled = True
+                self.fields['status'].help_text = 'Use Re-admit on the student page to bring them back.'
+            else:
+                self.fields['status'].choices = [
+                    (value, label) for value, label in Student.Status.choices if value in in_school
+                ]
+                self.fields['status'].help_text = 'To record a student leaving, use Record leaving on the student page.'
+
         # Get school config from tenant
         from django.db import connection
         tenant = connection.tenant

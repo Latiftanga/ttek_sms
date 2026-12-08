@@ -1,0 +1,34 @@
+<h3 class="text-lg font-bold mb-1">Record leaving</h3>
+<p class="text-sm text-base-content/60 mb-4">
+    {{ student.full_name }}'s class record is closed on their last day. Their scores, attendance and fees stay on record.
+</p>
+<form hx-post="{% url 'students:student_leave' student.pk %}" hx-target="#student-status-modal-content">
+    {% csrf_token %}
+    {% if error %}
+    <div class="alert alert-warning text-sm mb-3"><i class="fa-solid fa-triangle-exclamation"></i><span>{{ error }}</span></div>
+    {% endif %}
+    <div class="space-y-3">
+        <label class="form-control">
+            <span class="label-text text-sm mb-1">How did they leave?</span>
+            <select name="exit_type" class="select select-bordered w-full" required>
+                <option value="">Choose…</option>
+                {% for value, label in choices %}
+                <option value="{{ value }}"{% if posted.exit_type == value %} selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="form-control">
+            <span class="label-text text-sm mb-1">Last day at school <span class="text-base-content/50">(blank for today)</span></span>
+            <input type="date" name="last_day" max="{{ today|date:'Y-m-d' }}" value="{{ posted.last_day|default:'' }}" class="input input-bordered w-full">
+        </label>
+        <label class="form-control">
+            <span class="label-text text-sm mb-1">Note <span class="text-base-content/50">(optional)</span></span>
+            <textarea name="note" rows="2" maxlength="500" class="textarea textarea-bordered w-full"
+                      placeholder="e.g. Left without telling the school">{{ posted.note|default:'' }}</textarea>
+        </label>
+    </div>
+    <div class="modal-action">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('dialog').close()">Cancel</button>
+        <button type="submit" class="btn btn-warning btn-sm">Record leaving</button>
+    </div>
+</form>

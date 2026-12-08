@@ -119,6 +119,45 @@ def leave_school(student, exit_type, *, on=None, reason='', by=None):
     return closed
 
 
+# Ways of leaving the school an admin can record, with the status each sets.
+LEAVING_CHOICES = {
+    ExitType.TRANSFERRED_OUT: ('Moved to another school', Student.Status.TRANSFERRED),
+    ExitType.WITHDRAWN: ('Withdrawn by parents', Student.Status.WITHDRAWN),
+    ExitType.DROPPED_OUT: ('Stopped coming', Student.Status.WITHDRAWN),
+}
+
+
+def record_leaving(student, exit_type, last_day=None, note='', *, by=None, record=None):
+    """
+    Record that ``student`` left the school (``exit_type`` a key of
+    LEAVING_CHOICES), their last day at school being ``last_day`` (a date,
+    or None for today). Their class records are closed, not removed, so
+    scores, attendance and fees stay. ``record`` is the record to check the
+    date against (default: their record for today). Returns an error
+    message, or None when done.
+    """
+    today = timezone.localdate()
+    if record is None:
+        record = open_records(student).filter(entry_date__lte=today).order_by('-entry_date').first()
+    entry = record.entry_date if record else None
+    if last_day:
+        if last_day > today:
+            return 'last day at school is in the future'
+        if entry and last_day < entry:
+            return f'last day at school is before they joined the class ({entry:%d %b %Y})'
+        left_on = last_day + timedelta(days=1)  # records end on the first day they're gone
+    else:
+        left_on = today
+    if entry and left_on <= entry:
+        left_on = entry + timedelta(days=1)  # keep a record that started today
+
+    with transaction.atomic():
+        leave_school(student, exit_type, on=left_on, reason=note, by=by)
+        student.status = LEAVING_CHOICES[exit_type][1]
+        student.save(update_fields=['status', 'updated_at'])
+    return None
+
+
 @transaction.atomic
 def readmit(student, *, by=None):
     """

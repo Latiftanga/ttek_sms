@@ -2328,6 +2328,70 @@ class PromotionReviewFixTests(PromotionTestCase):
         self.assertContains(response, 'Invalid repeat target class')
 
 
+class StudentLeavingTests(PromotionTestCase):
+    """Record leaving and Re-admit on the student page."""
+
+    def setUp(self):
+        super().setUp()
+        self.student, self.record = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        Enrollment.objects.update(entry_date=self.current_year.start_date)
+
+    def _leave(self, **data):
+        return self.client.post(reverse('students:student_leave', args=[self.student.pk]), data, HTTP_HX_REQUEST='true')
+
+    def test_record_leaving_with_date_and_note(self):
+        response = self._leave(exit_type='transferred_out', last_day='2025-02-28', note='Moved to Kumasi')
+
+        self.assertEqual(response.status_code, 204)
+        self.student.refresh_from_db()
+        self.record.refresh_from_db()
+        self.assertEqual(self.student.status, Student.Status.TRANSFERRED)
+        self.assertEqual(
+            (self.record.exit_type, self.record.exit_date, self.record.exit_reason),
+            (Enrollment.ExitType.TRANSFERRED_OUT, date(2025, 3, 1), 'Moved to Kumasi'),
+        )
+
+    def test_bad_date_is_explained_and_nothing_changes(self):
+        response = self._leave(exit_type='withdrawn', last_day='2024-01-01')
+
+        self.assertContains(response, 'before they joined the class')
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.status, Student.Status.ACTIVE)
+
+    def test_menu_offers_leaving_then_readmit(self):
+        detail = reverse('students:student_detail', args=[self.student.pk])
+        self.assertContains(self.client.get(detail), 'Record leaving')
+
+        self._leave(exit_type='dropped_out')
+        response = self.client.get(detail)
+        self.assertContains(response, 'Re-admit')
+        self.assertNotContains(response, 'Record leaving')
+
+    def test_readmit_into_a_class(self):
+        from students import enrollment as records
+
+        self._leave(exit_type='withdrawn', last_day='2025-02-28')
+        response = self.client.post(
+            reverse('students:student_readmit', args=[self.student.pk]), {'class_id': self.class_b1.pk},
+            HTTP_HX_REQUEST='true',
+        )
+
+        self.assertEqual(response.status_code, 204)
+        self.student.refresh_from_db()
+        self.assertEqual((self.student.status, self.student.current_class), (Student.Status.ACTIVE, self.class_b1))
+        self.assertTrue(records.open_records(self.student).exists())
+
+    def test_edit_form_offers_only_active_or_suspended(self):
+        from students.forms import StudentForm
+
+        values = [value for value, _ in StudentForm(instance=self.student).fields['status'].choices]
+        self.assertEqual(values, ['active', 'suspended'])
+
+        self._leave(exit_type='withdrawn')
+        self.student.refresh_from_db()
+        self.assertTrue(StudentForm(instance=self.student).fields['status'].disabled)
+
+
 class PromotionSafetyTests(PromotionTestCase):
     """Promotion never moves students the admin didn't see, and handles input safely."""
 
@@ -2898,15 +2962,19 @@ class DatedEnrollmentTests(PromotionTestCase):
         return self.client.post(reverse('students:promotion_process'), data, HTTP_HX_REQUEST='true')
 
     def _edit_status(self, student, status):
+        """Leave (Record leaving) or come back (Re-admit) through the student page."""
         student.refresh_from_db()
-        response = self.client.post(reverse('students:student_edit', args=[student.pk]), {
-            'first_name': student.first_name, 'last_name': student.last_name,
-            'date_of_birth': student.date_of_birth.isoformat(), 'gender': student.gender,
-            'admission_number': student.admission_number,
-            'admission_date': student.admission_date.isoformat(),
-            'current_class': student.current_class_id or '', 'status': status,
-        })
-        self.assertEqual(response.status_code, 302, getattr(response, 'context', None) and response.context['form'].errors)
+        if status == Student.Status.ACTIVE:
+            response = self.client.post(
+                reverse('students:student_readmit', args=[student.pk]),
+                {'class_id': student.current_class_id}, HTTP_HX_REQUEST='true',
+            )
+        else:
+            exit_type = {Student.Status.WITHDRAWN: 'withdrawn', Student.Status.TRANSFERRED: 'transferred_out'}[status]
+            response = self.client.post(
+                reverse('students:student_leave', args=[student.pk]), {'exit_type': exit_type}, HTTP_HX_REQUEST='true',
+            )
+        self.assertEqual(response.status_code, 204, response.content[:300])
 
     def test_old_style_writes_fill_the_dated_fields(self):
         _, enrollment = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)

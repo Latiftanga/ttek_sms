@@ -17,6 +17,8 @@ from .students import (
     sibling_search,
 )
 
+from .leaving import student_leave, student_readmit
+
 # Guardian views
 from .guardians import (
     guardian_index,
