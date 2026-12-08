@@ -102,7 +102,7 @@ def should_use_lesson_attendance(class_obj):
     return class_obj.attendance_type == Class.AttendanceType.PER_LESSON
 
 
-def get_students_for_lesson(class_obj, class_subject=None):
+def get_students_for_lesson(class_obj, class_subject=None, on=None):
     """
     Get students for a lesson, considering elective enrollment.
 
@@ -119,9 +119,10 @@ def get_students_for_lesson(class_obj, class_subject=None):
     from students.models import Student
     from .models import StudentSubjectEnrollment
 
-    # Get all active students in the class
-    base_query = Student.objects.filter(
-        current_class=class_obj,
+    from students.rosters import students_in_class
+
+    # Active students in the class on that day (default today)
+    base_query = students_in_class(class_obj, on).filter(
         status='active'
     ).order_by('first_name', 'last_name')
 

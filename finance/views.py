@@ -29,6 +29,7 @@ from .forms import (
     BankReconciliationUploadForm,
 )
 from students.models import Student
+from students.rosters import class_during, students_in_class
 from academics.models import Class
 from core.models import AcademicYear, Term
 
@@ -519,10 +520,12 @@ def invoice_generate(request):
             if student:
                 students = [student]
             elif class_obj:
-                students = Student.objects.filter(
-                    current_class=class_obj,
-                    status='active'
-                )
+                # Who was in the class during the term billed - not who is
+                # in it now: after promotion, current_class is already next
+                # year's class (students.rosters).
+                students = students_in_class(
+                    class_obj, term.start_date, until=term.end_date,
+                ).filter(status='active')
             else:
                 if request.htmx:
                     response = HttpResponse(status=204)
@@ -624,14 +627,16 @@ def create_student_invoice(student, academic_year, term, due_date, created_by):
         Q(term=term) | Q(term__isnull=True)
     )
 
-    # Filter by class or level
+    # Filter by class or level: the class they were in during the term
+    # billed (after promotion, current_class is already next year's).
+    billed_class = class_during(student, term.start_date, term.end_date) if term else student.current_class
     applicable_structures = []
     for structure in fee_structures:
         if structure.class_assigned:
-            if structure.class_assigned == student.current_class:
+            if structure.class_assigned == billed_class:
                 applicable_structures.append(structure)
         elif structure.level_type:
-            if student.current_class and student.current_class.level_type == structure.level_type:
+            if billed_class and billed_class.level_type == structure.level_type:
                 applicable_structures.append(structure)
         else:
             applicable_structures.append(structure)

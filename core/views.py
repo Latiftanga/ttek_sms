@@ -3066,6 +3066,7 @@ def take_attendance(request, class_id):
         term_date_error, nearest_valid_attendance_date, pickable_attendance_dates,
     )
     from students.models import Student
+    from students.rosters import students_in_class
     from .models import SchoolHoliday
     from .utils import is_valid_school_day
 
@@ -3187,8 +3188,8 @@ def take_attendance(request, class_id):
         )
 
     def build_context():
-        students = Student.objects.filter(
-            current_class=class_obj, status='active'
+        students = students_in_class(class_obj, target_date).filter(
+            status='active'
         ).order_by('first_name', 'last_name')
         records = {r.student_id: r.status for r in session.records.only('student_id', 'status')}
         student_list = [
@@ -3211,7 +3212,7 @@ def take_attendance(request, class_id):
         }
 
     if request.method == 'POST':
-        students = list(Student.objects.filter(current_class=class_obj, status='active'))
+        students = list(students_in_class(class_obj, target_date).filter(status='active'))
         redirect_url = reverse('core:my_attendance')
 
         def stay_on_page(total):

@@ -2842,6 +2842,104 @@ class DatedEnrollmentTests(PromotionTestCase):
         self.assertIn('Ama Test: 2 open records', out.getvalue())
 
 
+class DatedRosterTests(PromotionTestCase):
+    """Attendance and billing use who was in a class on the day (or during
+    the term), so promoting before the year switch doesn't mix the years."""
+
+    IN_TERM_3 = date(2025, 5, 14)  # a Wednesday in this year's last term
+
+    def setUp(self):
+        super().setUp()
+        from core.models import Term
+
+        self.term3 = Term.objects.create(
+            academic_year=self.current_year, name='Third Term', term_number=3,
+            start_date=date(2025, 4, 20), end_date=date(2025, 7, 31), is_current=True,
+        )
+        cache.clear()
+        self.ama, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        self.kofi, _ = self.create_student_with_enrollment('Kofi', 'STU-002', self.class_b2)
+        # In class since the year began (records made without a date start
+        # "today", which for these past test years is the year's last day).
+        Enrollment.objects.update(entry_date=self.current_year.start_date)
+        self.client.post(reverse('students:promotion_process'), {
+            'class_id': self.class_b1.pk, 'next_year': self.next_year.pk,
+            'target_class_id': self.class_b2.pk, f'action_{self.ama.pk}': 'promote',
+        }, HTTP_HX_REQUEST='true')
+        self.ama.refresh_from_db()
+        self.assertEqual(self.ama.current_class, self.class_b2)  # moved on already
+
+    def roster(self, class_obj, on):
+        from students.rosters import students_in_class
+        return set(students_in_class(class_obj, on).values_list('first_name', flat=True))
+
+    def test_promoted_student_stays_in_old_class_until_next_year(self):
+        self.assertEqual(self.roster(self.class_b1, self.IN_TERM_3), {'Ama'})
+        self.assertEqual(self.roster(self.class_b2, self.IN_TERM_3), {'Kofi'})
+        self.assertIn('Ama', self.roster(self.class_b2, self.next_year.start_date))
+        self.assertNotIn('Ama', self.roster(self.class_b1, self.next_year.start_date))
+
+    def test_newcomer_for_next_year_starts_then(self):
+        newcomer = Student.objects.create(
+            first_name='Esi', last_name='New', date_of_birth=date(2015, 1, 1), gender='F',
+            admission_number='NEW-001', admission_date=date(2025, 8, 1),
+            current_class=self.class_b2, status=Student.Status.ACTIVE,
+        )
+        Enrollment.sync_with_current_class(newcomer)
+
+        self.assertNotIn('Esi', self.roster(self.class_b2, self.IN_TERM_3))
+        self.assertIn('Esi', self.roster(self.class_b2, self.next_year.start_date))
+
+    def test_student_who_left_drops_off_from_that_day(self):
+        from students import enrollment as records
+
+        records.leave_school(self.kofi, Enrollment.ExitType.WITHDRAWN, on=date(2025, 6, 1))
+
+        self.assertIn('Kofi', self.roster(self.class_b2, self.IN_TERM_3))
+        self.assertNotIn('Kofi', self.roster(self.class_b2, date(2025, 6, 10)))
+
+    def test_students_without_records_still_listed(self):
+        Student.objects.create(
+            first_name='Yaw', last_name='Old', date_of_birth=date(2012, 1, 1), gender='M',
+            admission_number='OLD-001', admission_date=date(2020, 1, 1),
+            current_class=self.class_b1, status=Student.Status.ACTIVE,
+        )
+        self.assertIn('Yaw', self.roster(self.class_b1, self.IN_TERM_3))
+
+    def test_attendance_sheet_lists_the_class_of_that_day(self):
+        response = self.client.get(
+            reverse('academics:class_attendance_take', args=[self.class_b1.pk]),
+            {'date': self.IN_TERM_3.isoformat()}, HTTP_HX_REQUEST='true',
+        )
+        self.assertContains(response, 'Ama')
+
+        response = self.client.get(
+            reverse('academics:class_attendance_take', args=[self.class_b2.pk]),
+            {'date': self.IN_TERM_3.isoformat()}, HTTP_HX_REQUEST='true',
+        )
+        self.assertContains(response, 'Kofi')
+        self.assertNotContains(response, 'Ama Test')
+
+    def test_billed_with_the_class_of_that_term(self):
+        from decimal import Decimal
+
+        from finance.models import FeeStructure
+        from finance.views import create_student_invoice
+
+        for class_obj, amount in ((self.class_b1, '500.00'), (self.class_b2, '900.00')):
+            FeeStructure.objects.create(
+                category='TUITION', academic_year=self.current_year, term=self.term3,
+                class_assigned=class_obj, amount=Decimal(amount),
+            )
+
+        invoice = create_student_invoice(
+            student=self.ama, academic_year=self.current_year, term=self.term3,
+            due_date=date(2025, 6, 1), created_by=self.admin_user,
+        )
+
+        self.assertEqual(invoice.total_amount, Decimal('500.00'))
+
+
 class CheckEnrollmentsCommandTests(PromotionTestCase):
     """The data check finds every kind of mismatch and fixes only the clear ones."""
 

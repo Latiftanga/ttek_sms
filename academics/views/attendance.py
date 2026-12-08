@@ -16,6 +16,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 
+from students.rosters import class_counts, students_in_class
 from students.models import Student
 
 from ..models import (
@@ -174,7 +175,7 @@ def class_attendance_take(request, pk):
     in_tab = request.GET.get('embed') == 'tab' or reload_target == '#tab-attendance'
 
     def build_context():
-        students = Student.objects.filter(current_class=class_obj, status='active').order_by('first_name')
+        students = students_in_class(class_obj, target_date).filter(status='active').order_by('first_name')
         records = {r.student_id: r.status for r in session.records.all()}
         student_list = [
             {'obj': student, 'status': records.get(student.id, 'P')}  # Default to Present if new
@@ -198,9 +199,7 @@ def class_attendance_take(request, pk):
         }
 
     if request.method == 'POST':
-        students = list(Student.objects.filter(
-            current_class=class_obj, status='active'
-        ))
+        students = list(students_in_class(class_obj, target_date).filter(status='active'))
         url = reverse('academics:class_detail', args=[pk]) + '?tab=attendance'
 
         def stay_on_page(total):
@@ -290,7 +289,7 @@ def class_attendance_edit(request, pk, session_pk):
     in_tab = request.GET.get('embed') == 'tab' or reload_target == '#tab-attendance'
 
     def build_context():
-        students = Student.objects.filter(current_class=class_obj, status='active').order_by('first_name')
+        students = students_in_class(class_obj, session.date).filter(status='active').order_by('first_name')
         records = {r.student_id: r.status for r in session.records.all()}
         student_list = [
             {'obj': student, 'status': records.get(student.id, 'P')}
@@ -308,9 +307,7 @@ def class_attendance_edit(request, pk, session_pk):
         }
 
     if request.method == 'POST':
-        students = list(Student.objects.filter(
-            current_class=class_obj, status='active'
-        ))
+        students = list(students_in_class(class_obj, session.date).filter(status='active'))
         url = reverse('academics:class_detail', args=[pk]) + '?tab=attendance'
 
         def stay_on_page(total):
@@ -656,7 +653,7 @@ def take_lesson_attendance(request, timetable_entry_id):
         )
 
     # Get students for this lesson (considers elective enrollment)
-    students = get_students_for_lesson(class_obj, class_subject)
+    students = get_students_for_lesson(class_obj, class_subject, on=target_date)
 
     # Determine HTMX swap target so the date picker (and, on save, the
     # save itself) reloads into whichever real container this partial was
@@ -887,13 +884,13 @@ def attendance_reports(request):
     # active students in scope - not raw record counts (which would
     # over-count per-lesson classes with multiple records per student/day).
     if class_filter:
-        scope_student_count = Student.objects.filter(
-            current_class_id=class_filter, status='active'
-        ).count()
+        scope_student_count = students_in_class(
+            None, date_to_obj, classes=[class_filter],
+        ).filter(status='active').count()
     else:
-        scope_student_count = Student.objects.filter(
-            current_class__in=classes, status='active'
-        ).count()
+        scope_student_count = students_in_class(
+            None, date_to_obj, classes=classes,
+        ).filter(status='active').count()
 
     attendance_rate = 0
     if valid_days_count > 0:
@@ -953,14 +950,7 @@ def attendance_reports(request):
         class_marked_dates[row['class_assigned_id']].add(row['date'])
 
     # Get student counts per class in a single query
-    student_counts = dict(
-        Student.objects.filter(
-            current_class__in=classes,
-            status='active'
-        ).values('current_class_id').annotate(
-            count=Count('id')
-        ).values_list('current_class_id', 'count')
-    )
+    student_counts = class_counts(classes, date_to_obj)
 
     class_summary = []
     for cls in classes:
@@ -1034,9 +1024,9 @@ def attendance_reports(request):
     # days is the most important "low attendance" case, and the old
     # records-only query silently excluded them entirely.
     if class_filter:
-        scope_students = Student.objects.filter(current_class_id=class_filter, status='active')
+        scope_students = students_in_class(None, date_to_obj, classes=[class_filter]).filter(status='active')
     else:
-        scope_students = Student.objects.filter(current_class__in=classes, status='active')
+        scope_students = students_in_class(None, date_to_obj, classes=classes).filter(status='active')
 
     present_by_student = {
         row['student_id']: row['present']
@@ -1674,8 +1664,8 @@ def weekly_attendance_register_pdf(request, pk):
     school = school_ctx.get('school') or request.tenant
 
     # Get students in this class
-    students = Student.objects.filter(
-        current_class=class_obj,
+    # Everyone in the class at any point in the range shown.
+    students = students_in_class(class_obj, date_from, until=date_to).filter(
         status='active'
     ).order_by('last_name', 'first_name')
 
