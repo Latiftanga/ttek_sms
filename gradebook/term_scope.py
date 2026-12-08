@@ -173,14 +173,21 @@ def report_class(student, term):
     """
     (class, class teacher) to print on ``student``'s report for ``term``: the
     class they were in that term (their class today if no record says), and
-    its teacher only for the current year - who taught a class in an earlier
-    year isn't recorded, and today's teacher would be the wrong name.
+    who was its class teacher at the end of that term. Before class
+    teachers were recorded by year, an earlier year has no name (today's
+    teacher would be the wrong one).
     """
+    from academics.teacher_history import teacher_for_term
+
     scope = scope_for_term(term) if term is not None else None
     term_class = (scope.class_of(student) if scope else None) or student.current_class
-    teacher = None
-    if term_class is not None and (scope is None or scope.in_current_year):
-        teacher = term_class.class_teacher
+    if term_class is None:
+        return None, None
+    if term is None:
+        return term_class, term_class.class_teacher
+    teacher = teacher_for_term(term_class, term)
+    if teacher is None and scope is not None and scope.in_current_year:
+        teacher = term_class.class_teacher  # set before history was kept
     return term_class, teacher
 
 

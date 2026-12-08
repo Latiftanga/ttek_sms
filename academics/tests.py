@@ -2246,3 +2246,246 @@ class ClassDeleteTests(AcademicsTestCase):
             message = self._delete(cls)
 
         self.assertIn('just added', message)
+
+
+class ClassTeacherHistoryTests(AcademicsTestCase):
+    """Class teachers are kept year by year, so who taught a class (and which
+    classes a teacher had) can be traced over time."""
+
+    def setUp(self):
+        super().setUp()
+        from academics.teacher_history import set_class_teacher
+
+        self.set_teacher = set_class_teacher
+        self.cls = self.create_class(Class.LevelType.BASIC, 4)
+        self.other = Teacher.objects.create(
+            first_name='Abena', last_name='Owusu', email='abena@school.com', staff_id='T-002',
+            phone_number='0201234569', date_of_birth=date(1988, 3, 1), employment_date=date(2021, 1, 1),
+        )
+
+    def history(self):
+        from academics.models import ClassTeacherAssignment
+        return list(
+            ClassTeacherAssignment.objects.filter(class_assigned=self.cls)
+            .order_by('start_date').values_list('teacher__first_name', 'start_date', 'end_date')
+        )
+
+    def test_setting_a_teacher_records_it(self):
+        self.set_teacher(self.cls, self.teacher, by=self.admin_user, today=date(2024, 9, 10))
+
+        self.cls.refresh_from_db()
+        self.assertEqual(self.cls.class_teacher, self.teacher)
+        self.assertEqual(self.history(), [('John', date(2024, 9, 10), None)])
+
+    def test_a_later_change_keeps_both(self):
+        self.set_teacher(self.cls, self.teacher, today=date(2024, 9, 10))
+        self.set_teacher(self.cls, self.other, today=date(2025, 1, 6))
+
+        self.assertEqual(self.history(), [
+            ('John', date(2024, 9, 10), date(2025, 1, 6)),
+            ('Abena', date(2025, 1, 6), None),
+        ])
+        self.cls.refresh_from_db()
+        self.assertEqual(self.cls.class_teacher, self.other)
+
+    def test_a_same_day_change_is_a_correction(self):
+        self.set_teacher(self.cls, self.teacher, today=date(2024, 9, 10))
+        self.set_teacher(self.cls, self.other, today=date(2024, 9, 10))
+
+        self.assertEqual(self.history(), [('Abena', date(2024, 9, 10), None)])
+
+    def test_removing_the_teacher_ends_their_record(self):
+        self.set_teacher(self.cls, self.teacher, today=date(2024, 9, 10))
+        self.set_teacher(self.cls, None, today=date(2025, 3, 1))
+
+        self.assertEqual(self.history(), [('John', date(2024, 9, 10), date(2025, 3, 1))])
+        self.cls.refresh_from_db()
+        self.assertIsNone(self.cls.class_teacher)
+
+    def test_unchanged_teacher_adds_nothing(self):
+        self.set_teacher(self.cls, self.teacher, today=date(2024, 9, 10))
+        self.set_teacher(self.cls, self.teacher, today=date(2025, 1, 6))
+
+        self.assertEqual(len(self.history()), 1)
+
+    def test_new_year_carries_the_teacher_over(self):
+        self.set_teacher(self.cls, self.teacher, today=date(2024, 9, 10))
+
+        self.next_year.is_current = True
+        self.next_year.save()
+
+        self.assertEqual(self.history(), [
+            ('John', date(2024, 9, 10), date(2025, 9, 1)),
+            ('John', date(2025, 9, 1), None),
+        ])
+        from academics.models import ClassTeacherAssignment
+        self.assertEqual(
+            ClassTeacherAssignment.objects.get(class_assigned=self.cls, end_date__isnull=True).academic_year,
+            self.next_year,
+        )
+
+    def test_report_cards_name_the_teacher_of_that_term(self):
+        from academics.teacher_history import teacher_for_term
+
+        term1 = Term.objects.create(
+            academic_year=self.current_year, name='First Term', term_number=1,
+            start_date=date(2024, 9, 1), end_date=date(2024, 12, 15),
+        )
+        term3 = Term.objects.create(
+            academic_year=self.current_year, name='Third Term', term_number=3,
+            start_date=date(2025, 4, 20), end_date=date(2025, 7, 31),
+        )
+        self.set_teacher(self.cls, self.teacher, today=date(2024, 9, 10))
+        self.set_teacher(self.cls, self.other, today=date(2025, 1, 6))
+
+        self.assertEqual(teacher_for_term(self.cls, term1), self.teacher)
+        self.assertEqual(teacher_for_term(self.cls, term3), self.other)
+
+    def test_earlier_years_report_card_names_its_teacher(self):
+        from gradebook.term_scope import report_class
+
+        term3 = Term.objects.create(
+            academic_year=self.current_year, name='Third Term', term_number=3,
+            start_date=date(2025, 4, 20), end_date=date(2025, 7, 31),
+        )
+        Term.objects.create(
+            academic_year=self.next_year, name='First Term', term_number=1,
+            start_date=date(2025, 9, 1), end_date=date(2025, 12, 15),
+        )
+        student = self.create_student('Ama', 'STU-001', self.cls)
+        Enrollment.objects.create(
+            student=student, academic_year=self.current_year, class_assigned=self.cls,
+            status=Enrollment.Status.PROMOTED,
+        )
+        self.set_teacher(self.cls, self.teacher, today=date(2024, 9, 10))
+        self.next_year.is_current = True
+        self.next_year.save()
+        cache.clear()
+        self.set_teacher(self.cls, self.other, today=date(2025, 9, 20))
+
+        _, teacher = report_class(student, term3)
+
+        self.assertEqual(teacher, self.teacher)
+
+    def test_class_settings_records_the_change(self):
+        response = self.client.post(reverse('academics:class_edit', args=[self.cls.pk]), {
+            'level_type': self.cls.level_type, 'level_number': self.cls.level_number,
+            'section': self.cls.section, 'capacity': 35, 'class_teacher': self.other.pk,
+            'attendance_type': self.cls.attendance_type, 'is_active': 'on',
+        }, HTTP_HX_REQUEST='true')
+
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual([row[0] for row in self.history()], ['Abena'])
+        self.assertContains(
+            self.client.get(reverse('teachers:teacher_detail', args=[self.other.pk])),
+            'Class teacher history',
+        )
+
+    def test_teacher_with_history_cannot_be_deleted(self):
+        self.set_teacher(self.cls, self.teacher, today=date(2024, 9, 10))
+
+        response = self.client.post(reverse('teachers:teacher_delete', args=[self.teacher.pk]), HTTP_HX_REQUEST='true')
+
+        self.assertIn('record as a class or subject teacher', response['HX-Trigger'])
+        self.assertTrue(Teacher.objects.filter(pk=self.teacher.pk).exists())
+
+
+class SubjectTeacherHistoryTests(AcademicsTestCase):
+    """Subject teachers are kept year by year however the teacher is set."""
+
+    def setUp(self):
+        super().setUp()
+        self.cls = self.create_class(Class.LevelType.BASIC, 4)
+        self.maths = self.create_subject('Mathematics', 'MATH')
+        self.other = Teacher.objects.create(
+            first_name='Abena', last_name='Owusu', email='abena@school.com', staff_id='T-002',
+            phone_number='0201234569', date_of_birth=date(1988, 3, 1), employment_date=date(2021, 1, 1),
+        )
+
+    def history(self):
+        from academics.models import SubjectTeacherAssignment
+        return list(
+            SubjectTeacherAssignment.objects.filter(class_assigned=self.cls, subject=self.maths)
+            .order_by('start_date', 'pk').values_list('teacher__first_name', 'end_date')
+        )
+
+    def test_change_of_teacher_keeps_both(self):
+        from academics.teacher_history import record_subject_teacher
+        from academics.models import SubjectTeacherAssignment
+
+        cs = self.create_class_subject(self.cls, self.maths, self.teacher)
+        # Pretend it was set at the start of the year, then changed later.
+        SubjectTeacherAssignment.objects.filter(class_assigned=self.cls).update(start_date=date(2024, 9, 1))
+        cs = ClassSubject.objects.get(pk=cs.pk)
+        cs.teacher = self.other
+        cs.save()
+
+        rows = self.history()
+        self.assertEqual([r[0] for r in rows], ['John', 'Abena'])
+        self.assertIsNotNone(rows[0][1])
+        self.assertIsNone(rows[1][1])
+
+    def test_unchanged_save_adds_nothing(self):
+        cs = self.create_class_subject(self.cls, self.maths, self.teacher)
+        cs = ClassSubject.objects.get(pk=cs.pk)
+        cs.periods_per_week = 5
+        cs.save()
+
+        self.assertEqual(len(self.history()), 1)
+
+    def test_removing_the_subject_keeps_the_history(self):
+        from academics.models import SubjectTeacherAssignment
+
+        cs = self.create_class_subject(self.cls, self.maths, self.teacher)
+        SubjectTeacherAssignment.objects.filter(class_assigned=self.cls).update(start_date=date(2024, 9, 1))
+        ClassSubject.objects.filter(pk=cs.pk).delete()
+
+        rows = self.history()
+        self.assertEqual(len(rows), 1)
+        self.assertIsNotNone(rows[0][1])  # ended, not deleted
+
+    def test_carried_into_the_new_year(self):
+        self.create_class_subject(self.cls, self.maths, self.teacher)
+
+        self.next_year.is_current = True
+        self.next_year.save()
+
+        from academics.models import SubjectTeacherAssignment
+        current = SubjectTeacherAssignment.objects.get(class_assigned=self.cls, end_date__isnull=True)
+        self.assertEqual(current.academic_year, self.next_year)
+        self.assertEqual(current.teacher, self.teacher)
+        self.assertEqual(len(self.history()), 2)
+
+    def test_teacher_for_a_past_term(self):
+        from academics.teacher_history import subject_teacher_for_term
+        from academics.models import SubjectTeacherAssignment
+
+        term1 = Term.objects.create(
+            academic_year=self.current_year, name='First Term', term_number=1,
+            start_date=date(2024, 9, 1), end_date=date(2024, 12, 15),
+        )
+        cs = self.create_class_subject(self.cls, self.maths, self.teacher)
+        SubjectTeacherAssignment.objects.filter(class_assigned=self.cls).update(start_date=date(2024, 9, 1))
+        cs = ClassSubject.objects.get(pk=cs.pk)
+        cs.teacher = self.other
+        cs.save()
+
+        self.assertEqual(subject_teacher_for_term(self.cls, self.maths, term1), self.teacher)
+
+    def test_shown_on_teacher_and_class_pages(self):
+        self.create_class_subject(self.cls, self.maths, self.teacher)
+
+        teacher_page = self.client.get(reverse('teachers:teacher_detail', args=[self.teacher.pk]))
+        class_page = self.client.get(reverse('academics:class_detail', args=[self.cls.pk]))
+
+        self.assertContains(teacher_page, 'Subject teaching history')
+        self.assertContains(teacher_page, 'Mathematics &middot; B4-A')
+        self.assertContains(class_page, 'Subject teachers over time')
+
+    def test_teacher_with_subject_history_cannot_be_deleted(self):
+        self.create_class_subject(self.cls, self.maths, self.other)
+
+        response = self.client.post(reverse('teachers:teacher_delete', args=[self.other.pk]), HTTP_HX_REQUEST='true')
+
+        self.assertIn('class or subject teacher', response['HX-Trigger'])
+        self.assertTrue(Teacher.objects.filter(pk=self.other.pk).exists())

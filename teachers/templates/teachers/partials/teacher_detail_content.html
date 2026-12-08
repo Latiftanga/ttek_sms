@@ -335,6 +335,16 @@
             <div class="space-y-2" id="teaching-assignments-list">
                 {% include "teachers/partials/teaching_assignments_list.html" %}
             </div>
+
+            <h3 class="font-bold text-xs uppercase text-base-content/50 flex items-center gap-2 mt-6 mb-2">
+                <i class="fa-solid fa-clock-rotate-left text-primary"></i> Class teacher history
+            </h3>
+            {% include "academics/includes/teacher_history.html" with assignments=class_teacher_history show="class" %}
+
+            <h3 class="font-bold text-xs uppercase text-base-content/50 flex items-center gap-2 mt-6 mb-2">
+                <i class="fa-solid fa-book-open text-primary"></i> Subject teaching history
+            </h3>
+            {% include "academics/includes/teacher_history.html" with assignments=subject_teacher_history show="class" %}
         </div>
 
         <!-- Tab: Promotions -->

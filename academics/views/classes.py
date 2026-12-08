@@ -25,6 +25,7 @@ from ..models import (
     Class, ClassSubject, AttendanceSession, AttendanceRecord,
     TimetableEntry, StudentSubjectEnrollment, Subject
 )
+from ..teacher_history import set_class_teacher
 from ..forms import ClassForm, StudentEnrollmentForm, ClassSubjectForm, CopySubjectsForm
 from .base import admin_required, teacher_or_admin_required, htmx_render
 
@@ -165,7 +166,8 @@ def class_create(request):
 
     form = ClassForm(request.POST)
     if form.is_valid():
-        form.save()
+        cls = form.save()
+        set_class_teacher(cls, cls.class_teacher, by=request.user)
         if request.htmx:
             # Trigger event for page to refresh itself
             response = HttpResponse(status=204)
@@ -206,6 +208,8 @@ def class_edit(request, pk):
     form = ClassForm(request.POST, instance=cls)
     if form.is_valid():
         form.save()
+        # Records the change in the class's teacher history (or nothing if unchanged).
+        set_class_teacher(cls, cls.class_teacher, by=request.user)
         if request.htmx:
             # Trigger event for page to refresh itself
             response = HttpResponse(status=204)
@@ -391,7 +395,13 @@ def get_teachers_tab_context(class_obj):
 
     return {
         'class': class_obj,
-        'subject_allocations': subject_allocations
+        'subject_allocations': subject_allocations,
+        'class_teacher_history': class_obj.teacher_assignments.select_related(
+            'teacher', 'academic_year',
+        ),
+        'subject_teacher_history': class_obj.subject_teacher_assignments.select_related(
+            'teacher', 'subject', 'academic_year',
+        ).order_by('subject__name', '-start_date'),
     }
 
 

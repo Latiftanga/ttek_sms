@@ -1,0 +1,23 @@
+{% comment %}
+Teacher records, newest first. `assignments`: ClassTeacherAssignment or
+SubjectTeacherAssignment queryset; `show` = "class" lists the classes
+(teacher page), "teacher" lists the teachers (class page). Subject records
+also name the subject.
+{% endcomment %}
+{% if assignments %}
+<ul class="divide-y divide-base-200 text-sm">
+    {% for a in assignments %}
+    <li class="py-2 flex flex-wrap items-center justify-between gap-2">
+        <span class="font-medium">
+            {% if a.subject_id %}{{ a.subject.name }} &middot; {% endif %}{% if show == "class" %}{{ a.class_assigned.name }}{% else %}{{ a.teacher.full_name }}{% endif %}
+            {% if not a.end_date %}<span class="badge badge-success badge-xs ml-1">Current</span>{% endif %}
+        </span>
+        <span class="text-xs text-base-content/60">
+            {{ a.academic_year }} &bull; {{ a.start_date|date:"j M Y" }} &ndash; {% if a.end_date %}{{ a.end_date|date:"j M Y" }}{% else %}now{% endif %}
+        </span>
+    </li>
+    {% endfor %}
+</ul>
+{% else %}
+<p class="text-sm text-base-content/50">No records yet.</p>
+{% endif %}

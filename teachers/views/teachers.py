@@ -1,3 +1,4 @@
+import json
 import logging
 
 from django.shortcuts import redirect, get_object_or_404
@@ -192,6 +193,12 @@ def teacher_detail(request, pk):
             'workload': workload,
             'promotions': promotions,
             'qualifications': qualifications,
+            'class_teacher_history': teacher.class_teacher_assignments.select_related(
+                'class_assigned', 'academic_year',
+            ),
+            'subject_teacher_history': teacher.subject_teacher_assignments.select_related(
+                'class_assigned', 'subject', 'academic_year',
+            ),
             'pending_invitation': pending_invitation,
             'last_account_email': last_account_email,
             'last_account_sms': latest_account_sms(teacher.phone_number),
@@ -326,6 +333,18 @@ def teacher_delete(request, pk):
 
     teacher = get_object_or_404(Teacher, pk=pk)
     teacher_name = teacher.full_name
+    if teacher.class_teacher_assignments.exists() or teacher.subject_teacher_assignments.exists():
+        # Who taught which class and subject is school history (report cards name class teachers).
+        message = (
+            f'Cannot delete "{teacher_name}" - they have a record as a class or subject teacher. '
+            f'Mark them inactive instead.'
+        )
+        if request.htmx:
+            response = HttpResponse(status=204)
+            response['HX-Trigger'] = json.dumps({'showToast': {'message': message, 'type': 'error'}})
+            return response
+        messages.error(request, message)
+        return redirect('teachers:teacher_detail', pk=pk)
     teacher.delete()
 
     messages.success(request, f'Teacher "{teacher_name}" has been deleted.')

@@ -296,6 +296,8 @@ class AcademicYear(models.Model):
             super().save(*args, **kwargs)
             if self.is_current:
                 self._bring_current_term_along()
+                from academics.teacher_history import carry_into_year
+                carry_into_year(self)
         # Invalidate cache when academic year is saved
         cache_key = f'current_academic_year_{connection.schema_name}'
         cache.delete(cache_key)

@@ -337,8 +337,8 @@ class Command(BaseCommand):
         assigned = 0
         for i, cls in enumerate(classes):
             if i < len(teachers):
-                cls.class_teacher = teachers[i % len(teachers)]
-                cls.save(update_fields=['class_teacher'])
+                from academics.teacher_history import set_class_teacher
+                set_class_teacher(cls, teachers[i % len(teachers)])
                 assigned += 1
 
         self.stdout.write(f'    - {assigned} form masters assigned')

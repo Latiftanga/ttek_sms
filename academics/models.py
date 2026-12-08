@@ -1,5 +1,7 @@
 from django.conf import settings
 from django.db import models
+from django.db.models.signals import pre_delete
+from django.dispatch import receiver
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 from teachers.models import Teacher
@@ -223,6 +225,106 @@ class Class(models.Model):
         return cls.objects.filter(level_type=level_type, is_active=True)
 
 
+class ClassTeacherAssignment(models.Model):
+    """
+    Who was class teacher of a class, and when: one dated record per
+    stretch, so a class's teachers can be traced year by year and a teacher's
+    classes over their career.
+
+    In the class from ``start_date`` up to, not including, ``end_date``
+    (empty while still the class teacher) - the same convention as student
+    enrollments. ``Class.class_teacher`` mirrors the latest record and is
+    what permission checks read; academics/teacher_history.py is the only
+    code that writes either.
+    """
+    class_assigned = models.ForeignKey(
+        Class, on_delete=models.CASCADE, related_name='teacher_assignments',
+    )
+    teacher = models.ForeignKey(
+        Teacher, on_delete=models.PROTECT, related_name='class_teacher_assignments',
+    )
+    academic_year = models.ForeignKey(
+        'core.AcademicYear', on_delete=models.PROTECT, related_name='class_teacher_assignments',
+    )
+    start_date = models.DateField()
+    end_date = models.DateField(null=True, blank=True)
+    assigned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-start_date']
+        indexes = [
+            models.Index(fields=['class_assigned', 'academic_year']),
+            models.Index(fields=['teacher', 'start_date']),
+        ]
+        constraints = [
+            # One current class teacher per class at a time.
+            models.UniqueConstraint(
+                fields=['class_assigned'], condition=models.Q(end_date__isnull=True),
+                name='one_open_class_teacher_per_class',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(end_date__isnull=True) | models.Q(end_date__gt=models.F('start_date')),
+                name='class_teacher_end_after_start',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.teacher} - {self.class_assigned} ({self.academic_year})'
+
+
+class SubjectTeacherAssignment(models.Model):
+    """
+    Who taught a subject in a class, and when (same dated convention as
+    ClassTeacherAssignment). Keyed by class and subject rather than by the
+    ClassSubject row, so the history survives a subject being taken off a
+    class. ``ClassSubject.teacher`` is the current one; ClassSubject.save()
+    records every change here (academics/teacher_history.py).
+    """
+    class_assigned = models.ForeignKey(
+        Class, on_delete=models.CASCADE, related_name='subject_teacher_assignments',
+    )
+    subject = models.ForeignKey(
+        'academics.Subject', on_delete=models.CASCADE, related_name='teacher_assignments',
+    )
+    teacher = models.ForeignKey(
+        Teacher, on_delete=models.PROTECT, related_name='subject_teacher_assignments',
+    )
+    academic_year = models.ForeignKey(
+        'core.AcademicYear', on_delete=models.PROTECT, related_name='subject_teacher_assignments',
+    )
+    start_date = models.DateField()
+    end_date = models.DateField(null=True, blank=True)
+    assigned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-start_date']
+        indexes = [
+            models.Index(fields=['class_assigned', 'subject', 'academic_year']),
+            models.Index(fields=['teacher', 'start_date']),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['class_assigned', 'subject'], condition=models.Q(end_date__isnull=True),
+                name='one_open_subject_teacher_per_class_subject',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(end_date__isnull=True) | models.Q(end_date__gt=models.F('start_date')),
+                name='subject_teacher_end_after_start',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.teacher} - {self.subject} in {self.class_assigned} ({self.academic_year})'
+
+
 class Subject(models.Model):
     """
     Represents a subject taught at the school.
@@ -360,6 +462,12 @@ class SubjectTemplate(models.Model):
         if to_create:
             ClassSubject.objects.bulk_create(to_create, ignore_conflicts=True)
             created = len(to_create)
+            if default_teacher is not None:
+                # bulk_create skips ClassSubject.save(), which keeps the
+                # teacher history: record the default teacher here.
+                from academics.teacher_history import record_subject_teacher
+                for class_subject in to_create:
+                    record_subject_teacher(class_subject)
 
         return created, skipped
 
@@ -404,6 +512,22 @@ class ClassSubject(models.Model):
         indexes = [
             models.Index(fields=['teacher'], name='classsub_teacher_idx'),
         ]
+
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        instance._loaded_teacher_id = instance.__dict__.get('teacher_id')
+        return instance
+
+    def save(self, *args, **kwargs):
+        # Every way of setting a subject teacher saves this row, so the
+        # teacher history is kept here rather than at each caller.
+        changed = self._state.adding or self.teacher_id != getattr(self, '_loaded_teacher_id', None)
+        super().save(*args, **kwargs)
+        if changed:
+            from academics.teacher_history import record_subject_teacher
+            record_subject_teacher(self)
+        self._loaded_teacher_id = self.teacher_id
 
     def __str__(self):
         return f"{self.subject.name} - {self.class_assigned.name}"
@@ -856,3 +980,12 @@ class AbsenceExcuse(models.Model):
 
     def __str__(self):
         return f"{self.student} - {self.date_from} to {self.date_to} ({self.get_status_display()})"
+
+@receiver(pre_delete, sender=ClassSubject)
+def _end_subject_teaching(sender, instance, **kwargs):
+    """A subject taken off a class ends its teacher's record (the history stays)."""
+    if instance.teacher_id is None:
+        return
+    from academics.teacher_history import record_subject_teacher
+    instance.teacher_id = None
+    record_subject_teacher(instance)

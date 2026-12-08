@@ -328,6 +328,16 @@
         <div id="tab-subjects">
             {% include "academics/includes/tab_subjects_content.html" %}
         </div>
+        <div class="p-3 sm:p-4 border-t border-base-200">
+            <h3 class="font-bold text-xs uppercase text-base-content/50 flex items-center gap-2 mb-2">
+                <i class="fa-solid fa-clock-rotate-left text-primary"></i> Class teachers over time
+            </h3>
+            {% include "academics/includes/teacher_history.html" with assignments=class_teacher_history show="teacher" %}
+            <h3 class="font-bold text-xs uppercase text-base-content/50 flex items-center gap-2 mt-4 mb-2">
+                <i class="fa-solid fa-book-open text-primary"></i> Subject teachers over time
+            </h3>
+            {% include "academics/includes/teacher_history.html" with assignments=subject_teacher_history show="teacher" %}
+        </div>
     </div>
 
     <!-- Tab: Attendance -->
