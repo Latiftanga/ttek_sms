@@ -589,6 +589,9 @@ def invoice_generate(request):
             student = form.cleaned_data.get('student')
             term = form.cleaned_data['term']
             due_date = form.cleaned_data['due_date']
+            # The term's own year: next year's first term can be billed
+            # before the year switch, with next year's fees.
+            billing_year = term.academic_year
 
             # Get students to invoice
             if student:
@@ -612,14 +615,17 @@ def invoice_generate(request):
 
             # Check if fee structures exist before looping
             fee_structure_count = FeeStructure.objects.filter(
-                academic_year=current_year,
+                academic_year=billing_year,
                 is_active=True,
             ).filter(
                 Q(term=term) | Q(term__isnull=True)
             ).count()
 
             if fee_structure_count == 0:
-                err = 'No active fee structures found for this academic year and term. Please create fee structures first.'
+                err = (
+                    f'No active fees are set for {term}. Create them (or copy them from another year) '
+                    f'on Fee Structures first.'
+                )
                 if request.htmx:
                     response = HttpResponse(status=204)
                     response['HX-Trigger'] = json.dumps({
@@ -634,7 +640,7 @@ def invoice_generate(request):
             for student in students:
                 invoice = create_student_invoice(
                     student=student,
-                    academic_year=current_year,
+                    academic_year=billing_year,
                     term=term,
                     due_date=due_date,
                     created_by=request.user
@@ -657,7 +663,13 @@ def invoice_generate(request):
                         link=reverse('finance:fee_payments'),
                     )
 
-            if invoices_created == 0:
+            if not student and class_obj and not students.exists():
+                msg = (
+                    f'Nobody is in {class_obj.name} during {term} yet. To bill a coming year, '
+                    f'promote students into the class first.'
+                )
+                toast_type = 'warning'
+            elif invoices_created == 0:
                 msg = 'No new invoices generated. Students may already have invoices for this term, or no fee structures match their class.'
                 toast_type = 'warning'
             else:

@@ -385,8 +385,8 @@ class PaymentModelTests(FinanceTestBase):
         self.assertIn(payment.receipt_number, str(payment))
 
 
-class NextYearRolloverTests(FinanceTestBase):
-    """Copying fees, and carrying scholarships, into next year - reviewed first."""
+class NextYearTestBase(FinanceTestBase):
+    """This year, next year with its first term, a class, and a signed-in admin."""
 
     def setUp(self):
         super().setUp()
@@ -407,6 +407,11 @@ class NextYearRolloverTests(FinanceTestBase):
         self.b1 = Class.objects.create(level_type='basic', level_number=1, section='A', is_active=True)
         self.client = TenantClient(self.tenant)
         self.client.force_login(self.admin)
+
+
+
+class NextYearRolloverTests(NextYearTestBase):
+    """Copying fees, and carrying scholarships, into next year - reviewed first."""
 
     def _fee(self, **fields):
         return FeeStructure.objects.create(academic_year=self.ay, amount=Decimal('500.00'), **fields)
@@ -470,3 +475,50 @@ class NextYearRolloverTests(FinanceTestBase):
 
         new = StudentScholarship.objects.get(academic_year=self.next)
         self.assertEqual((new.student, new.reason, new.start_date), (self.student, 'Needy', self.next.start_date))
+
+
+class BillAheadTests(NextYearTestBase):
+    """Next year's first term can be billed before the year switch, with next year's fees."""
+
+    def test_bills_next_years_class_at_next_years_fees(self):
+        from academics.models import Class
+        from finance.models import Invoice
+        from students.models import Enrollment
+
+        b2 = Class.objects.create(level_type='basic', level_number=2, section='A', is_active=True)
+        self.student.status = Student.Status.ACTIVE
+        self.student.current_class = b2  # promoted: in B2 from next year
+        self.student.save()
+        Enrollment.objects.create(
+            student=self.student, academic_year=self.ay, class_assigned=self.b1,
+            status=Enrollment.Status.PROMOTED, entry_date=self.ay.start_date, exit_date=self.next.start_date,
+        )
+        Enrollment.objects.create(
+            student=self.student, academic_year=self.next, class_assigned=b2,
+            status=Enrollment.Status.ACTIVE, entry_date=self.next.start_date,
+        )
+        FeeStructure.objects.create(academic_year=self.ay, term=self.term, class_assigned=b2, category='TUITION', amount=Decimal('400'))
+        FeeStructure.objects.create(
+            academic_year=self.next, term=self.next_term1, class_assigned=b2, category='TUITION', amount=Decimal('700'),
+        )
+
+        self.client.post(self.reverse('finance:invoice_generate'), {
+            'class_assigned': b2.pk, 'term': self.next_term1.pk, 'due_date': '2025-09-30',
+        })
+
+        invoice = Invoice.objects.get(student=self.student)
+        self.assertEqual((invoice.academic_year, invoice.term, invoice.total_amount), (self.next, self.next_term1, Decimal('700.00')))
+
+    def test_says_when_nobody_is_in_the_class_yet(self):
+        from academics.models import Class
+
+        b2 = Class.objects.create(level_type='basic', level_number=2, section='A', is_active=True)
+        FeeStructure.objects.create(
+            academic_year=self.next, term=self.next_term1, class_assigned=b2, category='TUITION', amount=Decimal('700'),
+        )
+
+        response = self.client.post(self.reverse('finance:invoice_generate'), {
+            'class_assigned': b2.pk, 'term': self.next_term1.pk, 'due_date': '2025-09-30',
+        }, follow=True)
+
+        self.assertContains(response, 'promote students into the class first')

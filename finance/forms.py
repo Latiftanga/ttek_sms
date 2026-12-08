@@ -180,7 +180,8 @@ class InvoiceGenerateForm(forms.Form):
         label='Or select individual student'
     )
     term = forms.ModelChoiceField(
-        queryset=Term.objects.all(),
+        # Any year's terms, newest first: next year's can be billed in advance.
+        queryset=Term.objects.select_related('academic_year').order_by('-start_date'),
         widget=forms.Select(attrs={
             'class': 'select select-bordered w-full'
         })
