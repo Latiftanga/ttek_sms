@@ -1,5 +1,6 @@
 import json
 import logging
+from datetime import timedelta
 
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponse
@@ -7,6 +8,8 @@ from django.db import IntegrityError, transaction
 from django.urls import reverse
 from django.db.models import Count, Max, Q
 from django.contrib import messages
+from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.utils.html import escape
 
 from academics.models import Class, ClassSubject, StudentSubjectEnrollment
@@ -17,8 +20,16 @@ from .utils import admin_required, htmx_render
 
 logger = logging.getLogger(__name__)
 
+# Ways a student can have left the school, as chosen on the promotion form:
+# action -> (how their class record ends, their status).
+LEAVE_ACTIONS = {
+    Enrollment.ExitType.TRANSFERRED_OUT: (Enrollment.ExitType.TRANSFERRED_OUT, Student.Status.TRANSFERRED),
+    Enrollment.ExitType.WITHDRAWN: (Enrollment.ExitType.WITHDRAWN, Student.Status.WITHDRAWN),
+    Enrollment.ExitType.DROPPED_OUT: (Enrollment.ExitType.DROPPED_OUT, Student.Status.WITHDRAWN),
+}
+
 # What an admin can choose for each student on the promotion form.
-ACTIONS = ('promote', 'repeat', 'graduate', 'skip')
+ACTIONS = ('promote', 'repeat', 'graduate', 'skip', *LEAVE_ACTIONS)
 
 
 # Highest level_number of each stage.
@@ -333,6 +344,7 @@ def _render_promotion_detail(request, class_obj):
         'reminders': _promotion_reminders(class_obj, current_year) if students else [],
         'moved_elsewhere': moved_elsewhere,
         'without_class': without_class,
+        'today': timezone.localdate(),
     })
 
 
@@ -354,6 +366,36 @@ def _htmx_toast_or_redirect(request, message, toast_type='error'):
         return response
     messages.error(request, message)
     return redirect('students:promotion')
+
+
+def _record_leaving(student, enrollment, action, last_day, note, *, by):
+    """
+    Record that ``student`` left the school (``action`` in LEAVE_ACTIONS),
+    their last day being ``last_day`` (a YYYY-MM-DD string, blank for today).
+    Their class record for the year is closed, not removed, so their
+    scores, attendance and fees stay. Returns an error message, or None.
+    """
+    today = timezone.localdate()
+    if last_day:
+        last = parse_date(last_day)
+        if last is None:
+            return 'last day at school isn\'t a valid date'
+        if last > today:
+            return 'last day at school is in the future'
+        if enrollment.entry_date and last < enrollment.entry_date:
+            return f'last day at school is before they joined the class ({enrollment.entry_date:%d %b %Y})'
+        left_on = last + timedelta(days=1)  # records end on the first day they're gone
+    else:
+        left_on = today
+    if enrollment.entry_date and left_on <= enrollment.entry_date:
+        left_on = enrollment.entry_date + timedelta(days=1)  # keep a record that started today
+
+    exit_type, status = LEAVE_ACTIONS[action]
+    with transaction.atomic():
+        records.leave_school(student, exit_type, on=left_on, reason=note, by=by)
+        student.status = status
+        student.save(update_fields=['status', 'updated_at'])
+    return None
 
 
 @admin_required
@@ -419,6 +461,8 @@ def promotion_process(request):
             student_actions[student_id] = {
                 'action': value,
                 'repeat_target_id': request.POST.get(f'repeat_target_{student_id}'),
+                'leave_date': request.POST.get(f'leave_date_{student_id}', '').strip(),
+                'leave_note': request.POST.get(f'leave_note_{student_id}', '').strip(),
             }
 
     # Locked for the rest of the request: a second submission of the same
@@ -430,6 +474,7 @@ def promotion_process(request):
     promoted_count = 0
     repeated_count = 0
     graduated_count = 0
+    left_count = 0
     skipped_count = 0
     unseen_count = 0
     unplaced_count = 0
@@ -468,6 +513,16 @@ def promotion_process(request):
                 continue
             if action == 'skip':
                 skipped_count += 1
+                continue
+            if action in LEAVE_ACTIONS:
+                error = _record_leaving(
+                    student, enrollment, action, action_data['leave_date'],
+                    action_data['leave_note'], by=request.user,
+                )
+                if error:
+                    errors.append(f'{student.full_name}: {error}, left in place')
+                else:
+                    left_count += 1
                 continue
             graduating = action == 'graduate' or (action == 'promote' and is_final)
             if graduating and student.status == Student.Status.SUSPENDED:
@@ -592,6 +647,8 @@ def promotion_process(request):
         parts.append(f'{repeated_count} set to repeat')
     if graduated_count:
         parts.append(f'{graduated_count} graduated')
+    if left_count:
+        parts.append(f'{left_count} recorded as left the school')
     if skipped_count:
         parts.append(f'{skipped_count} skipped')
     if unplaced_count:

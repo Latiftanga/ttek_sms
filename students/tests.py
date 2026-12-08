@@ -2125,6 +2125,83 @@ class PromotionReadinessTests(PromotionTestCase):
         self.assertContains(response, 'name="promote_anyway"')
 
 
+class LeavingOnPromotionTests(PromotionTestCase):
+    """Students who left the school can be recorded as such while promoting."""
+
+    def setUp(self):
+        super().setUp()
+        self.ama, self.ama_record = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        self.kofi, self.kofi_record = self.create_student_with_enrollment('Kofi', 'STU-002', self.class_b1)
+        Enrollment.objects.update(entry_date=self.current_year.start_date)
+
+    def _post(self, **data):
+        return self.client.post(reverse('students:promotion_process'), {
+            'class_id': str(self.class_b1.pk), 'next_year': str(self.next_year.pk),
+            'target_class_id': str(self.class_b2.pk),
+            f'action_{self.ama.pk}': 'promote', **data,
+        }, HTTP_HX_REQUEST='true')
+
+    def test_page_offers_every_choice(self):
+        response = self.client.get(reverse('students:promotion_detail', args=[self.class_b1.pk]))
+        for label in ('Promote', 'Repeat', 'Skip', 'Moved to another school', 'Withdrawn by parents', 'Stopped coming'):
+            self.assertContains(response, label)
+
+    def test_transferred_student_is_closed_off_with_date_and_note(self):
+        response = self._post(**{
+            f'action_{self.kofi.pk}': 'transferred_out',
+            f'leave_date_{self.kofi.pk}': '2025-03-14',
+            f'leave_note_{self.kofi.pk}': 'Left without telling the school',
+        })
+
+        self.assertContains(response, '1 promoted')
+        self.assertContains(response, '1 recorded as left the school')
+        self.kofi.refresh_from_db()
+        self.kofi_record.refresh_from_db()
+        self.assertEqual(self.kofi.status, Student.Status.TRANSFERRED)
+        self.assertEqual(self.kofi_record.exit_type, Enrollment.ExitType.TRANSFERRED_OUT)
+        self.assertEqual(self.kofi_record.exit_date, date(2025, 3, 15))  # first day gone
+        self.assertEqual(self.kofi_record.exit_reason, 'Left without telling the school')
+        self.assertFalse(Enrollment.objects.filter(student=self.kofi, academic_year=self.next_year).exists())
+        # Nobody left waiting: the class is done.
+        self.assertContains(
+            self.client.get(reverse('students:promotion_detail', args=[self.class_b1.pk])),
+            'already been processed',
+        )
+
+    def test_stopped_coming_without_a_date_leaves_today(self):
+        from django.utils import timezone
+
+        self._post(**{f'action_{self.kofi.pk}': 'dropped_out'})
+
+        self.kofi.refresh_from_db()
+        self.kofi_record.refresh_from_db()
+        self.assertEqual(self.kofi.status, Student.Status.WITHDRAWN)
+        self.assertEqual(self.kofi_record.exit_type, Enrollment.ExitType.DROPPED_OUT)
+        self.assertEqual(self.kofi_record.exit_date, timezone.localdate())
+
+    def test_bad_last_day_leaves_student_in_place(self):
+        response = self._post(**{
+            f'action_{self.kofi.pk}': 'withdrawn', f'leave_date_{self.kofi.pk}': '2099-01-01',
+        })
+
+        self.assertContains(response, 'in the future')
+        self.kofi.refresh_from_db()
+        self.assertEqual(self.kofi.status, Student.Status.ACTIVE)
+        self.assertIsNone(Enrollment.objects.get(pk=self.kofi_record.pk).exit_date)
+
+    def test_leaver_can_come_back(self):
+        from students import enrollment as records
+
+        self._post(**{f'action_{self.kofi.pk}': 'withdrawn', f'leave_date_{self.kofi.pk}': '2025-03-14'})
+        self.kofi.refresh_from_db()
+        old_status = self.kofi.status
+        self.kofi.status = Student.Status.ACTIVE
+        self.kofi.save()
+        records.status_changed(self.kofi, old_status)
+
+        self.assertTrue(records.open_records(self.kofi).exists())
+
+
 class PromotionSafetyTests(PromotionTestCase):
     """Promotion never moves students the admin didn't see, and handles input safely."""
 

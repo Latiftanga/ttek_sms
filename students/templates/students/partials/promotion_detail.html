@@ -166,6 +166,11 @@
                             {% endif %}
                             <option value="repeat">Repeat</option>
                             <option value="skip">Skip</option>
+                            <optgroup label="Left the school">
+                                <option value="transferred_out">Moved to another school</option>
+                                <option value="withdrawn">Withdrawn by parents</option>
+                                <option value="dropped_out">Stopped coming</option>
+                            </optgroup>
                         </select>
                     </div>
                     <template x-if="actions['{{ student.pk }}'] === 'repeat'">
@@ -182,6 +187,20 @@
                             </select>
                         </div>
                     </template>
+                    <template x-if="isLeaving('{{ student.pk }}')">
+                        <div class="flex flex-col sm:flex-row gap-2 ">
+                            <label class="flex items-center gap-1 text-xs text-base-content/60">
+                                <span class="whitespace-nowrap">Last day at school</span>
+                                <input type="date" name="leave_date_{{ student.pk }}" max="{{ today|date:'Y-m-d' }}"
+                                       x-model="leaveDates['{{ student.pk }}']"
+                                       class="input input-sm input-bordered" title="Leave blank for today">
+                            </label>
+                            <input type="text" name="leave_note_{{ student.pk }}" maxlength="500"
+                                   x-model="leaveNotes['{{ student.pk }}']"
+                                   placeholder="Note (optional), e.g. left without telling the school"
+                                   class="input input-sm input-bordered w-full sm:w-64">
+                        </div>
+                    </template>
                 </div>
                 {% endfor %}
             </div>
@@ -195,7 +214,7 @@
                             <th>Student Name</th>
                             <th>Admission #</th>
                             <th>Action</th>
-                            <th>Repeat In</th>
+                            <th>Details</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -217,6 +236,11 @@
                                     {% endif %}
                                     <option value="repeat">Repeat</option>
                                     <option value="skip">Skip</option>
+                                    <optgroup label="Left the school">
+                                        <option value="transferred_out">Moved to another school</option>
+                                        <option value="withdrawn">Withdrawn by parents</option>
+                                        <option value="dropped_out">Stopped coming</option>
+                                    </optgroup>
                                 </select>
                             </td>
                             <td>
@@ -232,7 +256,21 @@
                                         {% endfor %}
                                     </select>
                                 </template>
-                                <template x-if="actions['{{ student.pk }}'] !== 'repeat'">
+                                <template x-if="isLeaving('{{ student.pk }}')">
+                                    <div class="flex flex-col sm:flex-row gap-2 ">
+                                        <label class="flex items-center gap-1 text-xs text-base-content/60">
+                                            <span class="whitespace-nowrap">Last day at school</span>
+                                            <input type="date" name="leave_date_{{ student.pk }}" max="{{ today|date:'Y-m-d' }}"
+                                                   x-model="leaveDates['{{ student.pk }}']"
+                                                   class="input input-sm input-bordered" title="Leave blank for today">
+                                        </label>
+                                        <input type="text" name="leave_note_{{ student.pk }}" maxlength="500"
+                                               x-model="leaveNotes['{{ student.pk }}']"
+                                               placeholder="Note (optional), e.g. left without telling the school"
+                                               class="input input-sm input-bordered w-full sm:w-64">
+                                    </div>
+                                </template>
+                                <template x-if="actions['{{ student.pk }}'] !== 'repeat' && !isLeaving('{{ student.pk }}')">
                                     <span class="text-base-content/25">&mdash;</span>
                                 </template>
                             </td>
@@ -306,9 +344,22 @@ function promotionForm() {
     // they must share one value or the hidden copy wins.
     const repeatTargets = {};
     ids.forEach(id => repeatTargets[id] = '{{ default_repeat_pk }}');
+    // Same for a leaver's last day and note.
+    const leaveDates = {};
+    const leaveNotes = {};
+    ids.forEach(id => { leaveDates[id] = ''; leaveNotes[id] = ''; });
+    const LEAVING = ['transferred_out', 'withdrawn', 'dropped_out'];
+    const counts = (actions) => {
+        const c = { promote:0, graduate:0, repeat:0, skip:0, left:0 };
+        ids.forEach(id => { const a = actions[id]; c[LEAVING.includes(a) ? 'left' : a]++; });
+        return c;
+    };
     return {
         actions,
         repeatTargets,
+        leaveDates,
+        leaveNotes,
+        isLeaving(id) { return LEAVING.includes(this.actions[id]); },
         promoteAnyway: false,
         page: 1,
         perPage: 25,
@@ -319,24 +370,26 @@ function promotionForm() {
         },
         setAll(action) { ids.forEach(id => this.actions[id] = action); },
         summaryText() {
-            const c = { promote:0, graduate:0, repeat:0, skip:0 };
-            ids.forEach(id => c[this.actions[id]]++);
+            const c = counts(this.actions);
             const p = [];
             if (c.promote) p.push(c.promote + ' promote');
             if (c.graduate) p.push(c.graduate + ' graduate');
             if (c.repeat) p.push(c.repeat + ' repeat');
+            if (c.left) p.push(c.left + ' left the school');
             if (c.skip) p.push(c.skip + ' skip');
             return p.join(' \u00b7 ');
         },
         confirmMessage() {
-            const c = { promote:0, graduate:0, repeat:0, skip:0 };
-            ids.forEach(id => c[this.actions[id]]++);
+            const c = counts(this.actions);
             const p = [];
             if (c.promote) p.push(c.promote + ' promoted');
             if (c.graduate) p.push(c.graduate + ' graduated');
             if (c.repeat) p.push(c.repeat + ' repeated');
+            if (c.left) p.push(c.left + ' recorded as left the school');
             if (c.skip) p.push(c.skip + ' skipped');
-            return p.join(', ') + '. If you make a mistake, use Undo on this page.';
+            let msg = p.join(', ') + '. If you make a mistake, use Undo on this page.';
+            if (c.left) msg += ' (Undo doesn\'t bring back a student recorded as left: set them Active on their page.)';
+            return msg;
         }
     };
 }
