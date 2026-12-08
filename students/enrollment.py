@@ -30,17 +30,19 @@ LEAVING_EXIT = {
 LEFT_SCHOOL_EXITS = (ExitType.WITHDRAWN, ExitType.TRANSFERRED_OUT, ExitType.DROPPED_OUT)
 
 
-def default_entry_date(class_obj, current_year, today=None):
+def default_entry_date(class_obj, current_year, today=None, admitted=None, year=None):
     """
-    The day a student newly placed in ``class_obj`` starts: today within the
-    current year, or next year's first day if the class has already moved on
-    to next year (``Enrollment.joining_year``).
+    The day a student newly placed in ``class_obj`` starts: their admission
+    date (``admitted``, for a new student - often entered days after they
+    started) or else today, kept within the current year; or next year's
+    first day if the class has already moved on to next year
+    (``Enrollment.joining_year``; pass ``year`` if already looked up).
     """
     today = today or timezone.localdate()
-    year = Enrollment.joining_year(class_obj, current_year)
+    year = year or Enrollment.joining_year(class_obj, current_year)
     if year != current_year:
         return year, year.start_date
-    return year, min(max(today, year.start_date), year.end_date)
+    return year, min(max(admitted or today, year.start_date), year.end_date)
 
 
 def close(enrollment, exit_type, *, on, reason='', by=None):
@@ -112,6 +114,16 @@ def leave_school(student, exit_type, *, on=None, reason='', by=None):
     for enrollment in open_records(student).select_for_update():
         if enrollment.entry_date and enrollment.entry_date >= on:
             if not enrollment.promoted_to.exists():
+                # Never started (e.g. left over the holidays after promotion):
+                # the record goes, but why they left is kept on the one before.
+                earlier = enrollment.promoted_from
+                if earlier is not None:
+                    note = (
+                        f'Left before starting {enrollment.class_name or enrollment.class_assigned}: '
+                        f'{ExitType(exit_type).label}' + (f' - {reason}' if reason else '') + f' ({on:%d %b %Y}).'
+                    )
+                    earlier.remarks = f'{earlier.remarks}\n{note}'.strip()
+                    earlier.save(update_fields=['remarks', 'updated_at'])
                 enrollment.delete()
             continue
         close(enrollment, exit_type, on=on, reason=reason, by=by)

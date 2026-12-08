@@ -9,11 +9,11 @@ from django.utils.dateparse import parse_date
 
 from academics.models import Class, StudentSubjectEnrollment
 from students import enrollment as records
-from students.models import Enrollment, Student
+from students.models import IN_SCHOOL_STATUSES, Enrollment, Student
 
 from .utils import admin_required
 
-IN_SCHOOL = (Student.Status.ACTIVE, Student.Status.SUSPENDED)
+# Students who left the school and can be re-admitted (graduates finished it).
 LEFT = (Student.Status.WITHDRAWN, Student.Status.TRANSFERRED)
 
 
@@ -29,7 +29,7 @@ def _back_to_student(request, student, message):
 def student_leave(request, pk):
     """Record that a student left the school: how, their last day, and a note."""
     student = get_object_or_404(Student, pk=pk)
-    if student.status not in IN_SCHOOL:
+    if student.status not in IN_SCHOOL_STATUSES:
         return HttpResponse(f'{student.full_name} is not at the school.', status=400)
 
     error = ''
@@ -80,6 +80,15 @@ def student_readmit(request, pk):
                 records.readmit(student, by=request.user)
                 StudentSubjectEnrollment.sync_enrollments_for_student(
                     student, new_class=class_obj, old_class=old_class,
+                )
+            if not records.open_records(student).exists():
+                # Nothing to reopen and no record could be started (e.g. this
+                # year's record was closed out by promotion): say so rather
+                # than leave them silently off class lists.
+                messages.warning(
+                    request,
+                    f'{student.full_name} is active again, but has no class record for this year, so they '
+                    f'won\'t appear on class lists yet. Ask your administrator to run the class records check.',
                 )
             return _back_to_student(request, student, f'{student.full_name} re-admitted into {class_obj.name}.')
 

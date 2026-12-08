@@ -2392,6 +2392,84 @@ class StudentLeavingTests(PromotionTestCase):
         self.assertTrue(StudentForm(instance=self.student).fields['status'].disabled)
 
 
+class PreDeployReviewTests(PromotionTestCase):
+    """Problems found reviewing everything before deploying."""
+
+    def _run_check(self, *args):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        out = StringIO()
+        call_command('check_enrollments', '--schema', self.tenant.schema_name, *args, stdout=out)
+        return out.getvalue()
+
+    def test_new_student_starts_on_their_admission_date(self):
+        student = Student.objects.create(
+            first_name='Esi', last_name='New', date_of_birth=date(2015, 1, 1), gender='F',
+            admission_number='NEW-001', admission_date=date(2024, 10, 7),
+            current_class=self.class_b1, status=Student.Status.ACTIVE,
+        )
+        record, created = Enrollment.sync_with_current_class(student)
+
+        self.assertTrue(created)
+        self.assertEqual(record.entry_date, date(2024, 10, 7))  # not the day they were typed in
+
+    def test_leaving_after_promotion_keeps_why(self):
+        from students import enrollment as records
+
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        student, record = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        upcoming = records.move_up(record, self.class_b2, self.next_year)
+        # Next year hasn't started yet: they're leaving over the holidays.
+        Enrollment.objects.filter(pk=upcoming.pk).update(entry_date=timezone.localdate() + timedelta(days=30))
+        Student.objects.filter(pk=student.pk).update(current_class=self.class_b2)
+        student.refresh_from_db()
+
+        records.record_leaving(student, Enrollment.ExitType.TRANSFERRED_OUT, note='Moved to Accra')
+
+        self.assertFalse(Enrollment.objects.filter(student=student, academic_year=self.next_year).exists())
+        record.refresh_from_db()
+        self.assertIn('Left before starting B2-A: Transferred out - Moved to Accra', record.remarks)
+        student.refresh_from_db()
+        self.assertEqual(student.status, Student.Status.TRANSFERRED)
+
+    def test_check_finds_and_reopens_a_wrongly_closed_record(self):
+        student, record = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        Enrollment.objects.filter(pk=record.pk).update(
+            status=Enrollment.Status.WITHDRAWN, exit_type=Enrollment.ExitType.WITHDRAWN, exit_date=date(2025, 3, 1),
+        )
+
+        self.assertIn('Ama Test: in B1-A', self._run_check())
+        self.assertIn('Fixed 1 record(s)', self._run_check('--fix'))
+        record.refresh_from_db()
+        self.assertIsNone(record.exit_type)
+
+    def test_graduates_still_get_their_last_report_cards(self):
+        from core.models import Term
+
+        term = Term.objects.create(
+            academic_year=self.current_year, name='Third Term', term_number=3,
+            start_date=date(2025, 4, 20), end_date=date(2025, 7, 31), is_current=True,
+        )
+        cache.clear()
+        student, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_shs3)
+        Enrollment.objects.update(entry_date=self.current_year.start_date)
+        self.client.post(reverse('students:promotion_process'), {
+            'class_id': self.class_shs3.pk, 'next_year': self.next_year.pk, f'action_{student.pk}': 'graduate',
+        }, HTTP_HX_REQUEST='true')
+        student.refresh_from_db()
+        self.assertEqual(student.status, Student.Status.GRADUATED)
+
+        response = self.client.get(reverse('gradebook:report_distribution', args=[self.class_shs3.pk]))
+
+        self.assertContains(response, 'Ama Test')
+        self.assertTrue(term)
+
+
 class PromotionSafetyTests(PromotionTestCase):
     """Promotion never moves students the admin didn't see, and handles input safely."""
 

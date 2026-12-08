@@ -200,16 +200,17 @@ def fee_structure_copy(request):
 
     if request.method == 'POST' and not error:
         amounts = {}
-        for fee_id in request.POST.getlist('copy'):
+        ticked = request.POST.getlist('copy')
+        for fee_id in ticked:
             amount = rollover.parse_amount(request.POST.get(f'amount_{fee_id}', ''))
             if fee_id.isdigit() and amount:
                 amounts[int(fee_id)] = amount
         created = rollover.copy_fees(source, target, amounts)
-        messages.success(
-            request,
-            f'Copied {created} fee{"s" if created != 1 else ""} into {target}. '
-            f'Set due dates where you need them.',
-        )
+        message = f'Copied {created} fee{"s" if created != 1 else ""} into {target}. Set due dates where you need them.'
+        if len(ticked) > len(amounts):
+            skipped = len(ticked) - len(amounts)
+            message += f' {skipped} ticked fee{"s were" if skipped != 1 else " was"} skipped: no valid amount.'
+        messages.success(request, message)
         response = redirect(f"{reverse('finance:fee_structures')}?year={target.pk}")
         if request.htmx:
             response = HttpResponse(status=204)

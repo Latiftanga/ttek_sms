@@ -782,10 +782,12 @@ class Enrollment(models.Model):
                 return None, False  # this year is closed out (promoted, graduated...)
             from students.enrollment import default_entry_date
 
-            year, entry_date = default_entry_date(new_class, current_year)
+            returning = cls.objects.filter(student=student).exists()
+            year, entry_date = default_entry_date(
+                new_class, current_year, admitted=None if returning else student.admission_date,
+            )
             if year != current_year and cls.objects.filter(student=student, academic_year=year).exists():
                 return None, False
-            returning = cls.objects.filter(student=student).exists()
             return cls.objects.create(
                 student=student, academic_year=year, class_assigned=new_class,
                 class_name=new_class.name, entry_date=entry_date,

@@ -16,8 +16,12 @@ from students.models import Enrollment, Student
 
 
 def _covering(start, end):
-    """Records overlapping ``start``..``end`` (inclusive dates)."""
-    return Enrollment.objects.filter(entry_date__lte=end).filter(
+    """
+    Records overlapping ``start``..``end`` (inclusive dates). A record with
+    no start date (none should be left after the backfill) counts as having
+    always been there, rather than dropping the student from every list.
+    """
+    return Enrollment.objects.filter(Q(entry_date__isnull=True) | Q(entry_date__lte=end)).filter(
         Q(exit_date__isnull=True) | Q(exit_date__gt=start)
     )
 

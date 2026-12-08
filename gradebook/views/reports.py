@@ -32,6 +32,10 @@ from core.models import SchoolSettings, Term
 
 logger = logging.getLogger(__name__)
 
+# Whose report cards are sent to parents: students at the school, and a
+# final class's students after they graduate (their last report card).
+REPORT_RECIPIENT_STATUSES = ('active', 'graduated')
+
 
 def _get_cached_grading_system():
     """Return the active grading system, cached for 5 minutes."""
@@ -537,15 +541,16 @@ def report_distribution(request, class_id):
             )
 
     # Students in the class during this term - still there after promotion
-    # moves them to next year's class (students.rosters).
+    # moves them to next year's class (students.rosters) - including a final
+    # class's students once they've graduated.
     from students.rosters import students_in_class
     students = list(students_in_class(
         class_obj, current_term.start_date, until=current_term.end_date,
-    ).filter(status='active').order_by('last_name', 'first_name')) if current_term else []
+    ).filter(status__in=REPORT_RECIPIENT_STATUSES).order_by('last_name', 'first_name')) if current_term else []
 
     if not students:
         return toast_redirect(
-            request, 'No active students found in this class.', 'gradebook:reports', toast_type='info'
+            request, 'No students found in this class this term.', 'gradebook:reports', toast_type='info'
         )
 
     # Prefetch primary guardians to avoid N+1 on guardian_phone/guardian_email

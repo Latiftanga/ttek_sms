@@ -565,10 +565,15 @@ def promotion_process(request):
                 skipped_count += 1
                 continue
             if action in LEAVE_ACTIONS:
-                error = _record_leaving(
-                    student, enrollment, action, action_data['leave_date'],
-                    action_data['leave_note'], by=request.user,
-                )
+                try:
+                    with transaction.atomic():  # own savepoint, as for the others below
+                        error = _record_leaving(
+                            student, enrollment, action, action_data['leave_date'],
+                            action_data['leave_note'], by=request.user,
+                        )
+                except Exception:
+                    logger.exception('Recording leaving failed for student %s in class %s', student.pk, class_obj.pk)
+                    error = 'unexpected error, nothing changed for them'
                 if error:
                     errors.append(f'{student.full_name}: {error}, left in place')
                 else:
@@ -620,25 +625,12 @@ def promotion_process(request):
                         repeated_count += 1
                         continue
 
-                    if action == 'graduate':
+                    if graduating:
+                        # "Graduate", or "Promote" from a final class.
                         if not is_final:
                             errors.append(f'{student.full_name}: Cannot graduate from non-final class')
                             continue
 
-                        records.graduate(enrollment, by=request.user)
-
-                        student.status = Student.Status.GRADUATED
-                        student.current_class = None
-                        student.save(update_fields=['status', 'current_class', 'updated_at'])
-
-                        _pause_subjects(student, class_obj)
-
-                        graduated_count += 1
-                        continue
-
-                    # Default action: promote
-                    if is_final:
-                        # Final year students default to graduate
                         records.graduate(enrollment, by=request.user)
 
                         student.status = Student.Status.GRADUATED

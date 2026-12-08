@@ -731,11 +731,14 @@ def distribute_bulk_reports(self, class_id, distribution_type, tenant_schema, se
         # Get all term reports for students in this class
         from students.rosters import students_in_class
 
-        # Students in the class during this term, even if promoted since.
+        from gradebook.views.reports import REPORT_RECIPIENT_STATUSES
+
+        # Students in the class during this term, even if promoted (or
+        # graduated) since.
         term_reports = TermReport.objects.filter(
             student__in=students_in_class(
                 class_obj, current_term.start_date, until=current_term.end_date,
-            ).filter(status='active'),
+            ).filter(status__in=REPORT_RECIPIENT_STATUSES),
             term=current_term,
         ).values_list('pk', flat=True)
 

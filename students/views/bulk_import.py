@@ -488,20 +488,28 @@ def bulk_import_confirm(request):
                     # (see Enrollment.joining_year); looked up once per class.
                     # bulk_create skips Enrollment.save(), so every dated
                     # field is set here.
+                    # Each starts on their admission date (within the year);
+                    # which year is looked up once per class.
+                    years = {}
                     starts = {}
                     for student in created_students:
-                        if student.current_class and student.current_class.pk not in starts:
-                            starts[student.current_class.pk] = default_entry_date(
-                                student.current_class, current_year
-                            )
+                        class_obj = student.current_class
+                        if not class_obj:
+                            continue
+                        if class_obj.pk not in years:
+                            years[class_obj.pk] = Enrollment.joining_year(class_obj, current_year)
+                        starts[student.pk] = default_entry_date(
+                            class_obj, current_year, admitted=student.admission_date,
+                            year=years[class_obj.pk],
+                        )
                     enrollments_to_create = [
                         Enrollment(
                             student=student,
-                            academic_year=starts[student.current_class.pk][0],
+                            academic_year=starts[student.pk][0],
                             class_assigned=student.current_class,
                             class_name=student.current_class.name,
                             status=Enrollment.Status.ACTIVE,
-                            entry_date=starts[student.current_class.pk][1],
+                            entry_date=starts[student.pk][1],
                             entry_type=Enrollment.EntryType.NEW_ADMISSION,
                             created_by=request.user,
                         )

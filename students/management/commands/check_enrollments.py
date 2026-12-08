@@ -24,6 +24,7 @@ from django.db.models import F
 from django_tenants.utils import get_tenant_model, schema_context
 
 from core.models import AcademicYear
+from students import enrollment as records
 from students.models import IN_SCHOOL_STATUSES, Enrollment, Student
 
 
@@ -67,6 +68,17 @@ class Command(BaseCommand):
             .exclude(enrollments__academic_year__start_date__gte=current_year.start_date)
             .select_related('current_class')
         )
+        # At school with a class, records for this year, but none still open:
+        # left out of attendance sheets, class lists and billing.
+        missing_pks = {student.pk for student in missing}
+        closed_off = [
+            student for student in
+            in_school.exclude(current_class=None)
+            .exclude(enrollments__exit_type__isnull=True)
+            .filter(enrollments__academic_year__start_date__gte=current_year.start_date)
+            .distinct().select_related('current_class')
+            if student.pk not in missing_pks
+        ]
         stranded = list(
             Enrollment.objects.filter(
                 academic_year__start_date__lt=current_year.start_date,
@@ -81,6 +93,9 @@ class Command(BaseCommand):
         self._section(f'No record for {current_year} (fixable)', [
             f'{s.full_name}: in {s.current_class.name}' for s in missing
         ])
+        self._section('At school, but their record is closed - missing from class lists (fixable)', [
+            f'{s.full_name}: in {s.current_class.name}' for s in closed_off
+        ])
         self._section('Removed from their class - put them in a class or mark them Withdrawn', [
             f'{e.student.full_name}: last in {e.class_assigned.name}' for e in no_class
         ])
@@ -91,15 +106,18 @@ class Command(BaseCommand):
         blocking = self._constraint_problems() if self.pre_constraint else []
         self._section('Would block the dated-records constraint (release B)', blocking)
 
-        if not (moved or missing or no_class or stranded or blocking):
+        if not (moved or missing or closed_off or no_class or stranded or blocking):
             self.stdout.write(self.style.SUCCESS('  OK'))
             return
-        if fix and (moved or missing):
+        if fix and (moved or missing or closed_off):
             with transaction.atomic():
                 for student in [e.student for e in moved] + missing:
                     Enrollment.sync_with_current_class(student)
-            self.stdout.write(self.style.SUCCESS(f'  Fixed {len(moved) + len(missing)} record(s).'))
-        elif moved or missing:
+                for student in closed_off:
+                    records.readmit(student)
+            fixed = len(moved) + len(missing) + len(closed_off)
+            self.stdout.write(self.style.SUCCESS(f'  Fixed {fixed} record(s).'))
+        elif moved or missing or closed_off:
             self.stdout.write('  Run again with --fix to repair the fixable ones.')
 
     def _constraint_problems(self):
