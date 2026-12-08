@@ -354,8 +354,16 @@ class User(AbstractUser):
                 raise ValueError(_(
                     'School-specific roles cannot be assigned in the public schema.'
                 ))
-        
+
+        # set_password() leaves the new password pending until this save.
+        password_set = self._password is not None
         super().save(*args, **kwargs)
+        if password_set:
+            # A new password (account created, reset by an admin, invitation
+            # accepted, own reset by email or phone) clears any sign-in
+            # lockout, so the person can use it straight away.
+            from accounts.lockouts import unlock
+            unlock([self])
 
 
 class PhoneResetCode(models.Model):

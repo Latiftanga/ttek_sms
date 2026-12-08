@@ -1,6 +1,6 @@
 from django.urls import path
 from django.contrib.auth.views import LogoutView
-from .access_views import users_access, users_access_set_active, users_access_slips
+from .access_views import users_access, users_access_set_active, users_access_slips, users_access_unlock
 from .views import (
     CustomLoginView, ForcePasswordChangeView,
     SchoolPasswordResetView, SchoolPasswordResetDoneView,
@@ -27,6 +27,7 @@ urlpatterns = [
     path('users/', users_access, name='users_access'),
     path('users/<str:kind>/slips/', users_access_slips, name='users_access_slips'),
     path('users/<str:kind>/active/', users_access_set_active, name='users_access_set_active'),
+    path('users/<str:kind>/unlock/', users_access_unlock, name='users_access_unlock'),
     # Profile setup wizard
     path('profile-setup/', profile_setup_wizard, name='profile_setup'),
     path('profile-setup/<str:step>/', profile_setup_step, name='profile_setup_step'),

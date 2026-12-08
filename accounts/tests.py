@@ -1,4 +1,5 @@
 from django.test import TestCase
+from django.urls import reverse
 from django.contrib.auth import get_user_model
 from django_tenants.test.cases import TenantTestCase
 
@@ -1360,3 +1361,124 @@ class SchoolIsolationTests(TenantTestCase):
         self.assertFalse(self._sign_in(self.here, 'ama@school.com', 'pass-here-123'), 'should be locked out here')
 
         self.assertTrue(self._sign_in(self.there, 'ama@school.com', 'pass-there-123'))
+
+
+class SignInLockoutTests(TenantTestCase):
+    """
+    Too many wrong passwords lock that sign-in name on that device only -
+    never everyone at the school - and an admin, or a new password, unlocks it.
+    """
+
+    SCHOOL_WIFI = '41.66.1.10'
+
+    def setUp(self):
+        from django.core.cache import cache
+        from django_tenants.test.client import TenantClient
+
+        cache.clear()
+        self.client = TenantClient(self.tenant)
+        self.ama = User.objects.create_user(
+            email='ama@school.com', password='ama-pass-123', is_teacher=True, phone='0241234567',
+        )
+        self.kofi = User.objects.create_user(email='kofi@school.com', password='kofi-pass-123', is_teacher=True)
+
+    def _sign_in(self, username, password, ip=SCHOOL_WIFI):
+        from django_tenants.test.client import TenantClient
+
+        client = TenantClient(self.tenant)
+        client.post(
+            reverse('accounts:login'), {'username': username, 'password': password},
+            HTTP_CF_CONNECTING_IP=ip,
+        )
+        return '_auth_user_id' in client.session
+
+    def _lock(self, username, ip=SCHOOL_WIFI):
+        from django.conf import settings
+        for _ in range(settings.AXES_FAILURE_LIMIT):
+            self._sign_in(username, 'wrong-password', ip)
+
+    def test_one_persons_mistakes_dont_lock_out_colleagues(self):
+        self._lock('ama@school.com')
+
+        self.assertTrue(self._sign_in('kofi@school.com', 'kofi-pass-123'))
+
+    def test_the_person_is_locked_on_that_device_only(self):
+        self._lock('ama@school.com')
+
+        self.assertFalse(self._sign_in('ama@school.com', 'ama-pass-123'))
+        self.assertTrue(self._sign_in('ama@school.com', 'ama-pass-123', ip='102.176.5.5'))
+
+    def test_failures_are_recorded_under_the_name_typed(self):
+        from axes.models import AccessAttempt
+
+        self._sign_in('ama@school.com', 'wrong-password')
+
+        attempt = AccessAttempt.objects.get()
+        self.assertEqual(attempt.username, 'ama@school.com')
+        self.assertEqual(attempt.ip_address, self.SCHOOL_WIFI)
+
+    def test_a_new_password_unlocks(self):
+        from accounts.services import set_temporary_password
+
+        self._lock('ama@school.com')
+        password = set_temporary_password(self.ama)
+
+        self.assertTrue(self._sign_in('ama@school.com', password))
+
+    def test_locked_under_any_sign_in_name(self):
+        from accounts.lockouts import locked_user_ids, unlock
+
+        self._lock('0241234567')  # signed in by phone number
+        self.assertEqual(locked_user_ids(), {self.ama.pk})
+
+        self.assertEqual(unlock([self.ama]), 1)
+        self.assertEqual(locked_user_ids(), set())
+        self.assertTrue(self._sign_in('0241234567', 'ama-pass-123'))
+
+    def test_admin_sees_and_lifts_the_lockout(self):
+        from datetime import date
+
+        from django_tenants.test.client import TenantClient
+        from teachers.models import Teacher
+
+        teacher = Teacher.objects.create(
+            first_name='Ama', last_name='Mensah', email='ama@school.com', staff_id='T-001',
+            phone_number='0241234567', date_of_birth=date(1990, 1, 1), user=self.ama,
+        )
+        admin = User.objects.create_user(email='admin@school.com', password='admin-pass-123', is_school_admin=True)
+        admin_client = TenantClient(self.tenant)
+        admin_client.force_login(admin)
+        self._lock('ama@school.com')
+
+        page = admin_client.get(reverse('accounts:users_access') + '?kind=teachers')
+        self.assertContains(page, 'locked out of signing in')
+        self.assertContains(page, '>Locked<')
+
+        response = admin_client.post(
+            reverse('accounts:users_access_unlock', args=['teachers']), {'ids': [teacher.pk]},
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertIn('1 person can sign in again', response['HX-Trigger'])
+        self.assertTrue(self._sign_in('ama@school.com', 'ama-pass-123'))
+
+
+class ClientAddressTests(TestCase):
+    """Whose address a sign-in counts against (accounts.lockouts.client_ip)."""
+
+    def _ip(self, remote, **headers):
+        from django.test import RequestFactory
+
+        from accounts.lockouts import client_ip
+        return client_ip(RequestFactory().get('/', REMOTE_ADDR=remote, **headers))
+
+    def test_cloudflare_address_through_our_proxy(self):
+        self.assertEqual(self._ip('172.19.0.5', HTTP_CF_CONNECTING_IP='41.66.1.10', HTTP_X_REAL_IP='162.158.1.1'), '41.66.1.10')
+
+    def test_nginx_address_without_cloudflare(self):
+        self.assertEqual(self._ip('172.19.0.5', HTTP_X_REAL_IP='41.66.1.10'), '41.66.1.10')
+
+    def test_headers_ignored_from_outside(self):
+        self.assertEqual(self._ip('41.66.1.10', HTTP_CF_CONNECTING_IP='1.2.3.4'), '41.66.1.10')
+
+    def test_junk_header_ignored(self):
+        self.assertEqual(self._ip('172.19.0.5', HTTP_CF_CONNECTING_IP='not-an-ip'), '172.19.0.5')

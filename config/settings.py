@@ -474,13 +474,17 @@ AXES_COOLOFF_TIME = 0.25  # Lock for 15 minutes (0.25 hours)
 AXES_LOCK_OUT_AT_FAILURE = True
 AXES_RESET_ON_SUCCESS = True  # Reset failure count on successful login
 AXES_LOCKOUT_CALLABLE = 'accounts.views.axes_lockout_response'  # Custom lockout response
-AXES_IPWARE_META_PRECEDENCE_ORDER = (  # Check these headers for IP (in order)
-    'HTTP_X_FORWARDED_FOR',
-    'HTTP_X_REAL_IP',
-    'REMOTE_ADDR',
-)
-# Use combination of IP and username for lockout (prevents username enumeration)
-AXES_LOCKOUT_PARAMETERS = ['ip_address', 'username']
+# The visitor's real address: requests come through Cloudflare and nginx,
+# so REMOTE_ADDR is nginx's, the same for everyone (accounts/lockouts.py).
+AXES_CLIENT_IP_CALLABLE = 'accounts.lockouts.client_ip'
+# The login form's field. Axes defaults to USERNAME_FIELD ('email'), which
+# the form doesn't send, so every failure was recorded with a blank name.
+AXES_USERNAME_FORM_FIELD = 'username'
+# Lock a sign-in name *from one address* - the nested list makes it a
+# combination. Listed separately they'd be two locks, one on the address
+# alone: everyone at a school shares one (the school Wi-Fi), so a few
+# mistyped passwords would lock out all its staff.
+AXES_LOCKOUT_PARAMETERS = [['ip_address', 'username']]
 # Don't log sensitive credentials
 AXES_SENSITIVE_PARAMETERS = ['password', 'token', 'secret']
 

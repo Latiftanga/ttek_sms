@@ -89,6 +89,17 @@ activate/deactivate, so everything the page needs lives inside #access-page.
         <input type="hidden" name="per_page" value="{{ per_page }}">
         <input type="hidden" name="page" value="{{ page_obj.number }}">
 
+        {% if locked_on_page %}
+        <div class="alert alert-warning shadow-sm mb-2 text-sm">
+            <i class="fa-solid fa-lock"></i>
+            <span>
+                {{ locked_on_page }} {{ locked_on_page|pluralize:"person is,people are" }} locked out of signing in after too many wrong passwords
+                (marked <span class="badge badge-error badge-xs">Locked</span> below). It lifts by itself after {{ cooloff_minutes }} minutes,
+                or select them and choose Unlock sign-in.
+            </span>
+        </div>
+        {% endif %}
+
         <!-- Bulk action bar -->
         <div class="card bg-base-100 shadow-sm border border-base-200 mb-2">
             <div class="card-body p-3 flex flex-col sm:flex-row sm:items-center gap-2">
@@ -111,6 +122,11 @@ activate/deactivate, so everything the page needs lives inside #access-page.
                         hx-vals='{"action": "activate"}'
                         hx-target="#access-page" hx-swap="outerHTML">
                     <i class="fa-solid fa-user-check"></i> Activate
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm" :disabled="selected === 0"
+                        hx-post="{% url 'accounts:users_access_unlock' kind.key %}"
+                        hx-target="#access-page" hx-swap="outerHTML">
+                    <i class="fa-solid fa-lock-open"></i> Unlock sign-in
                 </button>
             </div>
             <p class="px-3 pb-3 -mt-1 text-xs text-base-content/60">
@@ -162,6 +178,9 @@ activate/deactivate, so everything the page needs lives inside #access-page.
                                 {{ status_labels|get_item:status }}
                             </span>
                             {% endwith %}
+                            {% if person.user_id and person.user_id in locked_user_ids %}
+                            <span class="badge badge-error badge-sm whitespace-nowrap">Locked</span>
+                            {% endif %}
                         </td>
                         <td class="hidden md:table-cell text-xs text-base-content/60">
                             {% if person.user.last_login %}{{ person.user.last_login|timesince }} ago{% else %}—{% endif %}

@@ -2,6 +2,7 @@
 import json
 from urllib.parse import urlencode
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.http import Http404
@@ -11,6 +12,7 @@ from django.views.decorators.http import require_POST
 
 from core.utils import admin_required, generate_qr_code_base64, htmx_render
 
+from .lockouts import locked_user_ids, unlock
 from .access import (
     KINDS,
     MAX_BATCH,
@@ -79,6 +81,10 @@ def _list_context(request, kind, params):
     if kind.key == 'students':
         from academics.models import Class
         context['classes'] = Class.objects.filter(is_active=True).order_by('name')
+    locked = locked_user_ids()
+    context['locked_user_ids'] = locked
+    context['locked_on_page'] = sum(1 for person in page if person.user_id in locked)
+    context['cooloff_minutes'] = int(settings.AXES_COOLOFF_TIME * 60)
     return context
 
 
@@ -144,4 +150,27 @@ def users_access_set_active(request, kind):
     verb = 'activated' if active else 'deactivated'
     message = f"{changed} account{'s' if changed != 1 else ''} {verb}." if changed else f"No accounts needed to be {verb}."
     response['HX-Trigger'] = json.dumps({'showToast': {'message': message, 'type': 'success' if changed else 'info'}})
+    return response
+
+
+@admin_required
+@require_POST
+def users_access_unlock(request, kind):
+    """Lift sign-in lockouts for the selected people, then refresh the list."""
+    kind = _kind(kind)
+    users = [
+        person.user for person in
+        kind.model.objects.filter(pk__in=_selected_ids(request, kind), user__isnull=False).select_related('user')
+    ]
+    unlocked = unlock(users)
+
+    response = render(
+        request, 'accounts/access/partials/index_content.html',
+        _list_context(request, kind, request.POST),
+    )
+    message = (
+        f"{unlocked} {'person' if unlocked == 1 else 'people'} can sign in again."
+        if unlocked else 'None of the selected people were locked out.'
+    )
+    response['HX-Trigger'] = json.dumps({'showToast': {'message': message, 'type': 'success' if unlocked else 'info'}})
     return response
