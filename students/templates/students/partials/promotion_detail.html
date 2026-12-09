@@ -115,9 +115,14 @@
                 </div>
 
                 {% if not is_final %}
-                <!-- Target class selector -->
-                <div class="mb-3">
-                    {% select_input "target_class_id" options=target_options value=natural_target_pk label="Promote to" required=True input_class="w-full" %}
+                <!-- Target class selector. With more than one class at the
+                     next level it sets everyone's, and each student can then
+                     be given their own (to split the class). -->
+                <div class="mb-3"{% if can_split %} @change="if ($event.target.name === 'target_class_id') setAllTargets($event.target.value)"{% endif %}>
+                    {% select_input "target_class_id" options=target_options value=natural_target_pk label=can_split|yesno:"Promote everyone to,Promote to" required=True input_class="w-full" %}
+                    {% if can_split %}
+                    <p class="text-xs text-base-content/60 mt-1">Splitting {{ class.name }} into {{ target_options|length }} classes? Choose each student's class below, or use <strong>Share out evenly</strong>.</p>
+                    {% endif %}
                 </div>
                 {% endif %}
 
@@ -142,6 +147,12 @@
                             class="btn btn-sm btn-outline btn-ghost gap-1">
                         <i class="fa-solid fa-forward text-xs"></i> All Skip
                     </button>
+                    {% if can_split %}
+                    <button type="button" @click="shareOut()"
+                            class="btn btn-sm btn-outline gap-1">
+                        <i class="fa-solid fa-shuffle text-xs"></i> Share out evenly
+                    </button>
+                    {% endif %}
                 </div>
             </div>
 
@@ -157,7 +168,7 @@
                             <p class="text-xs text-base-content/50 font-mono mt-0.5">{{ student.admission_number }}</p>
                         </div>
                         <select name="action_{{ student.pk }}"
-                                class="select select-sm select-bordered shrink-0"
+                                class="select select-sm select-bordered w-40 shrink-0"
                                 x-model="actions['{{ student.pk }}']">
                             {% if is_final %}
                             <option value="graduate">Graduate</option>
@@ -173,6 +184,16 @@
                             </optgroup>
                         </select>
                     </div>
+                    {% if can_split %}
+                    <template x-if="actions['{{ student.pk }}'] === 'promote'">
+                        <select name="promote_target_{{ student.pk }}" aria-label="Class to promote {{ student.full_name }} to"
+                                x-model="promoteTargets['{{ student.pk }}']"
+                                class="select select-sm select-bordered w-full" required>
+                            <option value="" disabled>Choose a class</option>
+                            {% for val, label in target_options %}<option value="{{ val }}">To {{ label }}</option>{% endfor %}
+                        </select>
+                    </template>
+                    {% endif %}
                     <template x-if="actions['{{ student.pk }}'] === 'repeat'">
                         <div class="pl-0">
                             <select name="repeat_target_{{ student.pk }}"
@@ -244,6 +265,16 @@
                                 </select>
                             </td>
                             <td>
+                                {% if can_split %}
+                                <template x-if="actions['{{ student.pk }}'] === 'promote'">
+                                    <select name="promote_target_{{ student.pk }}" aria-label="Class to promote {{ student.full_name }} to"
+                                            x-model="promoteTargets['{{ student.pk }}']"
+                                            class="select select-sm select-bordered" required>
+                                        <option value="" disabled>Choose a class</option>
+                                        {% for val, label in target_options %}<option value="{{ val }}">To {{ label }}</option>{% endfor %}
+                                    </select>
+                                </template>
+                                {% endif %}
                                 <template x-if="actions['{{ student.pk }}'] === 'repeat'">
                                     <select name="repeat_target_{{ student.pk }}"
                                     x-model="repeatTargets['{{ student.pk }}']"
@@ -270,7 +301,7 @@
                                                class="input input-sm input-bordered w-full sm:w-64">
                                     </div>
                                 </template>
-                                <template x-if="actions['{{ student.pk }}'] !== 'repeat' && !isLeaving('{{ student.pk }}')">
+                                <template x-if="actions['{{ student.pk }}'] !== 'repeat' && !isLeaving('{{ student.pk }}'){% if can_split %} && actions['{{ student.pk }}'] !== 'promote'{% endif %}">
                                     <span class="text-base-content/25">&mdash;</span>
                                 </template>
                             </td>
@@ -349,6 +380,16 @@ function promotionForm() {
     const leaveNotes = {};
     ids.forEach(id => { leaveDates[id] = ''; leaveNotes[id] = ''; });
     const LEAVING = ['transferred_out', 'withdrawn', 'dropped_out'];
+    // Splitting: each promoted student's class (both copies of their
+    // select share it, as for repeatTargets), and the order "Share out
+    // evenly" deals them in: girls then boys, each by name, so every class
+    // gets as many students and as many of each as can be.
+    const CLASSES = [{% for val, label in target_options %}['{{ val }}', '{{ label|escapejs }}']{% if not forloop.last %},{% endif %}{% endfor %}];
+    const SPLIT = {{ can_split|yesno:"true,false" }};
+    const promoteTargets = {};
+    ids.forEach(id => promoteTargets[id] = '{{ natural_target_pk }}');
+    const dealOrder = [{% for s in students %}{% if s.gender == 'F' %}'{{ s.pk }}',{% endif %}{% endfor %}{% for s in students %}{% if s.gender != 'F' %}'{{ s.pk }}',{% endif %}{% endfor %}];
+    const className = (pk) => (CLASSES.find(c => c[0] === pk) || [pk, 'no class chosen'])[1];
     const counts = (actions) => {
         const c = { promote:0, graduate:0, repeat:0, skip:0, left:0 };
         ids.forEach(id => { const a = actions[id]; c[LEAVING.includes(a) ? 'left' : a]++; });
@@ -357,6 +398,7 @@ function promotionForm() {
     return {
         actions,
         repeatTargets,
+        promoteTargets,
         leaveDates,
         leaveNotes,
         isLeaving(id) { return LEAVING.includes(this.actions[id]); },
@@ -369,10 +411,25 @@ function promotionForm() {
             return index >= (this.page - 1) * this.perPage && index < this.page * this.perPage;
         },
         setAll(action) { ids.forEach(id => this.actions[id] = action); },
+        setAllTargets(pk) { ids.forEach(id => this.promoteTargets[id] = pk); },
+        shareOut() {
+            let n = 0;
+            dealOrder.forEach(id => {
+                if (this.actions[id] === 'promote') this.promoteTargets[id] = CLASSES[n++ % CLASSES.length][0];
+            });
+        },
+        // "23 to Basic 2 Gold, 23 to Basic 2 Pink"
+        splitText() {
+            const by = {};
+            ids.forEach(id => {
+                if (this.actions[id] === 'promote') { const name = className(this.promoteTargets[id]); by[name] = (by[name] || 0) + 1; }
+            });
+            return Object.keys(by).sort().map(name => by[name] + ' to ' + name).join(', ');
+        },
         summaryText() {
             const c = counts(this.actions);
             const p = [];
-            if (c.promote) p.push(c.promote + ' promote');
+            if (c.promote) p.push(c.promote + ' promote' + (SPLIT ? ' (' + this.splitText() + ')' : ''));
             if (c.graduate) p.push(c.graduate + ' graduate');
             if (c.repeat) p.push(c.repeat + ' repeat');
             if (c.left) p.push(c.left + ' left the school');
@@ -382,7 +439,7 @@ function promotionForm() {
         confirmMessage() {
             const c = counts(this.actions);
             const p = [];
-            if (c.promote) p.push(c.promote + ' promoted');
+            if (c.promote) p.push(c.promote + ' promoted' + (SPLIT ? ' (' + this.splitText() + ')' : ''));
             if (c.graduate) p.push(c.graduate + ' graduated');
             if (c.repeat) p.push(c.repeat + ' repeated');
             if (c.left) p.push(c.left + ' recorded as left the school');

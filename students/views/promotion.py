@@ -334,6 +334,8 @@ def _render_promotion_detail(request, class_obj):
 
     # Build options lists for select_input tags
     target_options = [(str(tc.pk), tc.name) for tc in target_classes]
+    # Hidden (with JSON) when there's only one class to go to
+    can_split = len(target_options) > 1
     repeat_options = [
         (str(rc.pk), f"{rc.name} (same class)" if rc.pk == class_obj.pk else rc.name)
         for rc in repeat_target_classes
@@ -346,6 +348,7 @@ def _render_promotion_detail(request, class_obj):
         'is_final': is_final,
         'natural_target_pk': natural_target_pk,
         'target_options': target_options,
+        'can_split': can_split,
         'has_target': target_classes.exists(),
         'current_year': current_year,
         'next_year': next_year,
@@ -487,12 +490,16 @@ def promotion_process(request):
     # tampered or buggy request could promote students into an unrelated or
     # inactive class.
     target_class = None
+    targets = {}
     if not is_final:
         if not target_class_id:
             return _htmx_toast_or_redirect(request, 'No target class selected.')
-        try:
-            target_class = _target_classes(class_obj).get(pk=target_class_id)
-        except Class.DoesNotExist:
+        # Every class at the next level: a class can be split between them,
+        # each student promoted to their own (promote_target_<id>), the
+        # chosen class being everyone else's.
+        targets = {str(c.pk): c for c in _target_classes(class_obj)}
+        target_class = targets.get(str(target_class_id))
+        if target_class is None:
             return _htmx_toast_or_redirect(request, 'Invalid target class selected.')
 
     # Parse student actions
@@ -503,6 +510,7 @@ def promotion_process(request):
             student_actions[student_id] = {
                 'action': value,
                 'repeat_target_id': request.POST.get(f'repeat_target_{student_id}'),
+                'promote_target_id': request.POST.get(f'promote_target_{student_id}', '').strip(),
                 'leave_date': request.POST.get(f'leave_date_{student_id}', '').strip(),
                 'leave_note': request.POST.get(f'leave_note_{student_id}', '').strip(),
             }
@@ -514,6 +522,7 @@ def promotion_process(request):
     ).select_for_update(of=('self',)).order_by('pk')
 
     promoted_count = 0
+    promoted_to = {}  # class -> how many promoted into it
     repeated_count = 0
     graduated_count = 0
     left_count = 0
@@ -640,21 +649,29 @@ def promotion_process(request):
 
                         graduated_count += 1
                     else:
-                        # This year's record ends as promoted; next year's
-                        # starts in the target class.
-                        records.move_up(enrollment, target_class, next_year, by=request.user)
+                        # Their own class when the class is being split,
+                        # otherwise the one chosen for everyone
+                        chosen = action_data['promote_target_id']
+                        destination = targets.get(chosen) if chosen else target_class
+                        if destination is None:
+                            errors.append(f'{student.full_name}: Invalid class to promote to')
+                            continue
 
-                        # Move student to target class
-                        student.current_class = target_class
+                        # This year's record ends as promoted; next year's
+                        # starts in the class they're promoted to.
+                        records.move_up(enrollment, destination, next_year, by=request.user)
+
+                        student.current_class = destination
                         student.save(update_fields=['current_class', 'updated_at'])
 
                         # Old class's subjects off; the new class's compulsory
                         # subjects on, and the electives they were taking.
                         _note_missing(student, _move_subjects(
-                            student, class_obj, target_class, _class_subjects(target_class),
+                            student, class_obj, destination, _class_subjects(destination),
                         ))
 
                         promoted_count += 1
+                        promoted_to[destination.name] = promoted_to.get(destination.name, 0) + 1
             except IntegrityError:
                 errors.append(f'{student.full_name}: already has a class for {next_year}, left in place')
             except Exception:
@@ -664,8 +681,12 @@ def promotion_process(request):
     # Build summary parts
     parts = []
     if promoted_count:
-        target_name = target_class.name if target_class else 'N/A'
-        parts.append(f'{promoted_count} promoted to {target_name}')
+        # "46 promoted: 23 to Basic 2 Gold, 23 to Basic 2 Pink" when split
+        if len(promoted_to) > 1:
+            parts.append(f'{promoted_count} promoted: ' + ', '.join(
+                f'{n} to {name}' for name, n in sorted(promoted_to.items())))
+        else:
+            parts.append(f'{promoted_count} promoted to {next(iter(promoted_to))}')
     if repeated_count:
         parts.append(f'{repeated_count} set to repeat')
     if graduated_count:

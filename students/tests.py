@@ -1526,6 +1526,68 @@ class PromotionProcessViewTests(PromotionTestCase):
         enrollment.refresh_from_db()
         self.assertEqual(enrollment.status, Enrollment.Status.ACTIVE)
 
+    def test_split_one_class_into_two_by_promoting_twice(self):
+        """Basic 1 into Basic 2 Gold and Basic 2 Pink: skip half, then promote them."""
+        gold = self.class_b2
+        pink = Class.objects.create(level_type=Class.LevelType.BASIC, level_number=2, section='B', is_active=True)
+        pupils = [self.create_student_with_enrollment(f'P{n}', f'STU-S{n}', self.class_b1)[0] for n in range(4)]
+        url = reverse('students:promotion_process')
+        base = {'class_id': str(self.class_b1.pk), 'next_year': str(self.next_year.pk)}
+
+        self.client.post(url, {**base, 'target_class_id': str(gold.pk),
+                               **{f'action_{p.pk}': 'promote' if i < 2 else 'skip' for i, p in enumerate(pupils)}})
+        # Second pass: only the two skipped are still on the page
+        self.client.post(url, {**base, 'target_class_id': str(pink.pk),
+                               **{f'action_{p.pk}': 'promote' for p in pupils[2:]}})
+
+        for p in pupils:
+            p.refresh_from_db()
+        self.assertEqual([p.current_class_id for p in pupils], [gold.pk, gold.pk, pink.pk, pink.pk])
+        for p, klass in zip(pupils, (gold, gold, pink, pink)):
+            self.assertTrue(Enrollment.objects.filter(
+                student=p, academic_year=self.next_year, class_assigned=klass,
+                status=Enrollment.Status.ACTIVE).exists())
+
+    def test_split_one_class_into_two_in_one_go(self):
+        """Each student promoted to their own class; anyone without one to the chosen class."""
+        gold = self.class_b2
+        pink = Class.objects.create(level_type=Class.LevelType.BASIC, level_number=2, section='B', is_active=True)
+        b3 = Class.objects.create(level_type=Class.LevelType.BASIC, level_number=3, section='A', is_active=True)
+        pupils = [self.create_student_with_enrollment(f'P{n}', f'STU-T{n}', self.class_b1)[0] for n in range(4)]
+
+        page = self.client.get(reverse('students:promotion_detail', args=[self.class_b1.pk]))
+        self.assertContains(page, 'Share out evenly')
+        self.assertContains(page, f'name="promote_target_{pupils[0].pk}"')
+
+        response = self.client.post(reverse('students:promotion_process'), {
+            'class_id': str(self.class_b1.pk), 'next_year': str(self.next_year.pk),
+            'target_class_id': str(gold.pk),
+            **{f'action_{p.pk}': 'promote' for p in pupils},
+            f'promote_target_{pupils[1].pk}': str(pink.pk),
+            f'promote_target_{pupils[2].pk}': str(pink.pk),
+            f'promote_target_{pupils[3].pk}': str(b3.pk),  # not the next level: refused
+        }, HTTP_HX_REQUEST='true')
+        self.assertContains(response, '3 promoted: 1 to')
+        self.assertContains(response, 'Invalid class to promote to')
+        for p in pupils:
+            p.refresh_from_db()
+        self.assertEqual([p.current_class_id for p in pupils], [gold.pk, pink.pk, pink.pk, self.class_b1.pk])
+        self.assertTrue(Enrollment.objects.filter(student=pupils[1], academic_year=self.next_year,
+                                                  class_assigned=pink).exists())
+
+        # Undo puts every one of them back, whichever class they went to
+        self.client.post(reverse('students:promotion_revert', args=[self.class_b1.pk]), HTTP_HX_REQUEST='true')
+        for p in pupils:
+            p.refresh_from_db()
+        self.assertEqual({p.current_class_id for p in pupils}, {self.class_b1.pk})
+
+    def test_no_split_controls_with_only_one_class_to_go_to(self):
+        self.create_student_with_enrollment('Solo', 'STU-U1', self.class_b1)
+        page = self.client.get(reverse('students:promotion_detail', args=[self.class_b1.pk]))
+        self.assertNotContains(page, 'Share out evenly')
+        self.assertNotContains(page, 'name="promote_target_')
+        self.assertContains(page, 'Promote to')
+
     def test_class_name_snapshot_saved(self):
         """Test that enrollment class_name snapshot is saved."""
         student, enrollment = self.create_student_with_enrollment('John', 'STU-001', self.class_b1)
