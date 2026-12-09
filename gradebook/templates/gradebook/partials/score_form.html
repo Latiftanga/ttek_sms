@@ -1,6 +1,6 @@
 {% load core_tags static %}
 
-<div id="score-form-container" data-reload-url="{% url 'gradebook:score_entry_form' class_obj.pk subject.pk %}">
+<div id="score-form-container" data-reload-url="{% url 'gradebook:score_entry_form' class_obj.pk subject.pk %}?view={{ view_mode }}">
 <div class="card bg-base-100 shadow-sm border border-base-200" x-data="{ adding: false, editing: null }">
     <div class="card-body p-2 sm:p-3 md:p-4">
         <!-- Header -->
@@ -19,6 +19,15 @@
                         <i class="fa-solid fa-ellipsis-vertical text-sm"></i>
                     </button>
                     <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-50 w-52 sm:w-64 p-2 shadow-lg border border-base-200 whitespace-nowrap">
+                        <li>
+                            <button class="min-h-[44px] touch-action-manipulation"
+                                    hx-get="{% url 'gradebook:score_entry_form' class_obj.pk subject.pk %}?view={% if view_mode == 'test' %}table{% else %}test{% endif %}"
+                                    hx-target="#score-form-container"
+                                    hx-swap="outerHTML"
+                                    onclick="document.cookie = 'score_layout={% if view_mode == 'test' %}table{% else %}test{% endif %}; path=/; max-age=31536000; samesite=lax'">
+                                {% if view_mode == 'test' %}<i class="fa-solid fa-table-cells text-primary"></i> Table View{% else %}<i class="fa-solid fa-pen-to-square text-primary"></i> Mark a Test{% endif %}
+                            </button>
+                        </li>
                         {% if students %}
                         <li>
                             <button class="min-h-[44px] touch-action-manipulation"
@@ -73,6 +82,9 @@
         </div>
         {% endif %}
 
+        {% if view_mode == 'test' %}
+        {% include "gradebook/includes/mark_test.html" %}
+        {% else %}
         {% if not assignments and editing_allowed %}
         <div class="alert alert-info mb-2 py-2">
             <i class="fa-solid fa-circle-info text-sm"></i>
@@ -81,6 +93,7 @@
         {% endif %}
 
         {% include "gradebook/includes/score_sheet.html" with sheet_link_target="#score-form-container" sheet_link_swap="outerHTML" %}
+        {% endif %}
     </div>
 </div>
 </div>

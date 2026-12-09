@@ -1,0 +1,287 @@
+{% load core_tags static %}
+{% comment %}
+Mark a test: the phone way to enter marks. Teachers mark one test for the
+whole class, then enter it one exercise book at a time, and the books come
+in any order. So: pick a test, find the student (a few letters of any name,
+or the admission number), type the mark, Done - back to the find box for
+the next book. Students already marked drop out of the list ("Only blank
+marks"), so what is left is whose books are missing.
+
+Every test's rows are on the page and shown one test at a time, so moving
+between tests is instant and works offline. Each mark box appears once,
+with the score sheet's class and data attributes, so saving, offline
+queueing and validation are score-entry.js as for the table.
+
+Needs: sheet (build_score_sheet: by_test), class_obj, subject, assignments
+(with the edit forms' extras), editing_allowed, is_admin,
+new_assessment_categories, new_assessment_date. Must sit inside an Alpine
+scope with `adding` and `editing`.
+{% endcomment %}
+
+{% if editing_allowed %}
+{% include "gradebook/includes/add_assessment_form.html" %}
+{% include "gradebook/includes/edit_assessment_forms.html" %}
+{% endif %}
+
+<div id="offline-banner" class="alert alert-warning py-2 my-2 hidden">
+    <i class="fa-solid fa-wifi-slash text-sm"></i>
+    <span class="text-sm">You are offline. Marks are kept on this device and saved when you reconnect.</span>
+</div>
+
+{% if not sheet.rows %}
+<div class="text-center py-10 text-base-content/50">
+    <i class="fa-solid fa-users-slash text-3xl mb-2"></i>
+    <p class="text-sm">No students take {{ subject.name }} in {{ class_obj.name }} this term.</p>
+</div>
+{% else %}
+<div data-mark-test
+     x-data="{
+        test: null,
+        q: '',
+        blanksOnly: true,
+        active: null,
+        last: null,
+        tick: 0,
+        key: 'mark-test:{{ class_obj.pk }}:{{ subject.pk }}',
+        init() {
+            const saved = localStorage.getItem(this.key);
+            if (saved && this.$root.querySelector(`[data-test-section='${saved}']`)) this.open(saved, false);
+            this.$watch('test', t => t ? localStorage.setItem(this.key, t) : localStorage.removeItem(this.key));
+        },
+        section() { return this.test && this.$root.querySelector(`[data-test-section='${this.test}']`); },
+        open(id, focus = true) {
+            this.test = id; this.q = ''; this.active = null; this.last = null;
+            this.$root.scrollIntoView({ block: 'start' });
+            if (focus) this.$nextTick(() => this.$refs.find && this.$refs.find.focus());
+        },
+        step(by) {
+            const ids = Array.from(this.$root.querySelectorAll('[data-test-section]')).map(s => s.dataset.testSection);
+            const next = ids[ids.indexOf(this.test) + by];
+            if (next) this.open(next);
+        },
+        words(text) { return text.toLowerCase().split(/\s+/).filter(Boolean); },
+        shows(row) {
+            this.tick;
+            const input = row.querySelector('.score-input');
+            if (row === this.active) return true;
+            if (input.classList.contains('input-error') || input.classList.contains('not-saved')) return true;
+            if (this.blanksOnly && input.value !== '') return false;
+            const name = row.dataset.find;
+            return this.words(this.q).every(w => name.includes(w));
+        },
+        shown() { this.tick; const s = this.section(); return s ? Array.from(s.querySelectorAll('[data-mark-row]')).filter(r => this.shows(r)) : []; },
+        progress(id) {
+            this.tick;
+            const inputs = Array.from(this.$root.querySelectorAll(`[data-test-section='${id}'] .score-input`));
+            return { done: inputs.filter(i => i.value !== '').length, total: inputs.length };
+        },
+        pick(row) {
+            this.active = row;
+            const input = row.querySelector('.score-input');
+            // Show it now (it may be hidden as already marked; x-show agrees,
+            // as it is active) and focus at once: phones only open the
+            // keyboard for a focus straight from the tap
+            row.style.display = '';
+            if (input && !input.disabled) { input.focus(); input.select(); input.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+        },
+        findEnter() {
+            const rows = this.shown();
+            if (rows.length === 1 || (this.q === '' && rows.length)) this.pick(rows[0]);
+        },
+        entered(input) {
+            const row = input.closest('[data-mark-row]');
+            if (input.value !== '') this.last = { name: row.dataset.name, value: input.value, row: row };
+            this.active = null; this.q = ''; this.tick++;
+            this.$nextTick(() => this.$refs.find && this.$refs.find.focus());
+        }
+     }"
+     @input="tick++" @change="tick++" @htmx:after-request="tick++"
+     @mark-entered="entered($event.detail.input)">
+
+    <!-- The tests, to pick one -->
+    <div x-show="!test">
+        <div class="flex items-center justify-between gap-2 px-1 pb-2">
+            <span class="text-sm font-semibold">Pick a test to enter its marks</span>
+            {% if editing_allowed %}
+            <button type="button" class="btn btn-sm btn-primary btn-outline" @click="adding = true; editing = null">
+                <i class="fa-solid fa-plus"></i> Add a test
+            </button>
+            {% endif %}
+        </div>
+        {% regroup sheet.by_test by category as categories %}
+        {% for cat in categories %}
+        <div class="mb-3">
+            <div class="text-xs font-semibold uppercase tracking-wider text-base-content/50 px-1 mb-1">{{ cat.grouper.name }}</div>
+            <div class="space-y-1.5">
+                {% for item in cat.list %}
+                <button type="button" class="w-full flex items-center gap-3 rounded-xl border border-base-200 bg-base-100 p-3 text-left min-h-[44px] touch-manipulation"
+                        @click="open('{{ item.test.pk }}')">
+                    <div class="flex-1 min-w-0">
+                        <div class="font-medium truncate">{{ item.test.name }}</div>
+                        <div class="text-xs text-base-content/60">Out of {{ item.test.points_possible|floatformat:"-2" }} · {{ item.test.date|date:"j M" }}</div>
+                    </div>
+                    <span class="badge badge-sm" :class="progress('{{ item.test.pk }}').done === progress('{{ item.test.pk }}').total ? 'badge-success' : 'badge-warning'"
+                          x-text="progress('{{ item.test.pk }}').done + '/' + progress('{{ item.test.pk }}').total + ' marked'">{{ item.marked }}/{{ item.marks|length }} marked</span>
+                    <i class="fa-solid fa-chevron-right text-base-content/40"></i>
+                </button>
+                {% endfor %}
+            </div>
+        </div>
+        {% empty %}
+        <div class="text-center py-8 text-base-content/50">
+            <i class="fa-solid fa-clipboard text-3xl mb-2"></i>
+            <p class="text-sm">No tests yet this term.{% if editing_allowed %} Add one to start entering marks.{% endif %}</p>
+        </div>
+        {% endfor %}
+    </div>
+
+    <!-- One test: find the student, enter the mark -->
+    <div x-show="test" x-cloak>
+        <div class="sticky top-0 z-20 bg-base-100 -mx-2 sm:-mx-3 px-2 sm:px-3 pt-1 pb-2 border-b border-base-200">
+            {% for item in sheet.by_test %}
+            <div x-show="test === '{{ item.test.pk }}'" class="flex items-center gap-1">
+                <button type="button" class="btn btn-ghost btn-sm btn-square min-h-[44px] min-w-[44px]" title="All tests" aria-label="All tests" @click="test = null">
+                    <i class="fa-solid fa-list"></i>
+                </button>
+                <div class="flex-1 min-w-0">
+                    {% if editing_allowed %}
+                    <button type="button" class="block w-full text-left" title="Change or delete {{ item.test.name }}"
+                            @click="editing = editing === '{{ item.test.pk }}' ? null : '{{ item.test.pk }}'; adding = false">
+                    {% endif %}
+                        <div class="font-semibold text-sm truncate">{{ item.test.name }}{% if editing_allowed %} <i class="fa-solid fa-pen text-[10px] opacity-50"></i>{% endif %}</div>
+                        <div class="text-xs text-base-content/60 truncate">{{ item.category.name }} · out of {{ item.test.points_possible|floatformat:"-2" }}</div>
+                    {% if editing_allowed %}</button>{% endif %}
+                </div>
+                <span class="text-xs font-semibold tabular-nums shrink-0"
+                      x-text="progress('{{ item.test.pk }}').done + '/' + progress('{{ item.test.pk }}').total">{{ item.marked }}/{{ item.marks|length }}</span>
+                <button type="button" class="btn btn-ghost btn-sm btn-square min-h-[44px] min-w-[44px]" title="Previous test" aria-label="Previous test" @click="step(-1)"
+                        {% if forloop.first %}disabled{% endif %}><i class="fa-solid fa-chevron-left"></i></button>
+                <button type="button" class="btn btn-ghost btn-sm btn-square min-h-[44px] min-w-[44px]" title="Next test" aria-label="Next test" @click="step(1)"
+                        {% if forloop.last %}disabled{% endif %}><i class="fa-solid fa-chevron-right"></i></button>
+            </div>
+            {% endfor %}
+            <progress class="progress progress-primary w-full h-1.5 block mt-1"
+                      :value="test ? progress(test).done : 0" :max="test ? progress(test).total : 1"></progress>
+            {% if editing_allowed %}
+            <div class="flex items-center gap-2 mt-2">
+                <label class="input input-bordered flex items-center gap-2 flex-1 min-w-0 h-11">
+                    <i class="fa-solid fa-magnifying-glass text-base-content/40"></i>
+                    <input type="search" x-ref="find" x-model="q" data-find-box
+                           class="grow min-w-0" placeholder="Find a student"
+                           autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"
+                           aria-label="Find a student"
+                           @focus="active = null" @input="active = null"
+                           @keydown.enter.prevent="findEnter()" @keydown.escape="q = ''">
+                </label>
+                <label class="flex items-center gap-1.5 text-xs cursor-pointer shrink-0">
+                    <input type="checkbox" class="toggle toggle-sm toggle-primary" x-model="blanksOnly">
+                    <span>Only blank<br class="sm:hidden"> marks</span>
+                </label>
+            </div>
+            <!-- The mark just entered, to check it against the book -->
+            <button type="button" x-show="last" x-cloak class="mt-2 w-full flex items-center gap-2 rounded-lg bg-success/10 px-3 py-1.5 text-left text-sm"
+                    @click="last && pick(last.row)">
+                <i class="fa-solid fa-check text-success"></i>
+                <span class="flex-1 min-w-0 truncate"><span x-text="last && last.name"></span>: <strong x-text="last && last.value"></strong></span>
+                <span class="text-xs text-base-content/60">Tap to change</span>
+            </button>
+            {% endif %}
+        </div>
+
+        {% for item in sheet.by_test %}
+        <div data-test-section="{{ item.test.pk }}" x-show="test === '{{ item.test.pk }}'" class="divide-y divide-base-200">
+            {% for mark in item.marks %}
+            <div data-mark-row data-name="{{ mark.student.first_name }} {{ mark.student.last_name }}"
+                 data-find="{{ mark.student.first_name|lower }} {{ mark.student.last_name|lower }} {{ mark.student.admission_number|lower }}"
+                 x-show="shows($el)"
+                 class="flex items-center gap-3 py-2 px-1">
+                <button type="button" class="flex-1 min-w-0 text-left" @click="pick($el.closest('[data-mark-row]'))" tabindex="-1">
+                    <div class="font-medium truncate">{{ mark.student.first_name }} {{ mark.student.last_name }}</div>
+                    <div class="text-xs text-base-content/50">{{ mark.student.admission_number }}</div>
+                </button>
+                <input type="number"
+                       class="input input-bordered w-24 h-12 px-2 text-center text-lg font-bold score-input {% if not editing_allowed %}input-disabled{% endif %}"
+                       name="points"
+                       placeholder="–"
+                       data-student="{{ mark.student.pk }}"
+                       data-assignment="{{ item.test.pk }}"
+                       data-category="{{ item.category.pk }}"
+                       data-max="{{ item.test.points_possible }}"
+                       aria-label="{{ mark.student.full_name }}: {{ item.test.name }}, out of {{ item.test.points_possible|floatformat:'-2' }}"
+                       min="0" max="{{ item.test.points_possible }}" step="0.5" inputmode="decimal" enterkeyhint="done"
+                       value="{% if mark.points is not None %}{{ mark.points|floatformat:'-2' }}{% endif %}"
+                       @focus="active = $el.closest('[data-mark-row]')"
+                       {% if editing_allowed %}
+                       hx-post="{% url 'gradebook:score_save' %}"
+                       hx-trigger="change delay:150ms, blur[this.classList.contains('not-saved')]"
+                       hx-vals='{"student_id": "{{ mark.student.pk }}", "assignment_id": "{{ item.test.pk }}"}'
+                       hx-include="this"
+                       hx-swap="none"
+                       {% else %}disabled{% endif %}>
+            </div>
+            {% endfor %}
+            <div x-show="shown().length === 0" class="py-8 text-center text-sm text-base-content/60">
+                <template x-if="q"><span>No student matches “<span x-text="q"></span>”{% if editing_allowed %}<span x-show="blanksOnly"> among blank marks. Turn off “Only blank marks” to find a student already marked.</span>{% endif %}</span></template>
+                <template x-if="!q"><span><i class="fa-solid fa-circle-check text-success"></i> Every mark for this test is entered.</span></template>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+
+<div class="mt-3 text-center text-[11px] text-base-content/40">
+    <i class="fa-solid fa-cloud-arrow-up"></i>
+    Marks save as you type · works offline
+</div>
+{% endif %}
+
+<!-- Error message for a mark (bottom of the screen, clear of the keyboard's top) -->
+<div id="mark-error-tooltip" class="fixed z-50 hidden left-4 right-4 bottom-20">
+    <div class="bg-error text-error-content text-sm rounded-xl shadow-xl px-4 py-3 flex items-start gap-3">
+        <i class="fa-solid fa-circle-exclamation mt-0.5"></i>
+        <div class="flex-1">
+            <div class="font-semibold" id="mark-error-message"></div>
+            <div class="text-error-content/80 text-xs mt-1" id="mark-error-hint"></div>
+        </div>
+    </div>
+</div>
+
+<style>
+[data-mark-test] .score-input { font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
+[data-mark-test] .score-input::-webkit-inner-spin-button,
+[data-mark-test] .score-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+[data-mark-test] .score-input:placeholder-shown:not(:disabled) { background-color: color-mix(in oklab, var(--color-warning) 8%, transparent); }
+[data-mark-test] .score-input:focus { outline: 2px solid var(--color-primary); outline-offset: 0; }
+[data-mark-test] .score-input.input-error,
+[data-mark-test] .score-input.not-saved { border-color: var(--color-error) !important; background-color: color-mix(in oklab, var(--color-error) 12%, transparent) !important; }
+[data-mark-test] .score-input.input-success { border-color: var(--color-success) !important; background-color: color-mix(in oklab, var(--color-success) 15%, transparent) !important; }
+[data-mark-test] .score-input.input-warning { border-color: var(--color-warning) !important; background-color: color-mix(in oklab, var(--color-warning) 15%, transparent) !important; }
+</style>
+
+<script src="{% static 'gradebook/js/offline-scores.js' %}"></script>
+<script src="{% static 'gradebook/js/score-entry.js' %}"></script>
+<script>
+(function initMarkTest() {
+    if (typeof window.ScoreEntry === 'undefined') { setTimeout(initMarkTest, 10); return; }
+    var timer = null;
+    function hide() {
+        var el = document.getElementById('mark-error-tooltip');
+        if (el) el.classList.add('hidden');
+    }
+    ScoreEntry.callbacks.showErrorTooltip = function(input, message, hint) {
+        var el = document.getElementById('mark-error-tooltip');
+        if (!el) return;
+        document.getElementById('mark-error-message').textContent = message;
+        var hintEl = document.getElementById('mark-error-hint');
+        hintEl.textContent = hint || '';
+        hintEl.style.display = hint ? 'block' : 'none';
+        el.classList.remove('hidden');
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(hide, 4000);
+    };
+    ScoreEntry.callbacks.hideErrorTooltip = hide;
+    ScoreEntry.callbacks.markInputError = function(input, message) { input.title = message; };
+    ScoreEntry.callbacks.clearInputError = function(input) { input.removeAttribute('title'); };
+    ScoreEntry.setupInputs(document.querySelector('[data-mark-test]'));
+})();
+</script>

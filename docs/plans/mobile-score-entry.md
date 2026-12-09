@@ -1,6 +1,30 @@
 # Plan: score entry that works on a phone
 
-Status: steps 1-2 done 2026-12-09; steps 3-5 not started.
+Status: steps 1-3 done 2026-12-09 (step 3 brought most of step 5 with it);
+step 4 not started.
+
+### Step 3 as built
+- `gradebook/includes/mark_test.html`, used by the teacher's page
+  (`core:enter_scores`) and the admin's (`gradebook:score_entry_form`).
+  Test list grouped by category with live "n/m marked"; per test a sticky
+  header (all tests, name: tap to change or delete, progress, previous/next),
+  find box focused on open, "Only blank marks" on by default, and a
+  "Name: mark · Tap to change" line for the mark just entered.
+- Find matches every word typed against first name, surname and admission
+  number. Enter goes to the mark box only when one student is left (or the
+  box is empty: the first in the list). Enter on the mark saves it and goes
+  back to the find box, cleared; a wrong mark (over the maximum) stays put.
+- Every test's rows are on the page (`sheet['by_test']` from
+  `build_score_sheet`), one shown at a time; mark boxes are ordinary
+  `.score-input`s, so saving, offline and validation are score-entry.js.
+  The last test opened is remembered per class and subject (localStorage).
+- Layout: `score_layout()` in gradebook/views/scores.py. `?view=` picks;
+  else the `score_layout` cookie (set when the teacher switches); else
+  phones (User-Agent "Mobi" or Sec-CH-UA-Mobile) get Mark a test and other
+  screens the table. A cookie rather than localStorage so the server sends
+  the right layout first time. The teacher's page has a three-button
+  switcher (Mark a test · Table · Student); the admin's page a menu item.
+
 
 ### Step 2 as built
 - `{% gradebook_term_bar compact=True %}` on the teacher's entry page and
@@ -142,7 +166,8 @@ the remembered choice or the screen width; links keep it).
 
 - One control on the entry page: Mark a test · Table · Student. Remembered
   in localStorage per device; phones default to Mark a test, wider screens
-  to Table.
+  to Table. (Done in step 3, remembered in a cookie; what's left is the
+  admin page's Student View joining the same switcher, with step 4.)
 
 ## Tests
 

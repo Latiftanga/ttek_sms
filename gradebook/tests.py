@@ -3276,3 +3276,65 @@ class ScoreEntryRoomTests(PastTermTestCase):
         body = self._entry_page(self.term)
         self.assertIn('Owusu, Esi', body)
         self.assertIn('S-2', body)
+
+
+class MarkATestTests(PastTermTestCase):
+    """Mark a test: the phone way to enter one test's marks, book by book."""
+
+    PHONE = 'Mozilla/5.0 (Linux; Android 14; Pixel 5) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36'
+    DESKTOP = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36'
+
+    def setUp(self):
+        super().setUp()
+        self.test = Assignment.objects.create(
+            class_assigned=self.b4, assessment_category=AssessmentCategory.objects.get(short_name='EX'),
+            subject=self.maths, term=self.term, name='Class test 1', points_possible=20, date=date(2025, 10, 1),
+        )
+        self._login(self.teacher_user)
+        self._pick(self.term)
+
+    def _page(self, query='', **headers):
+        url = reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk]) + query
+        response = self.client.get(url, **headers)
+        self.assertEqual(response.status_code, 200)
+        return response
+
+    def test_phones_open_in_mark_a_test_and_computers_in_the_table(self):
+        self.assertEqual(self._page(HTTP_USER_AGENT=self.PHONE).context['view_mode'], 'test')
+        self.assertEqual(self._page(HTTP_SEC_CH_UA_MOBILE='?1').context['view_mode'], 'test')
+        self.assertEqual(self._page(HTTP_USER_AGENT=self.DESKTOP).context['view_mode'], 'table')
+
+    def test_the_teachers_pick_is_remembered_and_view_wins(self):
+        self.client.cookies['score_layout'] = 'table'
+        self.assertEqual(self._page(HTTP_USER_AGENT=self.PHONE).context['view_mode'], 'table')
+        self.assertEqual(self._page('?view=test', HTTP_USER_AGENT=self.DESKTOP).context['view_mode'], 'test')
+        self.client.cookies['score_layout'] = 'student'  # not remembered: only for one student at a time
+        self.assertEqual(self._page(HTTP_USER_AGENT=self.DESKTOP).context['view_mode'], 'table')
+
+    def test_one_mark_box_per_student_per_test_saving_as_the_table_does(self):
+        response = self._page('?view=test')
+        body = response.content.decode()
+        self.assertIn('data-mark-test', body)
+        self.assertIn('Find a student', body)
+        boxes = body.count('class="input input-bordered w-24 h-12 px-2 text-center text-lg font-bold score-input')
+        self.assertEqual(boxes, len(response.context['sheet']['rows']) * len(response.context['assignments']))
+        self.assertIn(f'data-assignment="{self.test.pk}"', body)
+        self.assertIn(reverse('gradebook:score_save'), body)
+        # Rows can be found by any name or the admission number
+        self.assertIn('data-find="esi owusu s-2"', body)
+
+    def test_by_test_lists_every_student_with_their_mark(self):
+        Score.objects.create(student=self.esi, assignment=self.test, points=15)
+        sheet = self._page('?view=test').context['sheet']
+        (item,) = [t for t in sheet['by_test'] if t['test'] == self.test]
+        self.assertEqual(item['marked'], 1)
+        self.assertEqual({m['student'].first_name: m['points'] for m in item['marks']}, {'Esi': Decimal('15')})
+
+    def test_view_only_term_has_no_find_box_or_saving(self):
+        body = self._page('?view=test').content.decode()
+        self.assertIn('Find a student', body)
+        self.term.grades_locked = True
+        self.term.save()
+        body = self._page('?view=test').content.decode()
+        self.assertNotIn('Find a student', body)
+        self.assertNotIn(reverse('gradebook:score_save'), body)

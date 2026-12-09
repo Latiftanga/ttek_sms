@@ -332,6 +332,13 @@ window.ScoreEntry = (function() {
 
         function neighbour(input, step) {
             if (input.closest('tr[data-sheet-row]')) return inColumn(input, step);
+            var section = input.closest('[data-test-section]');
+            if (section) {
+                // Mark a test: the students on show for this test
+                var rows = Array.prototype.slice.call(section.querySelectorAll(inputSelector))
+                    .filter(function(el) { return el.offsetParent !== null; });
+                return rows[rows.indexOf(input) + step] || null;
+            }
             var all = enabled();
             return all[all.indexOf(input) + step] || null;
         }
@@ -346,6 +353,8 @@ window.ScoreEntry = (function() {
 
         // Phone keypads label the key "Next", or "Done" on the last mark
         enabled().forEach(function(input) {
+            // Mark a test goes back to finding the next student: always Done
+            if (input.closest('[data-test-section]')) return;
             input.setAttribute('enterkeyhint', neighbour(input, 1) ? 'next' : 'done');
         });
 
@@ -367,7 +376,15 @@ window.ScoreEntry = (function() {
             if (!e.target.matches(inputSelector)) return;
             var input = e.target;
 
-            if (e.key === 'Enter') {
+            if (e.key === 'Enter' && input.closest('[data-test-section]')) {
+                // Mark a test: save, then back to the find box for the next
+                // book (unless the mark is wrong: stay to fix it)
+                e.preventDefault();
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+                if (validateScore(input.value.trim(), parseFloat(input.dataset.max)).valid) {
+                    input.dispatchEvent(new CustomEvent('mark-entered', { bubbles: true, detail: { input: input } }));
+                }
+            } else if (e.key === 'Enter') {
                 e.preventDefault();
                 input.dispatchEvent(new Event('change', { bubbles: true }));
                 var next = neighbour(input, 1);

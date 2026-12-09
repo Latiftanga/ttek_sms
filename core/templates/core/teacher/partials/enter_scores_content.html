@@ -1,8 +1,6 @@
 {% load core_tags static gradebook_terms %}
 
-<div id="enter-scores-page"
-     x-data="{ init() { localStorage.setItem('teacherScoreViewMode', '{% if view_mode == 'student' %}student{% else %}table{% endif %}'); } }"
-     x-init="init()">
+<div id="enter-scores-page">
 {% gradebook_term_bar compact=True %}
 
 <!-- Page Header -->
@@ -17,7 +15,7 @@
         <i class="fa-solid fa-arrow-left text-white text-sm sm:text-base"></i>
     </a>
     <div class="flex-1 min-w-0">
-        <h1 class="text-base sm:text-xl font-bold truncate">{{ subject.name }}</h1>
+        <h1 class="text-base sm:text-xl font-bold leading-tight">{{ subject.name }}</h1>
         <p class="text-[10px] sm:text-xs text-base-content/60">{{ class_obj.name }}</p>
     </div>
     <div class="flex flex-wrap items-center gap-2 shrink-0">
@@ -27,21 +25,20 @@
             <span class="hidden sm:inline">{% if grades_locked %}Locked{% else %}View only{% endif %}</span>
         </span>
         {% endif %}
-        <!-- View Toggle - DaisyUI swap -->
-        <label class="btn btn-ghost btn-sm btn-square swap swap-rotate min-h-[44px] min-w-[44px] touch-action-manipulation"
-               title="{% if view_mode == 'student' %}Switch to Table View{% else %}Switch to Student View{% endif %}">
-            <input type="checkbox" {% if view_mode == 'student' %}checked{% endif %}
-                   hx-get="{% url 'core:enter_scores' class_obj.pk subject.pk %}{% if view_mode == 'student' %}{% else %}?view=student{% endif %}"
-                   hx-target="#main-content"
-                   hx-push-url="true"
-                   hx-swap="innerHTML"
-                   hx-trigger="change"
-                   onchange="localStorage.setItem('teacherScoreViewMode', this.checked ? 'student' : 'table')" />
-            <!-- swap-off: Table icon -->
-            <i class="swap-off fa-solid fa-table-cells {% if view_mode != 'student' %}text-primary{% endif %}"></i>
-            <!-- swap-on: Student icon -->
-            <i class="swap-on fa-solid fa-id-card {% if view_mode == 'student' %}text-primary{% endif %}"></i>
-        </label>
+        <!-- How to show the marks: one test (phones), the table, or one student.
+             The pick is remembered on this device (score_layout cookie). -->
+        <div class="join" role="group" aria-label="Show marks as">
+            {% for value, icon, label in score_layouts %}
+            <a href="{% url 'core:enter_scores' class_obj.pk subject.pk %}?view={{ value }}"
+               hx-get="{% url 'core:enter_scores' class_obj.pk subject.pk %}?view={{ value }}"
+               hx-target="#main-content" hx-push-url="true" hx-swap="innerHTML"
+               {% if value != 'student' %}onclick="document.cookie = 'score_layout={{ value }}; path=/; max-age=31536000; samesite=lax'"{% endif %}
+               class="join-item btn btn-sm min-h-[40px] {% if view_mode == value %}btn-primary{% else %}btn-ghost{% endif %}"
+               title="{{ label }}" aria-label="{{ label }}"{% if view_mode == value %} aria-current="true"{% endif %}>
+                <i class="fa-solid {{ icon }}"></i>
+            </a>
+            {% endfor %}
+        </div>
         <div class="dropdown page-actions dropdown-end">
             <button type="button" tabindex="0" class="btn btn-ghost btn-sm min-h-[44px] min-w-[44px] touch-action-manipulation" title="More options">
                 <i class="fa-solid fa-ellipsis-vertical"></i>
@@ -90,7 +87,7 @@
 
 <!-- Refreshable content area -->
 <div id="score-entry-container"
-     hx-get="{% url 'core:enter_scores' class_obj.pk subject.pk %}"
+     hx-get="{% url 'core:enter_scores' class_obj.pk subject.pk %}?view={{ view_mode }}"
      hx-trigger="assignmentsChanged from:body"
      hx-select="#score-entry-container"
      hx-swap="outerHTML">
@@ -248,6 +245,14 @@
             <i class="fa-solid fa-cloud-arrow-up"></i>
             Scores save automatically
         </div>
+    </div>
+</div>
+
+{% elif view_mode == 'test' %}
+<!-- MARK A TEST: find the student, enter the mark (the phone default) -->
+<div class="card bg-base-100 shadow-sm border border-base-200" x-data="{ adding: false, editing: null }">
+    <div class="card-body p-2 sm:p-3">
+        {% include "gradebook/includes/mark_test.html" %}
     </div>
 </div>
 

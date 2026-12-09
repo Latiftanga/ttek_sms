@@ -3341,7 +3341,7 @@ def enter_scores(request, class_id, subject_id):
     from gradebook.models import Assignment, Score, AssessmentCategory
     from collections import defaultdict
 
-    from gradebook.views.scores import add_assessment_context
+    from gradebook.views.scores import add_assessment_context, score_layout
     from gradebook.sheet import build_score_sheet
     from gradebook.term_scope import term_scope
 
@@ -3401,8 +3401,8 @@ def enter_scores(request, class_id, subject_id):
     # Get categories
     categories = AssessmentCategory.objects.filter(is_active=True).order_by('order')
 
-    # Check for view mode (table or student)
-    view_mode = request.GET.get('view', 'table')
+    # Mark a test (phones), the whole table, or one student
+    view_mode = score_layout(request)
     current_student = None
     current_student_index = 0
     prev_student = None
@@ -3465,6 +3465,11 @@ def enter_scores(request, class_id, subject_id):
         'editing_allowed': not change_refusal,
         # Student view context
         'view_mode': view_mode,
+        'score_layouts': [
+            ('test', 'fa-pen-to-square', 'Mark a test: find each student, enter the mark'),
+            ('table', 'fa-table-cells', 'Table: every test and result'),
+            ('student', 'fa-id-card', "Student: one student's marks"),
+        ],
         'current_student': current_student,
         'current_student_index': current_student_index,
         'prev_student': prev_student,

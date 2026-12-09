@@ -136,8 +136,26 @@ def build_score_sheet(subject, assignments, students, student_url=None):
     tabbed = columns > TABS_ABOVE_COLUMNS
     first_gap = next((g for g in groups if g['missing']), None)
 
+    # The same marks one test at a time, for marking a test on a phone:
+    # per test, every student and their mark (gradebook/includes/mark_test.html)
+    by_test = []
+    for index, group in enumerate(groups):
+        for i, test in enumerate(group['tests']):
+            marks = [
+                {'student': r['student'], 'points': r['groups'][index]['cells'][i]['points']}
+                for r in rows
+            ]
+            by_test.append({
+                'test': test,
+                'category': group['category'],
+                'retired': group['retired'],
+                'marks': marks,
+                'marked': sum(1 for m in marks if m['points'] is not None),
+            })
+
     return {
         'groups': groups,
+        'by_test': by_test,
         'tabbed': tabbed,
         # The tab to open when the teacher has none remembered
         'start_view': 'all' if not tabbed else (str(first_gap['category'].pk) if first_gap else 'overview'),

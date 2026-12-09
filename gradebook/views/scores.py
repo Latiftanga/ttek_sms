@@ -192,6 +192,28 @@ def score_entry(request):
     )
 
 
+SCORE_LAYOUTS = ('test', 'table', 'student')
+
+
+def score_layout(request):
+    """
+    How the score entry page shows marks: 'test' (one test at a time, find
+    the student, enter the mark: the phone default), 'table' (the whole
+    sheet: the default on bigger screens) or 'student' (one student's
+    marks). ?view= picks; otherwise the teacher's last pick on this device
+    (the score_layout cookie, set by the page's switcher), else by device.
+    """
+    chosen = request.GET.get('view')
+    if chosen in SCORE_LAYOUTS:
+        return chosen
+    saved = request.COOKIES.get('score_layout')
+    if saved in ('test', 'table'):
+        return saved
+    phone = (request.headers.get('Sec-CH-UA-Mobile') == '?1'
+             or 'Mobi' in request.headers.get('User-Agent', ''))
+    return 'test' if phone else 'table'
+
+
 def _render_student_score_view(request, context, student):
     """
     Shared rendering for the per-student card layout ("Student View").
@@ -265,6 +287,8 @@ def score_entry_form(request, class_id, subject_id):
         return _render_student_score_view(request, context, students[0])
 
     class_obj, subject = context['class_obj'], context['subject']
+    # Mark a test (phones) or the table; one student is score_entry_student
+    context['view_mode'] = 'table' if score_layout(request) == 'student' else score_layout(request)
     context['sheet'] = build_score_sheet(
         subject, assignments, students,
         student_url=lambda s: reverse('gradebook:score_entry_student', args=[class_obj.pk, subject.pk, s.pk]),
