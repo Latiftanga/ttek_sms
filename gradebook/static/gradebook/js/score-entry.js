@@ -302,7 +302,67 @@ window.ScoreEntry = (function() {
             callbacks.hideErrorTooltip();
         });
 
-        // Keyboard: Enter saves + moves next, Escape hides tooltip
+        // --- Moving between marks ---
+        // Score sheet: Enter / down go to the next student, same test (teachers
+        // mark one test for the whole class at a time); up to the one before;
+        // left / right to the neighbouring test. One-student view: the marks in
+        // page order.
+        function enabled() {
+            return Array.prototype.slice.call(container.querySelectorAll(inputSelector));
+        }
+
+        function inColumn(input, step) {
+            var row = input.closest('tr[data-sheet-row]');
+            var other = step > 0 ? row.nextElementSibling : row.previousElementSibling;
+            while (other) {
+                var found = other.querySelector('.score-input[data-assignment="' + input.dataset.assignment + '"]:not([disabled])');
+                if (found) return found;
+                other = step > 0 ? other.nextElementSibling : other.previousElementSibling;
+            }
+            return null;
+        }
+
+        function inRow(input, step) {
+            // Only marks on show (a big sheet shows one category at a time)
+            var row = input.closest('tr[data-sheet-row]');
+            var marks = Array.prototype.slice.call(row.querySelectorAll(inputSelector))
+                .filter(function(el) { return el.offsetParent !== null; });
+            return marks[marks.indexOf(input) + step] || null;
+        }
+
+        function neighbour(input, step) {
+            if (input.closest('tr[data-sheet-row]')) return inColumn(input, step);
+            var all = enabled();
+            return all[all.indexOf(input) + step] || null;
+        }
+
+        function moveTo(target) {
+            if (!target) return;
+            target.focus();
+            target.select();
+            // Keep it clear of the on-screen keyboard
+            target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+        }
+
+        // Phone keypads label the key "Next", or "Done" on the last mark
+        enabled().forEach(function(input) {
+            input.setAttribute('enterkeyhint', neighbour(input, 1) ? 'next' : 'done');
+        });
+
+        // A freshly reached mark is all selected, so left / right may leave
+        // it; once the teacher types, they move the cursor instead.
+        container.addEventListener('focusin', function(e) {
+            if (e.target.matches(inputSelector)) e.target.dataset.fresh = '1';
+        });
+        container.addEventListener('input', function(e) {
+            if (e.target.matches(inputSelector)) delete e.target.dataset.fresh;
+        });
+
+        // Scrolling the page over a mark being typed must not change it
+        container.addEventListener('wheel', function(e) {
+            if (e.target.matches(inputSelector) && document.activeElement === e.target) e.target.blur();
+        }, { passive: true });
+
         container.addEventListener('keydown', function(e) {
             if (!e.target.matches(inputSelector)) return;
             var input = e.target;
@@ -310,29 +370,25 @@ window.ScoreEntry = (function() {
             if (e.key === 'Enter') {
                 e.preventDefault();
                 input.dispatchEvent(new Event('change', { bubbles: true }));
-                var nextInput = null;
-                var row = input.closest('tr[data-sheet-row]');
-                if (row) {
-                    // Score sheet: down to the next student, same test
-                    // (teachers mark one test for the whole class at a time).
-                    var below = row.nextElementSibling;
-                    while (below && !nextInput) {
-                        nextInput = below.querySelector('.score-input[data-assignment="' + input.dataset.assignment + '"]:not([disabled])');
-                        below = below.nextElementSibling;
-                    }
+                var next = neighbour(input, 1);
+                if (next) {
+                    setTimeout(function() { moveTo(next); }, 100);
                 } else {
-                    var arr = Array.prototype.slice.call(container.querySelectorAll(inputSelector));
-                    nextInput = arr[arr.indexOf(input) + 1];
+                    input.blur();  // the last one: close the keyboard
                 }
-                if (nextInput) {
-                    setTimeout(function() {
-                        nextInput.focus();
-                        nextInput.select();
-                    }, 100);
+            } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                // Number boxes would otherwise add or take 1 from the mark
+                e.preventDefault();
+                moveTo(neighbour(input, e.key === 'ArrowDown' ? 1 : -1));
+            } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft')
+                       && (input.dataset.fresh || input.value === '')
+                       && input.closest('tr[data-sheet-row]')) {
+                var side = inRow(input, e.key === 'ArrowRight' ? 1 : -1);
+                if (side) {
+                    e.preventDefault();
+                    moveTo(side);
                 }
-            }
-
-            if (e.key === 'Escape') {
+            } else if (e.key === 'Escape') {
                 callbacks.hideErrorTooltip();
             }
         });

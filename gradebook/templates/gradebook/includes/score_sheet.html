@@ -207,7 +207,7 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
                     {% for cell in g.cells %}
                     <td data-col="{{ g.category.pk }}" data-test-col class="text-center p-0.5 sm:p-1 {% if forloop.first %}border-l-2 border-base-300{% endif %}">
                         <input type="number"
-                               class="input input-bordered w-14 h-10 sm:w-16 md:h-8 text-center text-sm font-medium score-input {% if not editing_allowed %}input-disabled{% endif %}"
+                               class="input input-bordered w-20 h-10 md:h-8 px-1 text-center text-sm font-medium score-input {% if not editing_allowed %}input-disabled{% endif %}"
                                name="points"
                                placeholder="–"
                                data-student="{{ row.student.pk }}"
