@@ -59,3 +59,18 @@
     display: none !important;
   }
 }
+
+/* Tailwind v4 dropped the hand cursor from buttons (they show the arrow,
+   as browsers do by default). Only DaisyUI's .btn set it again, so plain
+   buttons (a list of assessments, a student's name) didn't look
+   clickable. Tailwind's documented way back. Kept in the base layer, so a
+   utility like cursor-not-allowed still wins. The same rule is appended
+   to theme/static/css/dist/styles.css until the next full rebuild. */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled),
+  select:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+}
