@@ -22,13 +22,16 @@
     </a>
     <div class="flex-1 min-w-0">
         <h1 class="text-lg font-bold leading-tight">My Attendance</h1>
+        {% if takes_registers %}
         <p class="text-xs text-base-content/50">
             {% if is_today %}Today, {% endif %}{{ selected_date|date:"l, j M Y" }}
         </p>
+        {% endif %}
     </div>
     <!-- Date picker for backdating - a dropdown of valid school days,
          matching every other attendance date picker in the app, rather
          than a native calendar widget. -->
+    {% if takes_registers %}
     <div class="dropdown dropdown-end shrink-0">
         <button type="button" tabindex="0" class="btn btn-xs btn-outline gap-1 whitespace-nowrap">
             {{ selected_date|date:"D, d M" }}
@@ -47,15 +50,21 @@
             {% endfor %}
         </ul>
     </div>
+    {% endif %}
 </div>
 
-{% if not is_today %}
+{# Only when that day has a register to take: a teacher with none was told #}
+{# they "can mark missed attendance" #}
+{% if not is_today and today_items %}
 <div class="alert alert-warning alert-sm py-2 mb-4 flex items-center gap-2 text-sm">
     <i class="fa-solid fa-clock-rotate-left shrink-0"></i>
     <span>Viewing <strong>{{ selected_date|date:"l, j M Y" }}</strong> — you can mark missed attendance for this day.</span>
 </div>
 {% endif %}
 
+{# A teacher who takes no register sees only why (the menu doesn't link #}
+{# here for them; this is for an old link): no tabs, summary or history #}
+{% if takes_registers %}
 <!-- Tab Navigation -->
 <div class="tabs tabs-box flex-nowrap p-1 mb-6" role="tablist">
     <button class="tab flex-1 gap-2"
@@ -80,9 +89,10 @@
         <span>History</span>
     </button>
 </div>
+{% endif %}
 
 <!-- TODAY TAB -->
-<div x-show="activeTab === 'today'" x-cloak>
+<div {% if takes_registers %}x-show="activeTab === 'today'" x-cloak{% endif %}>
     <!-- Today's Summary Stats: the registers this teacher takes (a
          class's daily register is its class teacher's), not every class
          they teach - "11 Classes" over "No classes" read as a fault. -->
@@ -303,14 +313,17 @@
         </div>
     </div>
     {% else %}
-    <!-- No classes at all -->
+    <!-- Nothing to take: on this day, or at all -->
     <div class="card bg-base-100 shadow-sm border border-base-200">
         <div class="card-body">
             <div class="text-center py-8">
                 <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-base-200 flex items-center justify-center">
                     <i class="fa-solid fa-chalkboard text-base-content/30 text-2xl"></i>
                 </div>
-                {% if class_summary %}
+                {% if takes_registers %}
+                <h3 class="font-semibold text-base-content/70">Nothing to take on this day</h3>
+                <p class="text-sm text-base-content/50 max-w-sm mx-auto">You have no lessons that need a register on {{ selected_date|date:"l" }}s. Pick another day above.</p>
+                {% elif class_summary %}
                 <h3 class="font-semibold text-base-content/70">No register for you to take</h3>
                 <p class="text-sm text-base-content/50 max-w-sm mx-auto">Each class's daily register is taken by its class teacher, and you aren't class teacher of a class. If you should be, ask the school office.</p>
                 {% else %}
@@ -322,7 +335,8 @@
     </div>
     {% endif %}
 
-    <!-- Quick Tips (collapsed by default) -->
+    {# Quick tips (collapsed by default): how to take a register, so only for a teacher who takes one #}
+    {% if takes_registers %}
     <div class="collapse collapse-arrow bg-base-200/50 mt-4 rounded-lg">
         <input type="checkbox" />
         <div class="collapse-title text-sm font-medium py-3">
@@ -357,8 +371,10 @@
             </ul>
         </div>
     </div>
+    {% endif %}
 </div>
 
+{% if takes_registers %}
 <!-- STATS TAB -->
 <div x-show="activeTab === 'stats'" x-cloak>
     <!-- Overall Stats Cards -->
@@ -575,5 +591,7 @@
         </div>
     </div>
 </div>
+
+{% endif %}{# takes_registers: Summary and History #}
 
 </div><!-- End Alpine.js x-data wrapper -->

@@ -49,6 +49,17 @@ offline & sync guidelines); MDN: `beforeunload` is unreliable on mobile.
   tabs in words on phones (date / Summary / History); "Class teacher" not
   "Homeroom"/"HR"; "Not done" not "Pending"; "registers" not "sessions";
   "19 present" not "19P"; "–" rather than a red 0% before anything is taken.
+- A teacher who takes no register on any day (not a class teacher of an
+  active class, no lesson in a per-lesson class:
+  `academics.utils.teacher_takes_registers`) has no Attendance menu link
+  (`user_requires: 'takes_registers'`). By an old link, My Attendance only
+  says why: no tabs, summary, history, date menu, catch-up note or tips.
+  Their Summary only repeated their class teachers' registers, which the
+  admin's attendance pages show anyway.
+- For one who does, the catch-up note shows only when that day has a
+  register; a lesson teacher with no lesson that day reads "Nothing to take
+  on this day", not "you aren't class teacher".
+- My Classes: "Class teacher" rather than "Homeroom" there too.
 - Admin attendance list: "0 of 23 days taken" (it read as students next to
   "20 students").
 - "Everyone present" no longer stretches across a laptop screen (its

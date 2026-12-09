@@ -1399,6 +1399,54 @@ class AttendanceInPlainWordsTests(AcademicsTestCase):
         self.assertContains(response, 'taken by its class teacher')
         self.assertNotContains(response, 'No Classes Assigned')
         self.assertNotContains(response, 'to take</div>')  # no tiles counting nothing
+        # Nothing to catch up on and no day to pick, on any day
+        past = reverse('core:my_attendance') + f'?date={(self.weekday - timedelta(days=7)).isoformat()}'
+        for page in (response, self.client.get(past)):
+            self.assertNotContains(page, 'mark missed attendance')
+            self.assertNotContains(page, 'dropdown dropdown-end shrink-0')
+            self.assertNotContains(page, 'Quick Tips')
+
+    def _menu_has_attendance(self):
+        from core.templatetags.core_tags import check_nav_requirements, NAVIGATION_CONFIG
+        item = next(i for i in NAVIGATION_CONFIG if i.get('url_name') == 'core:my_attendance')
+        return check_nav_requirements(item, None, self.teacher.user)
+
+    def test_attendance_menu_link_only_for_a_teacher_who_takes_a_register(self):
+        from academics.models import Period, TimetableEntry
+        self.create_class_subject(self.klass, self.create_subject('English', 'ENG'))
+        self._log_in_as_teacher()
+        self.assertFalse(self._menu_has_attendance())  # teaches B1, takes no register
+        page = self.client.get(reverse('core:my_attendance'))
+        self.assertNotContains(page, 'role="tablist"')  # by an old link: only why
+        self.assertNotContains(page, 'By class')
+
+        lessons = self.create_class('basic', 2)
+        lessons.attendance_type = Class.AttendanceType.PER_LESSON
+        lessons.save(update_fields=['attendance_type'])
+        period = Period.objects.create(name='P1', start_time='08:00', end_time='08:40')
+        cs = self.create_class_subject(lessons, self.create_subject('Maths', 'MTH'))
+        # On a different weekday from the one looked at
+        other_day = (self.weekday.isoweekday() % 5) + 1
+        TimetableEntry.objects.create(class_subject=cs, period=period, weekday=other_day)
+        self.assertTrue(self._menu_has_attendance())  # a lesson needing a register
+        page = self.client.get(reverse('core:my_attendance') + f'?date={self.weekday.isoformat()}')
+        self.assertContains(page, 'role="tablist"')
+        self.assertContains(page, 'Nothing to take on this day')
+        self.assertNotContains(page, "aren't class teacher")
+
+        TimetableEntry.objects.all().delete()
+        self.klass.class_teacher = self.teacher
+        self.klass.save(update_fields=['class_teacher'])
+        self.assertTrue(self._menu_has_attendance())  # class teacher
+
+    def test_class_teacher_looking_at_a_past_day_can_catch_up(self):
+        self.klass.class_teacher = self.teacher
+        self.klass.save(update_fields=['class_teacher'])
+        self._log_in_as_teacher()
+        past = (self.weekday - timedelta(days=7)).isoformat()
+        response = self.client.get(reverse('core:my_attendance') + f'?date={past}')
+        self.assertContains(response, 'mark missed attendance')
+        self.assertContains(response, 'dropdown dropdown-end shrink-0')
 
     def test_class_teacher_sees_their_register(self):
         self.klass.class_teacher = self.teacher

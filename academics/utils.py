@@ -442,6 +442,26 @@ def resolve_reload_target(request):
 ATTENDANCE_SAVED_HEADER = 'X-Attendance-Saved'
 
 
+def teacher_takes_registers(teacher):
+    """
+    Does this teacher take any attendance register, on any day? A class's
+    register is its class teacher's (daily, or the form class of a
+    per-lesson class); a per-lesson class's lessons are their teachers'.
+    A teacher who takes none isn't shown the Attendance menu link, and
+    My Attendance only tells them why.
+    """
+    from .models import Class, TimetableEntry
+    if teacher is None:
+        return False
+    if Class.objects.filter(class_teacher=teacher, is_active=True).exists():
+        return True
+    return TimetableEntry.objects.filter(
+        class_subject__teacher=teacher,
+        class_subject__class_assigned__attendance_type=Class.AttendanceType.PER_LESSON,
+        class_subject__class_assigned__is_active=True,
+    ).exists()
+
+
 def register_summary(statuses):
     """
     A saved register in words for the "saved" message: "19 present,

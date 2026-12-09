@@ -3021,8 +3021,14 @@ def my_attendance(request):
         valid_school_days_for_picker(current_term, today), selected_date
     )
 
+    # A teacher who takes no register on any day has no day to pick and
+    # nothing to catch up on: the page only says why
+    from academics.utils import teacher_takes_registers
+    takes_registers = teacher_takes_registers(teacher)
+
     context = {
         'teacher': teacher,
+        'takes_registers': takes_registers,
         'today_items': today_items,
         'pickable_dates': pickable_dates,
         'classes': classes,

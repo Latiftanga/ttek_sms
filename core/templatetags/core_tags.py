@@ -171,6 +171,7 @@ NAVIGATION_CONFIG = [
         'icon': 'fa-solid fa-clipboard-user',
         'url_name': 'core:my_attendance',
         'roles': ['teacher'],
+        'user_requires': 'takes_registers',
     },
     {
         'label': 'Grading',
@@ -285,6 +286,11 @@ def check_nav_requirements(item, tenant, user=None):
     # Check user requirements
     user_requires = item.get('user_requires')
     if user_requires and user and user.is_authenticated:
+        if user_requires == 'takes_registers':
+            # Only a teacher with a register to take (class teacher, or a
+            # per-lesson class's lesson): for the rest the page is empty
+            from academics.utils import teacher_takes_registers
+            return teacher_takes_registers(getattr(user, 'teacher_profile', None))
         if user_requires == 'is_housemaster':
             # Check if teacher is assigned as housemaster
             if not getattr(user, 'is_teacher', False):

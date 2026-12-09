@@ -24,7 +24,7 @@
     </div>
     <div class="bg-secondary/10 rounded-lg p-2 text-center">
         <div class="text-lg font-bold text-secondary">{{ homeroom_count }}</div>
-        <div class="text-[10px] text-base-content/60">Homeroom</div>
+        <div class="text-[10px] text-base-content/60">Class teacher</div>
     </div>
     <div class="bg-success/10 rounded-lg p-2 text-center">
         <div class="text-lg font-bold text-success">{{ total_students }}</div>
@@ -67,12 +67,12 @@
 
 {% else %}
 
-<!-- Homeroom Classes -->
+<!-- Classes this teacher is class teacher of -->
 {% if homeroom_classes %}
 <div class="mb-4">
     <h2 class="text-sm font-bold text-secondary mb-2 flex items-center gap-2">
         <i class="fa-solid fa-house-user"></i>
-        Homeroom Classes
+        Class teacher of
     </h2>
     <div class="space-y-2">
         {% for item in homeroom_classes %}
@@ -88,11 +88,9 @@
                     <div class="flex-1 min-w-0">
                         <div class="flex items-center gap-2">
                             <h3 class="font-bold truncate">{{ item.class.name }}</h3>
-                            <!-- "Homeroom" everywhere, not "Form Teacher" here vs
-                                 "Homeroom Classes" in the section header above -
-                                 two names for the same thing was an unnecessary
-                                 bit of jargon to reconcile. -->
-                            <span class="badge badge-secondary badge-xs">Homeroom</span>
+                            <!-- "Class teacher" everywhere (Ghanaian schools' word),
+                                 not "Homeroom" / "Form Teacher" in different places. -->
+                            <span class="badge badge-secondary badge-xs">Class teacher</span>
                         </div>
                         <p class="text-xs text-base-content/60 mt-0.5">
                             <i class="fa-solid fa-users mr-1"></i>{{ item.student_count }} students
@@ -235,8 +233,8 @@
     <div class="collapse-content text-sm">
         <ul class="space-y-2 text-base-content/70">
             <li class="flex items-start gap-2">
-                <span class="badge badge-secondary badge-xs mt-1">Homeroom</span>
-                <span>Homeroom classes - you are the form teacher and can manage students</span>
+                <span class="badge badge-secondary badge-xs mt-1">Class teacher</span>
+                <span>You are this class's class teacher: you take its daily register and can manage its students</span>
             </li>
             <li class="flex items-start gap-2">
                 <span class="badge badge-primary badge-xs mt-1">Subject</span>
