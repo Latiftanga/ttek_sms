@@ -1,0 +1,21 @@
+{% comment %}
+The score entry page's two tabs, on the teacher's page and the admin's:
+Enter marks (one test at a time: find each student, type the mark) and
+All marks (the table: every test, result and total). One student's card
+belongs to All marks. The choice is remembered on this device (the
+score_layout cookie, read by score_layout() in gradebook/views/scores.py).
+
+Needs: tabs_url (the page, without ?view=), tabs_target, tabs_swap,
+view_mode.
+{% endcomment %}
+<div role="tablist" aria-label="Marks" class="tabs tabs-box flex-nowrap mb-3 w-full sm:w-auto sm:inline-flex">
+    {% for value, label, icon in score_tabs %}
+    <a role="tab" href="{{ tabs_url }}?view={{ value }}"
+       hx-get="{{ tabs_url }}?view={{ value }}" hx-target="{{ tabs_target }}" hx-swap="{{ tabs_swap }}" hx-select="unset" hx-push-url="true"
+       onclick="document.cookie = 'score_layout={{ value }}; path=/; max-age=31536000; samesite=lax'"
+       class="tab flex-1 sm:flex-none gap-2 min-h-[44px] font-medium {% if view_mode == value or view_mode == 'student' and value == 'table' %}tab-active{% endif %}"
+       {% if view_mode == value or view_mode == 'student' and value == 'table' %}aria-selected="true"{% else %}aria-selected="false"{% endif %}>
+        <i class="fa-solid {{ icon }}"></i> {{ label }}
+    </a>
+    {% endfor %}
+</div>

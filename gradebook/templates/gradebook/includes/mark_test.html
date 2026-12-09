@@ -1,4 +1,4 @@
-{% load core_tags static %}
+{% load core_tags %}
 {% comment %}
 Mark a test: the phone way to enter marks. Teachers mark one test for the
 whole class, then enter it one exercise book at a time, and the books come
@@ -101,10 +101,10 @@ scope with `adding` and `editing`.
     <!-- The tests, to pick one -->
     <div x-show="!test">
         <div class="flex items-center justify-between gap-2 px-1 pb-2">
-            <span class="text-sm font-semibold">Pick a test to enter its marks</span>
+            <span class="text-sm font-semibold">Pick an assessment</span>
             {% if editing_allowed %}
             <button type="button" class="btn btn-sm btn-primary btn-outline" @click="adding = true; editing = null">
-                <i class="fa-solid fa-plus"></i> Add a test
+                <i class="fa-solid fa-plus"></i> Add an assessment
             </button>
             {% endif %}
         </div>
@@ -130,7 +130,7 @@ scope with `adding` and `editing`.
         {% empty %}
         <div class="text-center py-8 text-base-content/50">
             <i class="fa-solid fa-clipboard text-3xl mb-2"></i>
-            <p class="text-sm">No tests yet this term.{% if editing_allowed %} Add one to start entering marks.{% endif %}</p>
+            <p class="text-sm">No assessments yet this term.{% if editing_allowed %} Add one to start entering marks.{% endif %}</p>
         </div>
         {% endfor %}
     </div>
@@ -140,7 +140,7 @@ scope with `adding` and `editing`.
         <div class="sticky top-0 z-20 bg-base-100 -mx-2 sm:-mx-3 px-2 sm:px-3 pt-1 pb-2 border-b border-base-200">
             {% for item in sheet.by_test %}
             <div x-show="test === '{{ item.test.pk }}'" class="flex items-center gap-1">
-                <button type="button" class="btn btn-ghost btn-sm btn-square min-h-[44px] min-w-[44px]" title="All tests" aria-label="All tests" @click="test = null">
+                <button type="button" class="btn btn-ghost btn-sm btn-square min-h-[44px] min-w-[44px]" title="All assessments" aria-label="All assessments" @click="test = null">
                     <i class="fa-solid fa-list"></i>
                 </button>
                 <div class="flex-1 min-w-0">
@@ -154,9 +154,9 @@ scope with `adding` and `editing`.
                 </div>
                 <span class="text-xs font-semibold tabular-nums shrink-0"
                       x-text="progress('{{ item.test.pk }}').done + '/' + progress('{{ item.test.pk }}').total">{{ item.marked }}/{{ item.marks|length }}</span>
-                <button type="button" class="btn btn-ghost btn-sm btn-square min-h-[44px] min-w-[44px]" title="Previous test" aria-label="Previous test" @click="step(-1)"
+                <button type="button" class="btn btn-ghost btn-sm btn-square min-h-[44px] min-w-[44px]" title="Previous assessment" aria-label="Previous assessment" @click="step(-1)"
                         {% if forloop.first %}disabled{% endif %}><i class="fa-solid fa-chevron-left"></i></button>
-                <button type="button" class="btn btn-ghost btn-sm btn-square min-h-[44px] min-w-[44px]" title="Next test" aria-label="Next test" @click="step(1)"
+                <button type="button" class="btn btn-ghost btn-sm btn-square min-h-[44px] min-w-[44px]" title="Next assessment" aria-label="Next assessment" @click="step(1)"
                         {% if forloop.last %}disabled{% endif %}><i class="fa-solid fa-chevron-right"></i></button>
             </div>
             {% endfor %}
@@ -200,7 +200,7 @@ scope with `adding` and `editing`.
                     <div class="text-xs text-base-content/50">{{ mark.student.admission_number }}</div>
                 </button>
                 <input type="number"
-                       class="input input-bordered w-24 h-12 px-2 text-center text-lg font-bold score-input {% if not editing_allowed %}input-disabled{% endif %}"
+                       class="input input-bordered w-24 h-12 px-2 text-center text-lg font-bold score-input mark-box {% if not editing_allowed %}input-disabled{% endif %}"
                        name="points"
                        placeholder="–"
                        data-student="{{ mark.student.pk }}"
@@ -222,7 +222,7 @@ scope with `adding` and `editing`.
             {% endfor %}
             <div x-show="shown().length === 0" class="py-8 text-center text-sm text-base-content/60">
                 <template x-if="q"><span>No student matches “<span x-text="q"></span>”{% if editing_allowed %}<span x-show="blanksOnly"> among blank marks. Turn off “Only blank marks” to find a student already marked.</span>{% endif %}</span></template>
-                <template x-if="!q"><span><i class="fa-solid fa-circle-check text-success"></i> Every mark for this test is entered.</span></template>
+                <template x-if="!q"><span><i class="fa-solid fa-circle-check text-success"></i> Every mark for this assessment is entered.</span></template>
             </div>
         </div>
         {% endfor %}
@@ -231,57 +231,8 @@ scope with `adding` and `editing`.
 
 <div class="mt-3 text-center text-[11px] text-base-content/40">
     <i class="fa-solid fa-cloud-arrow-up"></i>
-    Marks save as you type · works offline
+    Marks save as you type, even offline
 </div>
 {% endif %}
 
-<!-- Error message for a mark (bottom of the screen, clear of the keyboard's top) -->
-<div id="mark-error-tooltip" class="fixed z-50 hidden left-4 right-4 bottom-20">
-    <div class="bg-error text-error-content text-sm rounded-xl shadow-xl px-4 py-3 flex items-start gap-3">
-        <i class="fa-solid fa-circle-exclamation mt-0.5"></i>
-        <div class="flex-1">
-            <div class="font-semibold" id="mark-error-message"></div>
-            <div class="text-error-content/80 text-xs mt-1" id="mark-error-hint"></div>
-        </div>
-    </div>
-</div>
-
-<style>
-[data-mark-test] .score-input { font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
-[data-mark-test] .score-input::-webkit-inner-spin-button,
-[data-mark-test] .score-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-[data-mark-test] .score-input:placeholder-shown:not(:disabled) { background-color: color-mix(in oklab, var(--color-warning) 8%, transparent); }
-[data-mark-test] .score-input:focus { outline: 2px solid var(--color-primary); outline-offset: 0; }
-[data-mark-test] .score-input.input-error,
-[data-mark-test] .score-input.not-saved { border-color: var(--color-error) !important; background-color: color-mix(in oklab, var(--color-error) 12%, transparent) !important; }
-[data-mark-test] .score-input.input-success { border-color: var(--color-success) !important; background-color: color-mix(in oklab, var(--color-success) 15%, transparent) !important; }
-[data-mark-test] .score-input.input-warning { border-color: var(--color-warning) !important; background-color: color-mix(in oklab, var(--color-warning) 15%, transparent) !important; }
-</style>
-
-<script src="{% static 'gradebook/js/offline-scores.js' %}"></script>
-<script src="{% static 'gradebook/js/score-entry.js' %}"></script>
-<script>
-(function initMarkTest() {
-    if (typeof window.ScoreEntry === 'undefined') { setTimeout(initMarkTest, 10); return; }
-    var timer = null;
-    function hide() {
-        var el = document.getElementById('mark-error-tooltip');
-        if (el) el.classList.add('hidden');
-    }
-    ScoreEntry.callbacks.showErrorTooltip = function(input, message, hint) {
-        var el = document.getElementById('mark-error-tooltip');
-        if (!el) return;
-        document.getElementById('mark-error-message').textContent = message;
-        var hintEl = document.getElementById('mark-error-hint');
-        hintEl.textContent = hint || '';
-        hintEl.style.display = hint ? 'block' : 'none';
-        el.classList.remove('hidden');
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(hide, 4000);
-    };
-    ScoreEntry.callbacks.hideErrorTooltip = hide;
-    ScoreEntry.callbacks.markInputError = function(input, message) { input.title = message; };
-    ScoreEntry.callbacks.clearInputError = function(input) { input.removeAttribute('title'); };
-    ScoreEntry.setupInputs(document.querySelector('[data-mark-test]'));
-})();
-</script>
+{% include "gradebook/includes/mark_boxes.html" with mark_boxes_root="[data-mark-test]" %}

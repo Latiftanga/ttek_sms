@@ -1,0 +1,50 @@
+{% comment %}
+Confirm locking or unlocking the term's marks (admins; opened from the
+score page's term menu). The page reloads on refreshLockStatus.
+{% endcomment %}
+{% if is_admin and current_term %}
+<!-- Grade Lock Confirmation Modal -->
+<dialog id="modal_grade_lock" class="modal modal-middle">
+    <div class="modal-box max-w-md">
+        <h3 class="font-bold text-lg flex items-center gap-2">
+            {% if current_term.grades_locked %}
+            <i class="fa-solid fa-lock-open text-warning"></i>
+            Unlock marks?
+            {% else %}
+            <i class="fa-solid fa-lock text-error"></i>
+            Lock marks?
+            {% endif %}
+        </h3>
+        <p class="py-4">
+            {% if current_term.grades_locked and current_term.is_current %}
+            Teachers will be able to change marks for <strong>{{ current_term.name }}</strong>.
+            {% elif current_term.grades_locked %}
+            Admins will be able to change marks for <strong>{{ current_term.name }} {{ current_term.academic_year.name }}</strong> again.
+            Teachers can change them only if you then open the term for catch-up.
+            {% else %}
+            Nobody will be able to change marks for <strong>{{ current_term.name }}</strong> until you unlock it. Do this when report cards are final.
+            {% endif %}
+        </p>
+        <div class="modal-action">
+            <form method="dialog">
+                <button class="btn btn-ghost">Cancel</button>
+            </form>
+            <button class="btn {% if current_term.grades_locked %}btn-warning{% else %}btn-error{% endif %}"
+                    hx-post="{% url 'gradebook:toggle_lock' current_term.pk %}"
+                    hx-swap="none"
+                    onclick="document.getElementById('modal_grade_lock').close()">
+                {% if current_term.grades_locked %}
+                <i class="fa-solid fa-lock-open"></i>
+                Unlock marks
+                {% else %}
+                <i class="fa-solid fa-lock"></i>
+                Lock marks
+                {% endif %}
+            </button>
+        </div>
+    </div>
+    <form method="dialog" class="modal-backdrop">
+        <button>close</button>
+    </form>
+</dialog>
+{% endif %}

@@ -23,8 +23,12 @@ window.ScoreEntry = (function() {
         return { valid: true };
     }
 
-    // View-specific callbacks — each partial overwrites these
-    var callbacks = {
+    // View-specific callbacks — each partial overwrites these. One object for
+    // the whole visit: this file runs again with every view swapped in, but
+    // the page-wide handlers below are attached only the first time and keep
+    // the object they first saw, so a new one would leave them calling the
+    // previous view's (gone) error box.
+    var callbacks = (window.ScoreEntry && window.ScoreEntry.callbacks) || {
         showErrorTooltip: function() {},
         hideErrorTooltip: function() {},
         markInputError: function() {},

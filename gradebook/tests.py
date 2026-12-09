@@ -2284,9 +2284,10 @@ class AddAssessmentBesideTableTests(PastTermTestCase):
         self._login(self.teacher_user)
         response = self.client.get(reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk]))
         # Every category has its own + (no tests yet: each is offered)
-        self.assertContains(response, 'aria-label="Add a test to Exam"')
-        self.assertContains(response, 'No tests yet')
-        self.assertContains(response, 'Day recorded')
+        self.assertContains(response, 'aria-label="Add an assessment to Exam"')
+        self.assertContains(response, 'No assessments yet')
+        self.assertContains(response, 'Date given')
+        self.assertNotContains(response, 'Day recorded')
         self.assertContains(response, 'value="2025-12-19"')  # the term has ended: its last day
 
     def test_adding_creates_the_column_and_refreshes_the_table(self):
@@ -3263,7 +3264,7 @@ class ScoreEntryRoomTests(PastTermTestCase):
 
     def test_current_term_is_one_line_and_no_student_view_tip(self):
         body = self._entry_page(self.term)
-        self.assertIn('select-ghost', body)          # the one-line term picker
+        self.assertIn('id="gradebook-term-bar" class="mb-3 flex', body)  # the one-line term picker
         self.assertNotIn('Back to current term', body)
         self.assertNotIn('Student View is easier', body)
 
@@ -3278,8 +3279,8 @@ class ScoreEntryRoomTests(PastTermTestCase):
         self.assertIn('S-2', body)
 
 
-class MarkATestTests(PastTermTestCase):
-    """Mark a test: the phone way to enter one test's marks, book by book."""
+class ScorePageTestCase(PastTermTestCase):
+    """The teacher's score entry page, with one assessment to mark."""
 
     PHONE = 'Mozilla/5.0 (Linux; Android 14; Pixel 5) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36'
     DESKTOP = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36'
@@ -3298,6 +3299,10 @@ class MarkATestTests(PastTermTestCase):
         response = self.client.get(url, **headers)
         self.assertEqual(response.status_code, 200)
         return response
+
+
+class MarkATestTests(ScorePageTestCase):
+    """Enter marks: the phone way to enter one assessment's marks, book by book."""
 
     def test_phones_open_in_mark_a_test_and_computers_in_the_table(self):
         self.assertEqual(self._page(HTTP_USER_AGENT=self.PHONE).context['view_mode'], 'test')
@@ -3338,3 +3343,81 @@ class MarkATestTests(PastTermTestCase):
         body = self._page('?view=test').content.decode()
         self.assertNotIn('Find a student', body)
         self.assertNotIn(reverse('gradebook:score_save'), body)
+
+
+class OneScorePageTests(ScorePageTestCase):
+    """The entry page: two tabs in words, one student's card from a name."""
+
+    def test_two_tabs_in_words_and_no_icon_switcher(self):
+        body = self._page('?view=test').content.decode()
+        self.assertIn('Enter marks', body)
+        self.assertIn('All marks', body)
+        self.assertNotIn('aria-label="Show marks as"', body)
+        self.assertEqual(body.count('role="tab"'), 2)
+
+    def test_menu_in_plain_words_without_csv(self):
+        body = self._page('?view=table').content.decode()
+        self.assertIn('Download marks (Excel)', body)
+        self.assertIn('Upload marks from Excel', body)
+        self.assertIn('History of changes', body)
+        self.assertNotIn('Export CSV', body)
+
+    def test_tapping_a_name_opens_their_card_under_all_marks(self):
+        url = reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk])
+        body = self._page('?view=table').content.decode()
+        self.assertIn(f'{url}?view=student&amp;student_id={self.esi.pk}', body)
+
+        response = self._page(f'?view=student&student_id={self.esi.pk}')
+        self.assertEqual(response.context['card_student'], self.esi)
+        self.assertEqual(response.context['card_back_url'], f'{url}?view=table')
+        body = response.content.decode()
+        self.assertIn('Student 1 of', body)
+        self.assertIn('of 1 assessment marked', body)
+        self.assertIn('tab-active', body.split('All marks')[0][-400:])  # All marks is the open tab
+
+    def test_admins_page_has_the_same_tabs_and_card(self):
+        url = reverse('gradebook:score_entry_form', args=[self.b4.pk, self.maths.pk])
+        body = self.client.get(url + '?view=test').content.decode()
+        self.assertIn('Enter marks', body)
+        self.assertIn('data-mark-test', body)
+        response = self.client.get(reverse('gradebook:score_entry_student', args=[self.b4.pk, self.maths.pk, self.esi.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['card_back_url'], url + '?view=table')
+        self.assertIn('id="student-score-view"', response.content.decode())
+
+
+class AdminScorePageTests(PastTermTestCase):
+    """The admin's score page looks and works like the teacher's."""
+
+    def setUp(self):
+        super().setUp()
+        self._login(self.admin)
+        self._pick(self.term)
+
+    def test_a_link_to_a_class_opens_the_whole_page_with_it_picked(self):
+        url = reverse('gradebook:score_entry_form', args=[self.b4.pk, self.maths.pk])
+        response = self.client.get(url + '?view=table')
+        body = response.content.decode()
+        self.assertTemplateUsed(response, 'gradebook/score_entry.html')
+        self.assertEqual((response.context['picked_class'], response.context['picked_subject']), (self.b4.pk, self.maths.pk))
+        self.assertIn('id="class-select"', body)
+        self.assertIn('id="gradebook-term"', body)
+        self.assertIn('All marks', body)
+
+    def test_the_page_asking_for_marks_gets_only_the_marks(self):
+        url = reverse('gradebook:score_entry_form', args=[self.b4.pk, self.maths.pk])
+        response = self.client.get(url, HTTP_HX_REQUEST='true')
+        self.assertTemplateNotUsed(response, 'gradebook/score_entry.html')
+        self.assertNotIn('id="class-select"', response.content.decode())
+
+    def test_lock_is_in_the_menu_not_a_button_on_the_page(self):
+        body = self.client.get(reverse('gradebook:score_entry')).content.decode()
+        self.assertIn('Lock marks for', body)
+        self.assertIn('id="modal_grade_lock"', body)
+        self.assertNotIn('Lock Grades', body)
+        self.assertNotIn('Grades Open', body)
+
+    def test_term_list_is_a_solid_select(self):
+        body = self.client.get(reverse('gradebook:score_entry')).content.decode()
+        self.assertNotIn('select-ghost', body)
+        self.assertIn('bg-base-100 font-medium', body)

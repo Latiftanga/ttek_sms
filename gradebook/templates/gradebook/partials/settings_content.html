@@ -48,11 +48,11 @@
                     How categories work
                 </summary>
                 <div class="mt-2 space-y-2 text-base-content/80">
-                    <p>A <strong>category</strong> is a kind of work with its own share of the final 100 marks. Teachers record <strong>tests</strong> inside a category, as many as you allow.</p>
+                    <p>A <strong>category</strong> is a kind of work with its own share of the final 100 marks. Teachers record <strong>assessments</strong> inside a category, as many as you allow.</p>
                     <p>Set it up whichever way your school works:</p>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <div class="rounded-lg border border-base-300 bg-base-100 p-2">
-                            <div class="font-medium text-xs mb-1">Few categories, many tests</div>
+                            <div class="font-medium text-xs mb-1">Few categories, many assessments</div>
                             <div class="text-xs">Continuous Assessment <strong>30%</strong><br><span class="text-base-content/60">class exercises, class tests, mid-term all go in here</span></div>
                             <div class="text-xs mt-1">End of Term Exam <strong>70%</strong></div>
                         </div>
@@ -63,7 +63,7 @@
                         </div>
                     </div>
                     <p>Each category is <strong>formative</strong> (continuous assessment: class assignments, class tests, mid-term, group work, projects) or <strong>summative</strong> (the end-of-term exam). On report cards the formative categories add up to the <strong>Class Score</strong> and the summative ones to the <strong>Exam</strong> score, or each category gets its own column if you choose that under Report Card.</p>
-                    <p class="text-xs text-base-content/60">The shares must add up to 100. Inside a category, the marks of its tests are added up: a student with 8/10 and 15/20 has 23 of 30 there.</p>
+                    <p class="text-xs text-base-content/60">The shares must add up to 100. Inside a category, the marks of its assessments are added up: a student with 8/10 and 15/20 has 23 of 30 there.</p>
                     <div class="rounded-lg border border-base-300 bg-base-100 p-2 text-xs space-y-1">
                         <div class="font-medium">Changing categories for a new term or year</div>
                         <p>Each term's report cards keep the categories that term used, so last term can be CA + Exam and this term Class Assignments, Mid-term, Group Work + End of Term.</p>
@@ -71,7 +71,7 @@
                             <li>Finish the old term: calculate grades and lock it.</li>
                             <li>Untick "In use" on the old categories. Don't rename them or change their share: that would change the old term if it were recalculated.</li>
                             <li>Add the new categories, saying for each whether it is formative or summative.</li>
-                            <li>Don't switch in the middle of a term: tests already recorded stay in their old category.</li>
+                            <li>Don't switch in the middle of a term: assessments already recorded stay in their old category.</li>
                         </ol>
                     </div>
                 </div>
@@ -113,7 +113,7 @@
                             <div class="font-medium">{{ cat.name }} <span class="font-bold">{{ cat.percentage }}%</span>
                                 <span class="badge badge-sm {% if cat.category_type == 'EXAM' %}badge-secondary{% else %}badge-accent{% endif %} badge-outline ml-1">{% if cat.category_type == 'EXAM' %}Summative{% else %}Formative{% endif %}</span></div>
                             <div class="text-xs text-base-content/60">
-                                {% if cat.max_assessments == 1 %}One test a term{% elif cat.max_assessments %}Up to {{ cat.max_assessments }} tests a term{% else %}As many tests as needed{% endif %}{% if cat.default_max_marks %} · usually out of {{ cat.default_max_marks|floatformat:"-2" }}{% endif %}
+                                {% if cat.max_assessments == 1 %}One assessment a term{% elif cat.max_assessments %}Up to {{ cat.max_assessments }} assessments a term{% else %}As many assessments as needed{% endif %}{% if cat.default_max_marks %} · usually out of {{ cat.default_max_marks|floatformat:"-2" }}{% endif %}
                                 {% if not cat.is_active %}<span class="text-warning">· Not in use</span>{% endif %}
                             </div>
                         </div>
@@ -128,7 +128,7 @@
                         {% if not cat.assignment_count %}
                         <button class="btn btn-ghost btn-sm btn-square text-error" title="Delete" aria-label="Delete {{ cat.name }}"
                                 hx-post="{% url 'gradebook:category_delete' cat.pk %}"
-                                hx-confirm="Delete {{ cat.name }}? It has no tests yet.">
+                                hx-confirm="Delete {{ cat.name }}? It has no assessments yet.">
                             <i class="fa-solid fa-trash text-xs"></i>
                         </button>
                         {% endif %}
@@ -136,7 +136,7 @@
                 </div>
                 {% endfor %}
             </div>
-            <p class="text-xs text-base-content/50 mt-2">The order here is the order on score sheets and report cards. A category with tests can't be deleted; change it and untick "In use" instead.</p>
+            <p class="text-xs text-base-content/50 mt-2">The order here is the order on score sheets and report cards. A category with assessments can't be deleted; change it and untick "In use" instead.</p>
             {% else %}
             <!-- Starting setups -->
             <div class="space-y-2">

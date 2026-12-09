@@ -1,7 +1,50 @@
 # Plan: score entry that works on a phone
 
-Status: steps 1-3 done 2026-12-09 (step 3 brought most of step 5 with it);
-step 4 not started.
+Status: done 2026-12-09. Steps 1-3 as planned; steps 4-5 replaced by
+"One page, two tabs" below, after a review of the three view modes.
+
+### One page, two tabs (replaces steps 4-5)
+Three icon-only modes (Mark a test, Table, Student) were one too many for
+teachers who aren't at ease with computers, and they looked and spoke
+differently. Now:
+- Two tabs in words: **Enter marks** (Mark a test) and **All marks** (the
+  table). `gradebook/includes/score_tabs.html`, on the teacher's page and
+  the admin's. Phones open on Enter marks, computers on All marks; the
+  last tab picked is remembered (score_layout cookie).
+- One student's card is no longer a mode: tap a name in All marks.
+  `gradebook/includes/student_marks.html` (+ `student_card_context()`)
+  replaces the teacher's inline Student View and the admin's
+  score_form_student.html copy: "← All marks", Previous/Next, swipe, a jump
+  list, "Student 2 of 8", "2 of 3 tests marked". The per-test comment box
+  the admin's copy had is gone: comments were saved but shown nowhere.
+- Menu in words, the same everywhere: History of changes, Write report
+  card remarks, Download marks (Excel), Upload marks from Excel. No CSV
+  download (uploading a CSV still works).
+- Same words throughout: "test", "marks", "Marks save as you type, even
+  offline"; "· full" is "Test limit reached".
+- Kept: the term line above the title. The top bar's term only shows the
+  term; this line is how a teacher reaches an earlier term.
+- Not done: moving between students in the card still loads from the
+  server (not offline), as before.
+- The admin's score page (gradebook:score_entry) matches: header "Marks"
+  with the lock in a ⋮ term menu (confirmation kept), class and subject
+  side by side, then the same tabs (with the class's menu on their row)
+  and the same card. Opening /gradebook/scores/<class>/<subject>/ (or a
+  student's card) directly, or refreshing it, shows the whole page with
+  the class and subject picked (`_render_score_area`); picking puts that
+  address in the browser.
+- `gradebook/includes/mark_boxes.html`: what Enter marks and the card
+  share (big box look, bottom error message, score-entry.js set-up).
+  score-entry.js keeps one `callbacks` object for the visit: its page-wide
+  handlers are attached once, so a fresh object per view left them calling
+  a view that was gone (a mark the server refused showed no message after
+  switching tabs).
+- "Assessment", not "test", for what teachers record (a test reads as a
+  class test or the exam only). The form's date is "Date given": the day
+  the class did it; when it was entered is created_at, filled in itself.
+- The term line is a plain bordered select. The see-through (ghost) one
+  let the page show through its open list: DaisyUI's list takes the
+  select's background.
 
 ### Step 3 as built
 - `gradebook/includes/mark_test.html`, used by the teacher's page

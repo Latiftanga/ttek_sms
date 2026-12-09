@@ -1,0 +1,169 @@
+{% comment %}
+One student's marks: every test this term, by category, with their result
+in each and their total. Reached by tapping a name in All marks, on the
+teacher's page and the admin's alike; Previous/Next (or a swipe) and the
+name's jump list move between students, "All marks" goes back.
+
+Needs student_card_context() (gradebook/views/scores.py): card_student,
+current_row, card_number, card_count, card_links, card_prev_url,
+card_next_url, card_back_url, card_marked, card_total; plus card_target /
+card_swap (where the links load), subject, editing_allowed.
+Mark boxes are .score-input-mobile: saving, offline and validation are
+score-entry.js.
+{% endcomment %}
+
+<div id="student-score-view" class="card bg-base-100 shadow-sm border border-base-200">
+    <div class="card-body p-2 sm:p-3 md:p-4">
+        <div class="sticky top-0 z-10 bg-base-100 -mx-2 sm:-mx-3 md:-mx-4 px-2 sm:px-3 md:px-4 pt-1 pb-2 mb-3 border-b border-base-200">
+            <a href="{{ card_back_url }}" hx-get="{{ card_back_url }}" hx-target="{{ card_target }}" hx-swap="{{ card_swap }}" hx-select="unset" hx-push-url="true"
+               class="btn btn-ghost btn-sm min-h-[40px] -ml-2 mb-1 touch-manipulation">
+                <i class="fa-solid fa-arrow-left"></i> All marks
+            </a>
+            <div class="flex items-center gap-1">
+                {% if card_prev_url %}
+                <a id="prev-student-btn" href="{{ card_prev_url }}" hx-get="{{ card_prev_url }}" hx-target="{{ card_target }}" hx-swap="{{ card_swap }}" hx-select="unset" hx-push-url="true"
+                   class="btn btn-circle btn-ghost btn-sm min-w-[44px] min-h-[44px] touch-manipulation" title="Previous student" aria-label="Previous student">
+                    <i class="fa-solid fa-chevron-left"></i>
+                </a>
+                {% else %}
+                <span class="btn btn-circle btn-ghost btn-sm btn-disabled min-w-[44px] min-h-[44px]" aria-hidden="true"><i class="fa-solid fa-chevron-left"></i></span>
+                {% endif %}
+
+                <div class="flex-1 min-w-0 text-center">
+                    <div class="dropdown dropdown-bottom">
+                        <button type="button" tabindex="0" class="max-w-full cursor-pointer hover:text-primary inline-flex items-center gap-1 touch-manipulation" title="Choose another student">
+                            <span class="font-bold text-sm sm:text-base truncate">{{ card_student.first_name }} {{ card_student.last_name }}</span>
+                            <i class="fa-solid fa-caret-down text-[10px] text-base-content/40 shrink-0"></i>
+                        </button>
+                        <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-50 w-64 max-h-60 overflow-y-auto p-2 shadow-xl border border-base-200 flex-nowrap">
+                            {% for s, url in card_links %}
+                            <li>
+                                {% if s.pk == card_student.pk %}
+                                <span class="bg-primary/10 text-primary font-semibold min-h-[40px] text-sm">{{ s.first_name }} {{ s.last_name }}</span>
+                                {% else %}
+                                <a href="{{ url }}" hx-get="{{ url }}" hx-target="{{ card_target }}" hx-swap="{{ card_swap }}" hx-select="unset" hx-push-url="true"
+                                   class="min-h-[40px] text-sm">{{ s.first_name }} {{ s.last_name }} <span class="text-xs text-base-content/40">{{ s.admission_number }}</span></a>
+                                {% endif %}
+                            </li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                    <p class="text-xs text-base-content/60 leading-tight">
+                        {{ card_student.admission_number }} · Student {{ card_number }} of {{ card_count }}
+                    </p>
+                </div>
+
+                {% if card_next_url %}
+                <a id="next-student-btn" href="{{ card_next_url }}" hx-get="{{ card_next_url }}" hx-target="{{ card_target }}" hx-swap="{{ card_swap }}" hx-select="unset" hx-push-url="true"
+                   class="btn btn-circle btn-ghost btn-sm min-w-[44px] min-h-[44px] touch-manipulation" title="Next student" aria-label="Next student">
+                    <i class="fa-solid fa-chevron-right"></i>
+                </a>
+                {% else %}
+                <span class="btn btn-circle btn-ghost btn-sm btn-disabled min-w-[44px] min-h-[44px]" aria-hidden="true"><i class="fa-solid fa-chevron-right"></i></span>
+                {% endif %}
+            </div>
+        </div>
+
+        <div id="offline-banner-mobile" class="alert alert-warning py-2 mb-3 hidden">
+            <i class="fa-solid fa-wifi-slash text-sm"></i>
+            <span class="text-sm">You are offline. Marks are kept on this device and saved when you reconnect.</span>
+        </div>
+
+        {% if current_row and card_total %}
+        <div data-sheet-row>
+            <div class="flex items-center justify-between gap-2 rounded-xl bg-primary/10 px-3 py-2 mb-3">
+                <div>
+                    <div class="text-sm font-semibold">Total so far</div>
+                    <div class="text-xs text-base-content/60"><span data-card-marked>{{ card_marked }}</span> of {{ card_total }} assessment{{ card_total|pluralize }} marked</div>
+                </div>
+                <span class="text-lg font-bold tabular-nums"><span data-total>{% if current_row.total is not None %}{{ current_row.total|floatformat:1 }}{% else %}–{% endif %}</span><span class="text-xs font-normal text-base-content/60"> / 100</span></span>
+            </div>
+            <div class="space-y-3 sm:space-y-4">
+                {% for g in current_row.groups %}
+                <div class="bg-base-200/50 rounded-xl p-2 sm:p-3">
+                    <div class="flex items-center justify-between gap-2 mb-2">
+                        <h4 class="font-bold text-sm flex items-center gap-2 min-w-0">
+                            <span class="truncate">{{ g.category.name }}</span>
+                            <span class="badge badge-sm badge-primary badge-outline shrink-0">{{ g.weight }}%</span>
+                        </h4>
+                        <span class="text-sm font-semibold tabular-nums shrink-0" title="Result in {{ g.category.name }}">
+                            <span data-result data-category="{{ g.category.pk }}" data-weight="{{ g.weight }}">{% if g.result is not None %}{{ g.result|floatformat:1 }}{% else %}–{% endif %}</span><span class="text-xs font-normal text-base-content/60"> / {{ g.weight }}</span>
+                        </span>
+                    </div>
+                    {% if g.cells %}
+                    <div class="space-y-1.5 sm:space-y-2">
+                        {% for cell in g.cells %}
+                        <div class="bg-base-100 rounded-lg p-2 sm:p-3 flex items-center gap-2 sm:gap-3">
+                            <div class="flex-1 min-w-0">
+                                <div class="font-medium text-sm truncate">{{ cell.test.name }}</div>
+                                <div class="text-xs text-base-content/60">Out of {{ cell.test.points_possible|floatformat:"-2" }}</div>
+                            </div>
+                            <input type="number"
+                                   class="input input-bordered w-24 h-12 px-2 text-center text-lg font-bold score-input-mobile mark-box {% if not editing_allowed %}input-disabled{% endif %}"
+                                   name="points"
+                                   placeholder="–"
+                                   data-student="{{ card_student.pk }}"
+                                   data-assignment="{{ cell.test.pk }}"
+                                   data-category="{{ g.category.pk }}"
+                                   data-max="{{ cell.test.points_possible }}"
+                                   aria-label="{{ cell.test.name }}, out of {{ cell.test.points_possible|floatformat:'-2' }}"
+                                   min="0" max="{{ cell.test.points_possible }}" step="0.5" inputmode="decimal"
+                                   value="{% if cell.points is not None %}{{ cell.points|floatformat:'-2' }}{% endif %}"
+                                   {% if editing_allowed %}
+                                   hx-post="{% url 'gradebook:score_save' %}"
+                                   hx-trigger="change delay:150ms, blur[this.classList.contains('not-saved')]"
+                                   hx-vals='{"student_id": "{{ card_student.pk }}", "assignment_id": "{{ cell.test.pk }}"}'
+                                   hx-include="this"
+                                   hx-swap="none"
+                                   {% else %}disabled{% endif %}>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <p class="text-xs text-base-content/50 px-1">No assessments in this category yet.</p>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% else %}
+        <div class="text-center py-8 text-base-content/50">
+            <i class="fa-solid fa-clipboard text-3xl mb-2"></i>
+            <p class="text-sm">No assessments yet this term.</p>
+        </div>
+        {% endif %}
+
+        <div class="mt-4 text-center text-[11px] text-base-content/40">
+            <i class="fa-solid fa-cloud-arrow-up"></i>
+            Marks save as you type, even offline
+        </div>
+    </div>
+</div>
+
+{% include "gradebook/includes/mark_boxes.html" with mark_boxes_root="#student-score-view" %}
+
+<script>
+(function () {
+    var card = document.getElementById('student-score-view');
+    if (!card) return;
+    // "n of m assessments marked" as marks are typed
+    var marked = card.querySelector('[data-card-marked]');
+    card.addEventListener('input', function() {
+        if (!marked) return;
+        marked.textContent = Array.prototype.filter.call(card.querySelectorAll('.score-input-mobile'),
+            function(i) { return i.value.trim() !== ''; }).length;
+    });
+
+    // Swipe left/right for the next/previous student
+    var startX = 0, startY = 0;
+    card.addEventListener('touchstart', function(e) {
+        startX = e.changedTouches[0].screenX; startY = e.changedTouches[0].screenY;
+    }, { passive: true });
+    card.addEventListener('touchend', function(e) {
+        var dx = e.changedTouches[0].screenX - startX, dy = e.changedTouches[0].screenY - startY;
+        if (Math.abs(dx) < 60 || Math.abs(dy) > Math.abs(dx) || e.target.tagName === 'INPUT') return;
+        var link = document.getElementById(dx > 0 ? 'prev-student-btn' : 'next-student-btn');
+        if (link) link.click();
+    }, { passive: true });
+})();
+</script>

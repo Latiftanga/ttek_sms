@@ -3338,10 +3338,9 @@ def my_grading(request):
 def enter_scores(request, class_id, subject_id):
     """Teacher enters scores for a specific class/subject."""
     from academics.models import Class, ClassSubject, Subject
-    from gradebook.models import Assignment, Score, AssessmentCategory
-    from collections import defaultdict
+    from gradebook.models import Assignment
 
-    from gradebook.views.scores import add_assessment_context, score_layout
+    from gradebook.views.scores import SCORE_TABS, add_assessment_context, score_layout, student_card_context
     from gradebook.sheet import build_score_sheet
     from gradebook.term_scope import term_scope
 
@@ -3391,60 +3390,22 @@ def enter_scores(request, class_id, subject_id):
         subject, assignments_list, students,
         student_url=lambda s: f'{sheet_url}?view=student&student_id={s.pk}',
     )
-    scores_dict = defaultdict(dict)
-    for row in sheet['rows']:
-        for group in row['groups']:
-            for cell in group['cells']:
-                if cell['points'] is not None:
-                    scores_dict[row['student'].id][cell['test'].id] = cell['points']
 
-    # Get categories
-    categories = AssessmentCategory.objects.filter(is_active=True).order_by('order')
-
-    # Mark a test (phones), the whole table, or one student
+    # Enter marks (one test), All marks (the table), or one student's card
     view_mode = score_layout(request)
-    current_student = None
-    current_student_index = 0
-    prev_student = None
-    next_student = None
-    current_student_scores = {}
-    current_row = None
-    assignments_by_category = {}
-    filled_scores = 0
-
-    if view_mode == 'student' and students:
-        # Get specific student or default to first
-        student_id = request.GET.get('student_id')
-        if student_id:
-            try:
-                student_id = int(student_id)
-                current_student = next((s for s in students if s.id == student_id), students[0])
-            except (ValueError, TypeError):
-                current_student = students[0]
+    card = {}
+    if view_mode == 'student':
+        chosen = request.GET.get('student_id', '')
+        student = next((s for s in students if str(s.pk) == chosen), students[0] if students else None)
+        if student is None:
+            view_mode = 'table'
         else:
-            current_student = students[0]
-
-        # Find index for prev/next navigation
-        current_student_index = next((i for i, s in enumerate(students) if s.id == current_student.id), 0)
-        prev_student = students[current_student_index - 1] if current_student_index > 0 else None
-        next_student = students[current_student_index + 1] if current_student_index < len(students) - 1 else None
-
-        # Get scores for current student
-        current_student_scores = scores_dict.get(current_student.id, {})
-        current_row = next((r for r in sheet['rows'] if r['student'].id == current_student.id), None)
-
-        # Group assignments by category for student view
-        assignments_by_category = {}
-        for assignment in assignments_list:
-            cat = assignment.assessment_category
-            if cat not in assignments_by_category:
-                assignments_by_category[cat] = []
-            assignments_by_category[cat].append(assignment)
-
-        # Score progress
-        filled_scores = sum(
-            1 for a in assignments_list if a.id in current_student_scores
-        )
+            row = next((r for r in sheet['rows'] if r['student'].pk == student.pk), None)
+            card = student_card_context(
+                students, student, row,
+                url_for=lambda s: f'{sheet_url}?view=student&student_id={s.pk}',
+                back_url=f'{sheet_url}?view=table',
+            )
 
     # Check if teacher is class teacher for this class
     is_class_teacher = class_obj.class_teacher == teacher
@@ -3455,30 +3416,15 @@ def enter_scores(request, class_id, subject_id):
         'current_term': current_term,
         'students': students,
         'assignments': assignments_list,
-        'categories': categories,
-        'scores_dict': dict(scores_dict),
         'sheet': sheet,
         'grades_locked': grades_locked,
         'change_refusal': change_refusal,
         'can_edit': not change_refusal,
         'is_class_teacher': is_class_teacher,
         'editing_allowed': not change_refusal,
-        # Student view context
         'view_mode': view_mode,
-        'score_layouts': [
-            ('test', 'fa-pen-to-square', 'Mark a test: find each student, enter the mark'),
-            ('table', 'fa-table-cells', 'Table: every test and result'),
-            ('student', 'fa-id-card', "Student: one student's marks"),
-        ],
-        'current_student': current_student,
-        'current_student_index': current_student_index,
-        'prev_student': prev_student,
-        'next_student': next_student,
-        'current_student_scores': current_student_scores,
-        'current_row': current_row,
-        'assignments_by_category': assignments_by_category if view_mode == 'student' else {},
-        'filled_scores': filled_scores if view_mode == 'student' else 0,
-        'total_assignments': len(assignments_list),
+        'score_tabs': SCORE_TABS,
+        **card,
         **add_assessment_context(class_obj, subject, current_term, assignments_list),
         'is_admin': is_school_admin(user),
     }

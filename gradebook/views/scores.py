@@ -1,4 +1,3 @@
-from collections import defaultdict
 from decimal import Decimal
 import json
 import logging
@@ -144,39 +143,42 @@ def _get_score_entry_base_context(request, class_id, subject_id):
 
 # ============ Score Entry ============
 
-@login_required
-def score_entry(request):
-    """Score entry page - select class and subject."""
+def _score_entry_page_context(request, class_obj=None, subject=None):
+    """
+    The admin's score page around the marks: term line, header, and the
+    class and subject pickers (already picked when a class's marks are
+    opened by link or refreshed).
+    """
     scope = term_scope(request)
-    current_term = scope.term if scope else None
     user = request.user
 
-    # Filter classes based on user role
+    # Admins see every class; teachers the classes they teach
     if is_school_admin(user):
-        # Admins see all classes
         classes = Class.objects.filter(is_active=True).order_by('level_number', 'name')
     elif getattr(user, 'is_teacher', False) and hasattr(user, 'teacher_profile'):
-        # Teachers see only classes they're assigned to
-        teacher = user.teacher_profile
         assigned_class_ids = ClassSubject.objects.filter(
-            teacher=teacher
+            teacher=user.teacher_profile
         ).values_list('class_assigned_id', flat=True).distinct()
-        classes = Class.objects.filter(
-            id__in=assigned_class_ids,
-            is_active=True
-        ).order_by('level_number', 'name')
+        classes = Class.objects.filter(id__in=assigned_class_ids, is_active=True).order_by('level_number', 'name')
     else:
         classes = Class.objects.none()
 
-    class_options = [(c.pk, c.name) for c in classes]
+    # The picked class's subjects, as the pickers' API lists them
+    subject_options = []
+    if class_obj is not None:
+        class_subjects = ClassSubject.objects.filter(class_assigned=class_obj).select_related('subject')
+        if not is_school_admin(user):
+            class_subjects = class_subjects.filter(teacher=getattr(user, 'teacher_profile', None))
+        subject_options = [(cs.subject.pk, cs.subject.name) for cs in class_subjects]
 
-    context = {
-        'current_term': current_term,
+    return {
+        'current_term': scope.term if scope else None,
         'classes': classes,
-        'class_options': class_options,
-        'subject_options': [],
-        'is_admin': is_school_admin(request.user),
-        # Navigation
+        'class_options': [(c.pk, c.name) for c in classes],
+        'subject_options': subject_options,
+        'picked_class': class_obj.pk if class_obj else '',
+        'picked_subject': subject.pk if subject else '',
+        'is_admin': is_school_admin(user),
         'breadcrumbs': [
             {'label': 'Home', 'url': '/', 'icon': 'fa-solid fa-home'},
             {'label': 'Gradebook', 'url': '/gradebook/'},
@@ -184,15 +186,39 @@ def score_entry(request):
         ],
     }
 
+
+def _render_score_area(request, partial, context):
+    """
+    A class's marks (the tabs, or one student's card): just that part for
+    the page's own requests, else the whole score page around it, with the
+    class and subject picked.
+    """
+    if request.htmx:
+        return render(request, partial, context)
+    page = _score_entry_page_context(request, context['class_obj'], context['subject'])
+    # The marks' own term wins (the page's is the same term scope)
+    page.pop('current_term')
+    return render(request, 'gradebook/score_entry.html', {**page, **context, 'score_area': partial})
+
+
+@login_required
+def score_entry(request):
+    """Score entry page: pick a class and subject."""
     return htmx_render(
         request,
         'gradebook/score_entry.html',
         'gradebook/partials/score_entry_content.html',
-        context
+        _score_entry_page_context(request),
     )
 
 
 SCORE_LAYOUTS = ('test', 'table', 'student')
+
+# The page's two tabs (gradebook/includes/score_tabs.html)
+SCORE_TABS = [
+    ('test', 'Enter marks', 'fa-pen-to-square'),
+    ('table', 'All marks', 'fa-table-cells'),
+]
 
 
 def score_layout(request):
@@ -214,58 +240,45 @@ def score_layout(request):
     return 'test' if phone else 'table'
 
 
+def student_card_context(students, student, row, url_for, back_url):
+    """
+    One student's marks card (gradebook/includes/student_marks.html), the
+    same on the teacher's page and the admin's: reached by tapping a name
+    in All marks, with Previous/Next, a jump list and "All marks" to go
+    back. ``row`` is the student's score sheet row; ``url_for(student)``
+    the card's address for another student.
+    """
+    index = next((i for i, s in enumerate(students) if s.pk == student.pk), 0)
+    cells = [cell for group in row['groups'] for cell in group['cells']] if row else []
+    return {
+        'card_student': student,
+        'current_row': row,
+        'card_number': index + 1,
+        'card_count': len(students),
+        'card_links': [(s, url_for(s)) for s in students],
+        'card_prev_url': url_for(students[index - 1]) if index > 0 else '',
+        'card_next_url': url_for(students[index + 1]) if index < len(students) - 1 else '',
+        'card_back_url': back_url,
+        'card_marked': sum(1 for cell in cells if cell['points'] is not None),
+        'card_total': len(cells),
+    }
+
+
 def _render_student_score_view(request, context, student):
-    """
-    Shared rendering for the per-student card layout ("Student View").
-    Called both for an explicit student pick (score_entry_student) and as
-    the auto mobile default (score_entry_form, first enrolled student).
-    """
+    """One student's card on the admin's score page (score_entry_student)."""
     students = context['students']
-    assignments = context['assignments']
-
-    # Find current student index for prev/next navigation
-    current_index = next((i for i, s in enumerate(students) if s.id == student.id), 0)
-    prev_student = students[current_index - 1] if current_index > 0 else None
-    next_student = students[current_index + 1] if current_index < len(students) - 1 else None
-
-    # Get existing scores and feedback for this student
-    scores_dict = {}
-    feedback_dict = {}
-    for score in Score.objects.filter(
-        student=student,
-        assignment__in=assignments
-    ).only('assignment_id', 'points', 'feedback'):
-        scores_dict[score.assignment_id] = score.points
-        if score.feedback:
-            feedback_dict[score.assignment_id] = score.feedback
-
-    # Group assignments by category for better mobile display
-    assignments_by_category = defaultdict(list)
-    for assignment in assignments:
-        assignments_by_category[assignment.assessment_category].append(assignment)
-
-    # Score progress: filled / total assignments
-    total_assignments = len(assignments)
-    filled_scores = len(scores_dict)
-
-    # Add student-view specific context
+    class_obj, subject = context['class_obj'], context['subject']
+    context.update(student_card_context(
+        students, student,
+        build_score_sheet(subject, context['assignments'], [student])['rows'][0],
+        url_for=lambda s: reverse('gradebook:score_entry_student', args=[class_obj.pk, subject.pk, s.pk]),
+        back_url=reverse('gradebook:score_entry_form', args=[class_obj.pk, subject.pk]) + '?view=table',
+    ))
     context['student'] = student
-    context['current_index'] = current_index
-    context['prev_student'] = prev_student
-    context['next_student'] = next_student
-    context['assignments_by_category'] = dict(assignments_by_category)
-    context['scores_dict'] = scores_dict
-    context['feedback_dict'] = feedback_dict
-    context['total_assignments'] = total_assignments
-    context['filled_scores'] = filled_scores
-    context['current_row'] = build_score_sheet(context['subject'], assignments, [student])['rows'][0]
+    context['view_mode'] = 'student'
+    context['score_tabs'] = SCORE_TABS
 
-    return htmx_render(
-        request,
-        'gradebook/score_entry_student.html',
-        'gradebook/partials/score_form_student.html',
-        context
-    )
+    return _render_score_area(request, 'gradebook/partials/score_form_student.html', context)
 
 
 @login_required
@@ -289,17 +302,13 @@ def score_entry_form(request, class_id, subject_id):
     class_obj, subject = context['class_obj'], context['subject']
     # Mark a test (phones) or the table; one student is score_entry_student
     context['view_mode'] = 'table' if score_layout(request) == 'student' else score_layout(request)
+    context['score_tabs'] = SCORE_TABS
     context['sheet'] = build_score_sheet(
         subject, assignments, students,
         student_url=lambda s: reverse('gradebook:score_entry_student', args=[class_obj.pk, subject.pk, s.pk]),
     )
 
-    return htmx_render(
-        request,
-        'gradebook/score_form.html',
-        'gradebook/partials/score_form.html',
-        context
-    )
+    return _render_score_area(request, 'gradebook/partials/score_form.html', context)
 
 
 @login_required
@@ -829,7 +838,7 @@ def assignment_create(request):
 
     day = _parse_day(request.POST.get('date', '').strip())
     if not request.POST.get('category_id') or day is None:
-        return _inline_message('Choose a category and the day it was recorded.')
+        return _inline_message('Choose a category and the date it was given.')
 
     # select_for_update + the limit check through the create in one
     # transaction closes a race where two submissions (a double-tap, or two
@@ -839,7 +848,7 @@ def assignment_create(request):
             pk=_category_id(request.POST['category_id']), is_active=True,
         ).first()
         if category is None:
-            return _inline_message('Choose a category and the day it was recorded.')
+            return _inline_message('Choose a category and the date it was given.')
         over = _over_limit(category, class_obj, subject, term)
         if over:
             return _inline_message(over)

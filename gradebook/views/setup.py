@@ -510,7 +510,7 @@ def _save_category(request, category=None):
     elif values['tests'] == 'up_to':
         max_assessments = _safe_int(values['tests_limit'], default=0)
         if max_assessments < 2:
-            return refuse('For "up to", give a number of tests, 2 or more.')
+            return refuse('For "up to", give a number of assessments, 2 or more.')
     else:
         max_assessments = 0
     default_max_marks = _safe_decimal_or_none(values['default_max_marks'])
@@ -618,7 +618,7 @@ def category_delete(request, pk):
     if assignment_count:
         return toast_redirect(
             request,
-            f'"{category.name}" can\'t be deleted: it has {assignment_count} test'
+            f'"{category.name}" can\'t be deleted: it has {assignment_count} assessment'
             f'{"s" if assignment_count != 1 else ""}, and their marks would be lost. '
             'To stop using it, edit it and untick "In use" - its marks are kept.',
             'gradebook:settings',

@@ -1,0 +1,63 @@
+{% load static %}
+{% comment %}
+What the big, one-at-a-time mark boxes share (Enter marks and a student's
+card; the table has its own, beside each box): their look (.mark-box), an
+error message at the bottom of the screen clear of the keyboard, and
+setting them up with score-entry.js (saving, offline, validation).
+
+Needs: mark_boxes_root, a CSS selector for the element holding the boxes.
+{% endcomment %}
+
+<div id="mark-error-toast" class="fixed z-50 hidden left-4 right-4 bottom-20" role="alert">
+    <div class="bg-error text-error-content text-sm rounded-xl shadow-xl px-4 py-3 flex items-start gap-3">
+        <i class="fa-solid fa-circle-exclamation mt-0.5"></i>
+        <div class="flex-1">
+            <div class="font-semibold" data-message></div>
+            <div class="text-error-content/80 text-xs mt-1" data-hint></div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm btn-circle min-w-[44px] min-h-[44px]" aria-label="Close"
+                onclick="this.closest('#mark-error-toast').classList.add('hidden')">
+            <i class="fa-solid fa-times"></i>
+        </button>
+    </div>
+</div>
+
+<style>
+.mark-box { font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
+.mark-box::-webkit-inner-spin-button,
+.mark-box::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.mark-box:placeholder-shown:not(:disabled) { background-color: color-mix(in oklab, var(--color-warning) 8%, transparent); }
+.mark-box:focus { outline: 2px solid var(--color-primary); outline-offset: 0; }
+.mark-box.input-error,
+.mark-box.not-saved { border-color: var(--color-error) !important; background-color: color-mix(in oklab, var(--color-error) 12%, transparent) !important; }
+.mark-box.input-success { border-color: var(--color-success) !important; background-color: color-mix(in oklab, var(--color-success) 15%, transparent) !important; }
+.mark-box.input-warning { border-color: var(--color-warning) !important; background-color: color-mix(in oklab, var(--color-warning) 15%, transparent) !important; }
+</style>
+
+<script src="{% static 'gradebook/js/offline-scores.js' %}"></script>
+<script src="{% static 'gradebook/js/score-entry.js' %}"></script>
+<script>
+(function initMarkBoxes() {
+    if (typeof window.ScoreEntry === 'undefined') { setTimeout(initMarkBoxes, 10); return; }
+    var root = document.querySelector('{{ mark_boxes_root|escapejs }}');
+    if (!root) return;
+    var timer = null;
+    function toast() { return document.getElementById('mark-error-toast'); }
+    function hide() { var el = toast(); if (el) el.classList.add('hidden'); }
+    ScoreEntry.callbacks.showErrorTooltip = function(input, message, hint) {
+        var el = toast();
+        if (!el) return;
+        el.querySelector('[data-message]').textContent = message;
+        var hintEl = el.querySelector('[data-hint]');
+        hintEl.textContent = hint || '';
+        hintEl.style.display = hint ? 'block' : 'none';
+        el.classList.remove('hidden');
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(hide, 5000);
+    };
+    ScoreEntry.callbacks.hideErrorTooltip = hide;
+    ScoreEntry.callbacks.markInputError = function(input, message) { input.title = message; };
+    ScoreEntry.callbacks.clearInputError = function(input) { input.removeAttribute('title'); };
+    ScoreEntry.setupInputs(root);
+})();
+</script>

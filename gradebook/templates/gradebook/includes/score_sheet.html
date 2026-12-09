@@ -59,7 +59,7 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
 <!-- Summary line -->
 <div class="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 py-2 text-xs text-base-content/70">
     <span><i class="fa-solid fa-users"></i> {{ sheet.rows|length }} student{{ sheet.rows|length|pluralize }}</span>
-    <span><i class="fa-solid fa-clipboard-list"></i> {{ assignments|length }} test{{ assignments|length|pluralize }}</span>
+    <span><i class="fa-solid fa-clipboard-list"></i> {{ assignments|length }} assessment{{ assignments|length|pluralize }}</span>
     {% if sheet.expected %}
     <span class="{% if sheet.missing %}text-warning{% else %}text-success{% endif %}">
         <i class="fa-solid {% if sheet.missing %}fa-circle-exclamation{% else %}fa-circle-check{% endif %}"></i>
@@ -67,7 +67,7 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
     </span>
     {% endif %}
     <span class="flex-1"></span>
-    <span class="text-base-content/50">Blank = not marked yet. Type 0 for a missed test.</span>
+    <span class="text-base-content/50">Blank = not marked yet. Type 0 for a missed assessment.{% if sheet.rows.0.url %} Tap a name to see that student's marks.{% endif %}</span>
 </div>
 
 {% if sheet.tabbed %}
@@ -86,7 +86,7 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
             :aria-selected="view === '{{ group.category.pk }}'"
             @click="view = '{{ group.category.pk }}'">
         {{ group.category.name }}
-        <span class="badge badge-xs" title="{{ group.count }} test{{ group.count|pluralize }}">{{ group.count }}</span>
+        <span class="badge badge-xs" title="{{ group.count }} assessment{{ group.count|pluralize }}">{{ group.count }}</span>
         <span class="badge badge-xs badge-warning" x-show="missing('{{ group.category.pk }}')"
               x-text="missing('{{ group.category.pk }}') + ' missing'">{% if group.missing %}{{ group.missing }} missing{% endif %}</span>
     </button>
@@ -101,17 +101,17 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
     <span class="font-semibold text-sm">{{ group.category.name }}</span>
     <span class="text-xs text-base-content/60">
         {{ group.weight }}% of the final marks ·
-        {% if group.limit == 1 %}one test a term{% elif group.limit %}up to {{ group.limit }} tests a term{% else %}as many tests as needed{% endif %}
+        {% if group.limit == 1 %}one assessment a term{% elif group.limit %}up to {{ group.limit }} assessments a term{% else %}as many assessments as needed{% endif %}
     </span>
     <span class="flex-1"></span>
     {% if group.retired %}
-    <span class="text-xs text-base-content/50">No longer used · no new tests</span>
+    <span class="text-xs text-base-content/50">No longer used · no new assessments</span>
     {% elif editing_allowed %}
         {% if group.full %}
-        <span class="text-xs text-base-content/50">{{ group.count }}/{{ group.limit }} tests · full</span>
+        <span class="text-xs text-base-content/50">Limit reached ({{ group.limit }})</span>
         {% else %}
         <button type="button" class="btn btn-sm btn-primary btn-outline" @click="adding = '{{ group.category.pk }}'; editing = null">
-            <i class="fa-solid fa-plus"></i> Add a test{% if group.limit %} <span class="text-xs font-normal">{{ group.count }}/{{ group.limit }}</span>{% endif %}
+            <i class="fa-solid fa-plus"></i> Add an assessment{% if group.limit %} <span class="text-xs font-normal">{{ group.count }}/{{ group.limit }}</span>{% endif %}
         </button>
         {% endif %}
     {% endif %}
@@ -147,14 +147,14 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
                         {% endif %}
                         <span class="badge badge-sm badge-primary badge-outline">{{ group.weight }}%</span>
                         {% if group.retired %}
-                            <span class="text-[10px] font-normal text-base-content/50" title="This category is no longer used: no new tests can be added to it">no longer used</span>
+                            <span class="text-[10px] font-normal text-base-content/50" title="This category is no longer used: no new assessments can be added to it">no longer used</span>
                         {% elif editing_allowed %}
                             {% if group.full %}
-                            <span class="text-[10px] font-normal text-base-content/50" title="This category has its maximum number of tests">{{ group.count }}/{{ group.limit }} · full</span>
+                            <span class="text-[10px] font-normal text-base-content/50" title="This category has its maximum number of assessments">limit reached</span>
                             {% else %}
                             <button type="button" class="btn btn-ghost btn-xs px-1.5 text-primary"
-                                    title="Add a test to {{ group.category.name }}"
-                                    aria-label="Add a test to {{ group.category.name }}"
+                                    title="Add an assessment to {{ group.category.name }}"
+                                    aria-label="Add an assessment to {{ group.category.name }}"
                                     @click="adding = '{{ group.category.pk }}'; editing = null">
                                 <i class="fa-solid fa-plus"></i>{% if group.limit %}<span class="text-[10px] font-normal">{{ group.count }}/{{ group.limit }}</span>{% endif %}
                             </button>
@@ -182,7 +182,7 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
                     </th>
                     {% endfor %}
                     <th data-col="{{ group.category.pk }}" class="text-center min-w-[60px] bg-base-200 {% if not group.tests %}border-l-2 border-base-300{% endif %}">
-                        <div class="text-[11px]">{% if group.tests %}Result{% else %}<span class="font-normal text-base-content/50">No tests yet</span>{% endif %}</div>
+                        <div class="text-[11px]">{% if group.tests %}Result{% else %}<span class="font-normal text-base-content/50">None yet</span>{% endif %}</div>
                         <div class="text-[10px] font-normal text-base-content/50">/ {{ group.weight }}</div>
                     </th>
                 {% endfor %}
@@ -193,8 +193,8 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
             <tr class="hover" data-sheet-row>
                 <td class="sticky left-0 z-10 bg-base-100 py-1">
                     {% if row.url %}
-                    <a href="{{ row.url }}" hx-get="{{ row.url }}" hx-target="{{ sheet_link_target|default:'#main-content' }}" hx-swap="{{ sheet_link_swap|default:'innerHTML' }}" hx-push-url="true"
-                       class="block hover:text-primary" title="Enter all of {{ row.student.first_name }}'s scores">
+                    <a href="{{ row.url }}" hx-get="{{ row.url }}" hx-target="{{ sheet_link_target|default:'#main-content' }}" hx-swap="{{ sheet_link_swap|default:'innerHTML' }}" hx-select="unset" hx-push-url="true"
+                       class="block hover:text-primary" title="See all of {{ row.student.first_name }}'s marks">
                     {% endif %}
                         <!-- Full first name and the admission number: classes can have two of the same name -->
                         <div class="font-medium text-xs sm:text-sm max-w-32 md:max-w-none truncate" title="{{ row.student.full_name }}">{{ row.student.last_name }}, {{ row.student.first_name }}</div>
@@ -248,7 +248,7 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
 
 <div class="mt-2 text-center text-[11px] text-base-content/40">
     <i class="fa-solid fa-cloud-arrow-up"></i>
-    Scores save as you type · Results and totals are worked out the same way as report cards
+    Marks save as you type, even offline · Results and totals are worked out as on report cards
 </div>
 </div>
 {% endif %}

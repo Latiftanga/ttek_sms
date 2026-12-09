@@ -1,7 +1,7 @@
 {% comment %}
 Add or change an assessment category, in plain language. A category is a
 kind of work with its own share of the final 100 marks (e.g. Class
-Exercise 10%, End of Term Exam 60%); teachers record tests in it.
+Exercise 10%, End of Term Exam 60%); teachers record assessments in it.
 Needs: v (the answers), others_total, left, category_types; category and
 earlier_terms when changing one; error.
 {% endcomment %}
@@ -87,7 +87,7 @@ earlier_terms when changing one; error.
 
         <!-- How many tests -->
         <fieldset class="flex flex-col gap-1.5">
-            <legend class="text-sm font-medium mb-1">How many tests can a teacher record in it each term?</legend>
+            <legend class="text-sm font-medium mb-1">How many assessments can a teacher record in it each term?</legend>
             <label class="flex items-center gap-2 text-sm cursor-pointer">
                 <input type="radio" name="tests" value="one" class="radio radio-sm radio-primary" x-model="tests">
                 Just one <span class="text-xs text-base-content/50">e.g. the end-of-term exam</span>
@@ -103,7 +103,7 @@ earlier_terms when changing one; error.
                 <input type="radio" name="tests" value="many" class="radio radio-sm radio-primary" x-model="tests">
                 As many as they need <span class="text-xs text-base-content/50">e.g. class exercises</span>
             </label>
-            <span class="text-xs text-base-content/60">Inside a category the marks are added up, so a test out of 30 counts more than one out of 10.</span>
+            <span class="text-xs text-base-content/60">Inside a category the marks are added up, so an assessment out of 30 counts more than one out of 10.</span>
         </fieldset>
 
         <!-- Usual marks -->
@@ -111,16 +111,16 @@ earlier_terms when changing one; error.
             <span class="text-sm font-medium">Usually marked out of <span class="font-normal text-base-content/50">(optional)</span></span>
             <input type="number" name="default_max_marks" min="1" max="9999" step="0.5" value="{{ v.default_max_marks }}"
                    class="input input-sm w-24" placeholder="e.g. 20">
-            <span class="text-xs text-base-content/60">Filled in when a teacher adds a test here; they can change it.</span>
+            <span class="text-xs text-base-content/60">Filled in when a teacher adds an assessment here; they can change it.</span>
         </label>
 
         {% if category %}
         <label class="flex items-start gap-2 text-sm cursor-pointer">
             <input type="checkbox" name="is_active" class="checkbox checkbox-sm checkbox-primary mt-0.5"{% if v.is_active %} checked{% endif %}>
             <span>In use
-                <span class="block text-xs text-base-content/60">Untick to stop using it: teachers can't add tests to it and it no longer counts in the 100 marks. Marks already entered are kept.</span>
+                <span class="block text-xs text-base-content/60">Untick to stop using it: teachers can't add assessments to it and it no longer counts in the 100 marks. Marks already entered are kept.</span>
                 {% if tests_this_term and category.is_active %}
-                <span class="block text-xs text-warning mt-1">It has {{ tests_this_term }} test{{ tests_this_term|pluralize }} this term. Best to retire it between terms: once new categories have tests this term, the marks in these stop counting.</span>
+                <span class="block text-xs text-warning mt-1">It has {{ tests_this_term }} assessment{{ tests_this_term|pluralize }} this term. Best to retire it between terms: once new categories have assessments this term, the marks in these stop counting.</span>
                 {% endif %}
             </span>
         </label>
