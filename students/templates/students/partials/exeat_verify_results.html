@@ -8,7 +8,7 @@
                 <div class="flex items-start gap-3">
                     <!-- Avatar -->
                     <div class="avatar placeholder shrink-0">
-                        <div class="w-11 h-11 rounded-full {{ item.student.gender|yesno:'gender-male,gender-female' }} flex items-center justify-center">
+                        <div class="w-11 h-11 rounded-full {% if item.student.gender == 'F' %}gender-female{% else %}gender-male{% endif %} flex items-center justify-center">
                             {% if item.student.photo %}
                             <img src="{{ item.student.photo.url }}" alt="" class="w-full h-full object-cover rounded-full" loading="lazy" />
                             {% else %}
