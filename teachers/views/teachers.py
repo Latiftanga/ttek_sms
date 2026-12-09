@@ -76,37 +76,64 @@ def index(request):
 
 @admin_required
 def teacher_create(request):
-    """Create a new teacher."""
+    """
+    Add a teacher in one short form, their login made at the same time.
+
+    Private schools add and lose teachers often, so this asks only who they
+    are and the phone they sign in with; the rest waits for Edit. Saving
+    shows the sign-in details to hand over, then offers giving them classes.
+    """
+    from django.db import IntegrityError, transaction
+    from django.shortcuts import render
+    from accounts.access import KINDS, _new_account
+    from accounts.services import password_handover, school_sms_enabled, text_handover_if_requested
+    from teachers.forms import QuickTeacherForm
+
     breadcrumbs = [
         {'label': 'Home', 'url': '/', 'icon': 'fa-solid fa-home'},
         {'label': 'Teachers', 'url': '/teachers/'},
-        {'label': 'Add Teacher'},
+        {'label': 'Add a teacher'},
     ]
 
-    if request.method == 'GET':
-        form = TeacherForm()
+    def show_form(form):
         return htmx_render(
-            request,
-            'teachers/teacher_form.html',
-            'teachers/partials/teacher_form_content.html',
-            {'form': form, 'breadcrumbs': breadcrumbs, 'back_url': '/teachers/'}
+            request, 'teachers/teacher_add.html', 'teachers/partials/teacher_add_content.html',
+            {'form': form, 'breadcrumbs': breadcrumbs, 'sms_on': school_sms_enabled()},
         )
 
+    if request.method == 'GET':
+        return show_form(QuickTeacherForm())
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    form = TeacherForm(request.POST, request.FILES)
-    if form.is_valid():
-        teacher = form.save()
-        messages.success(request, f"Teacher {teacher} created successfully.")
-        return redirect('teachers:teacher_detail', pk=teacher.pk)
+    form = QuickTeacherForm(request.POST)
+    if not form.is_valid():
+        return show_form(form)
+    try:
+        with transaction.atomic():
+            teacher = form.save()
+            user, password = _new_account(KINDS['teachers'], teacher)
+    except (ValueError, IntegrityError) as exc:
+        form.add_error(None, f"Couldn't give them a login: {exc}." if isinstance(exc, ValueError)
+                       else "Someone else was added with the same details just now. Check the teacher list.")
+        return show_form(form)
 
-    return htmx_render(
-        request,
-        'teachers/teacher_form.html',
-        'teachers/partials/teacher_form_content.html',
-        {'form': form, 'breadcrumbs': breadcrumbs, 'back_url': '/teachers/'}
+    logger.info('Admin %s added teacher %s with a login', request.user.pk, teacher.pk)
+    handover = password_handover(
+        request, user, password, name=teacher.full_name, phone=teacher.phone_number,
     )
+    response = htmx_render(
+        request, 'teachers/teacher_add.html', 'teachers/partials/teacher_added_content.html',
+        {
+            'teacher': teacher,
+            'handover': handover,
+            'sms_status': text_handover_if_requested(request, handover),
+            'breadcrumbs': breadcrumbs,
+        },
+    )
+    # The temporary password is on this page: never cache it
+    response['Cache-Control'] = 'no-store'
+    return response
 
 
 @admin_required

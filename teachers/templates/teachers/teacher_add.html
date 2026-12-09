@@ -1,0 +1,11 @@
+{% extends "core/base.html" %}
+
+{% block title %}Add a teacher - {{ block.super }}{% endblock %}
+
+{% block content %}
+{% if handover %}
+{% include "teachers/partials/teacher_added_content.html" %}
+{% else %}
+{% include "teachers/partials/teacher_add_content.html" %}
+{% endif %}
+{% endblock %}

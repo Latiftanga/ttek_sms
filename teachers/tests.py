@@ -447,3 +447,63 @@ class TeacherAccountHandoverViewTests(SchoolTestCase):
         for name in ('create_account', 'send_invitation', 'share_invitation', 'reset_password'):
             response = self.client.get(self._url(name))
             self.assertEqual(response.status_code, 302, name)
+
+
+class AddATeacherTests(SchoolTestCase):
+    """Adding a teacher: a short form, and a login ready at the end."""
+
+    def setUp(self):
+        from django_tenants.test.client import TenantClient
+
+        self.client = TenantClient(self.tenant)
+        User.objects.create_user(email='admin@school.com', password='adminpass123', is_school_admin=True)
+        self.client.login(email='admin@school.com', password='adminpass123')
+        self.ama = Teacher.objects.create(
+            first_name='Ama', last_name='Mensah', gender='F', staff_id='BT007', phone_number='0241234567',
+        )
+
+    def _add(self, **data):
+        from django.urls import reverse
+        form = {'title': 'MR', 'first_name': 'Kojo', 'last_name': 'Mensah', 'gender': 'M',
+                'phone_number': '055 900 1234', 'email': '', 'staff_id': ''}
+        form.update(data)
+        return self.client.post(reverse('teachers:teacher_create'), form)
+
+    def test_name_and_phone_are_enough_and_the_login_is_ready(self):
+        from django.urls import reverse
+        page = self.client.get(reverse('teachers:teacher_create'))
+        self.assertContains(page, 'Leave blank and we will use BT008.')
+        self.assertNotContains(page, 'Date of birth')
+
+        response = self._add()
+        self.assertEqual(response.status_code, 200)
+        kojo = Teacher.objects.get(first_name='Kojo')
+        self.assertEqual(kojo.staff_id, 'BT008')
+        self.assertIsNone(kojo.date_of_birth)
+        user = kojo.user
+        self.assertEqual(user.phone, '+233559001234')
+        self.assertTrue(user.is_teacher and user.must_change_password)
+        handover = response.context['handover']
+        self.assertTrue(user.check_password(handover.temp_password))
+        self.assertContains(response, 'Kojo Mensah has been added')
+        self.assertContains(response, 'Give them classes')
+        self.assertEqual(response['Cache-Control'], 'no-store')
+
+    def test_a_number_already_in_use_is_refused_and_nothing_is_added(self):
+        response = self._add(phone_number='024 123 4567')  # Ama's
+        self.assertContains(response, 'Ama Mensah already has this number')
+        User.objects.create_user(email='dad@home.com', password='x', phone='+233559001234', is_parent=True)
+        response = self._add()
+        self.assertContains(response, 'Another account (a parent or staff member) already uses this number')
+        self.assertContains(self._add(phone_number=''), 'This field is required')
+        self.assertContains(self._add(phone_number='12'), 'Enter a phone number like 024 123 4567')
+        self.assertFalse(Teacher.objects.filter(first_name='Kojo').exists())
+
+    def test_staff_number_follows_the_schools_pattern(self):
+        from teachers.forms import next_staff_id
+        self.assertEqual(next_staff_id(), 'BT008')
+        Teacher.objects.all().delete()
+        self.assertEqual(next_staff_id(), 'T001')
+        self.assertContains(self._add(staff_id='T001'), 'has been added')
+        self.assertContains(self._add(first_name='Esi', phone_number='0201112222', staff_id='t001'),
+                            'Another teacher already has this staff number')

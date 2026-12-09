@@ -40,6 +40,9 @@ class Teacher(Person):
         default=Title.MR
     )
     staff_id = models.CharField(max_length=20, unique=True, help_text="Unique Employee ID")
+    # Optional for teachers (schools add teachers often and may not have it
+    # to hand); students keep Person's required one.
+    date_of_birth = models.DateField(null=True, blank=True)
     employment_date = models.DateField(default=timezone.now)
     status = models.CharField(
         max_length=10,

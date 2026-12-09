@@ -9,6 +9,7 @@ Context:
   email_status   'queued' | None (email not requested)
   sms_status     'queued' | None (SMS not requested)
   account_inactive  optional; warns that the account is deactivated
+  hide_done      optional; leave out the Done button (when shown on a page, not a pop-up)
 {% endcomment %}
 <div x-data="{
         copied: null,
@@ -147,7 +148,9 @@ Context:
     </details>
     {% endif %}
 
+    {% if not hide_done %}
     <div class="modal-action">
         <button type="button" class="btn btn-primary" onclick="location.reload()">Done</button>
     </div>
+    {% endif %}
 </div>

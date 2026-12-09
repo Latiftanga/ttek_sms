@@ -1,0 +1,59 @@
+{% load core_tags %}
+{# Add a teacher: who they are and the phone they sign in with. Everything else waits for Edit. #}
+<div class="max-w-xl mx-auto space-y-4">
+    <div class="flex items-center gap-2 sm:gap-3">
+        <a href="{% url 'teachers:index' %}" hx-get="{% url 'teachers:index' %}" hx-target="#main-content" hx-push-url="true"
+           class="w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-gradient-to-br from-primary to-secondary flex items-center justify-center shrink-0"
+           title="Back to teachers">
+            <i class="fa-solid fa-arrow-left text-white text-sm sm:text-base"></i>
+        </a>
+        <div class="flex-1 min-w-0">
+            <h1 class="text-base sm:text-xl font-bold">Add a teacher</h1>
+            <p class="text-xs text-base-content/60">They get a login straight away. Other details can be added later.</p>
+        </div>
+    </div>
+
+    <form method="post" action="{% url 'teachers:teacher_create' %}"
+          hx-post="{% url 'teachers:teacher_create' %}" hx-target="#main-content" hx-push-url="false"
+          class="card bg-base-100 shadow-sm border border-base-200">
+        {% csrf_token %}
+        <div class="card-body p-4 sm:p-5 gap-4">
+            {% if form.non_field_errors %}
+            <div class="alert alert-error text-sm">
+                <i class="fa-solid fa-circle-exclamation"></i>
+                <span>{% for e in form.non_field_errors %}{{ e }} {% endfor %}</span>
+            </div>
+            {% endif %}
+
+            <div class="grid grid-cols-2 gap-3">
+                <div>{% floating_field form.title "Title" %}</div>
+                <div>{% floating_field form.gender "Gender" %}</div>
+            </div>
+            {% floating_field form.first_name "First name" %}
+            {% floating_field form.last_name "Last name" %}
+            {% floating_field form.phone_number "Phone number" help_text="They sign in with this number." %}
+            {% floating_field form.email "Email (optional)" %}
+            {% floating_field form.staff_id "Staff number (optional)" help_text=form.staff_id.help_text %}
+
+            {% if sms_on %}
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" name="send_sms" value="1" class="checkbox checkbox-sm" checked>
+                <span>Text the sign-in details to their phone</span>
+            </label>
+            {% endif %}
+
+            <div class="flex flex-col sm:flex-row gap-2 pt-1">
+                <button type="submit" class="btn btn-primary">
+                    <i class="fa-solid fa-user-plus"></i> Add teacher
+                </button>
+                <a href="{% url 'teachers:index' %}" hx-get="{% url 'teachers:index' %}" hx-target="#main-content" hx-push-url="true"
+                   class="btn btn-ghost">Cancel</a>
+            </div>
+        </div>
+    </form>
+
+    <p class="text-xs text-base-content/60 text-center">
+        Adding many at once?
+        <a href="{% url 'teachers:index' %}" hx-get="{% url 'teachers:index' %}" hx-target="#main-content" hx-push-url="true" class="link">Import a list from the Teachers page</a>.
+    </p>
+</div>
