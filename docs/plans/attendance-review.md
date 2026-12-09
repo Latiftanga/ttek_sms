@@ -1,6 +1,6 @@
 # Attendance review (Dec 2026)
 
-Status: Steps A and B done; C to do.
+Status: done (Steps A, B and C).
 
 Found by using the registers as a teacher (phone) and an admin (laptop).
 
@@ -54,11 +54,21 @@ offline & sync guidelines); MDN: `beforeunload` is unreliable on mobile.
 - "Everyone present" no longer stretches across a laptop screen (its
   `md:` classes weren't in the built CSS).
 
-## Step C: one register (to do)
+## Step C: one register (done)
 
-- `core/teacher/partials/take_attendance_content.html` and
-  `academics/partials/modal_attendance_take.html` are two copies of the same
-  register. They now share the script, the status buttons, the bulk bar and
-  the sync note; the header, notes and student row are still copied.
-- `class_attendance_history` opened by its address renders unstyled (it's
-  a modal fragment).
+- `academics/includes/attendance_register.html` is the register: header
+  (Back, class, date menu, Taken), notes, bulk bar, students, Save bar,
+  script. The teacher's (`core/teacher/partials/take_attendance_content.html`)
+  and the admin's (`academics/partials/modal_attendance_take.html`: own
+  page, class Attendance tab, changing a saved day, a lesson) are wrappers
+  that say only where it saves, where Back goes and where the date menu
+  leads (`register_*`, listed at the top of the include).
+- One look everywhere: the teacher's card. The admin's edge-to-edge
+  negative margins for each place it opened, and its colour strip, are gone.
+- Back/Cancel that isn't htmx calls `attendanceBack()`: closes the pop-up
+  it's in (asking first if unsaved), else follows the link.
+- A class with no students says so instead of an empty register.
+- `class_attendance_history` opened by its address goes to the class's
+  Attendance tab (it's only a pop-up's content). Nothing links to that
+  pop-up any more; it could be removed.
+- Fits a 360px phone: "Everyone present" drops its icon there.

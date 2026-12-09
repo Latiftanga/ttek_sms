@@ -1424,6 +1424,56 @@ class AttendanceInPlainWordsTests(AcademicsTestCase):
             self.assertNotIn('records', saved.get('HX-Trigger', ''), url_name)
 
 
+class OneAttendanceRegisterTests(AcademicsTestCase):
+    """Step C: one register (academics/includes/attendance_register.html)
+    wherever it opens; only where it saves and where Back goes differ."""
+
+    def setUp(self):
+        super().setUp()
+        self.klass = self.create_class('basic', 1)
+        self.klass.class_teacher = self.teacher
+        self.klass.save(update_fields=['class_teacher'])
+        self.student = self.create_student('Ama', 'STU-430', class_obj=self.klass)
+        today = timezone.localdate()
+        self.day = (today - timedelta(days=(today.isoweekday() - 1) % 7)).isoformat()
+
+    def _register(self, url, **headers):
+        response = self.client.get(url, HTTP_HX_REQUEST='true', **headers)
+        self.assertTemplateUsed(response, 'academics/includes/attendance_register.html')
+        return response
+
+    def test_each_way_in_saves_and_goes_back_to_the_right_place(self):
+        take = reverse('academics:class_attendance_take', args=[self.klass.pk])
+        teacher = reverse('core:take_attendance', args=[self.klass.pk])
+        tab = reverse('academics:class_detail', args=[self.klass.pk]) + '?tab=attendance'
+
+        page = self._register(f'{teacher}?date={self.day}')
+        self.assertContains(page, f'hx-post="{teacher}"')
+        self.assertContains(page, f'hx-get="{reverse("core:my_attendance")}"')  # Back, in place
+
+        page = self._register(f'{take}?date={self.day}')
+        self.assertContains(page, f'hx-post="{take}"')
+        self.assertContains(page, f'href="{reverse("academics:attendance_reports")}"')
+        self.assertContains(page, 'attendanceBack(this)')
+
+        page = self._register(f'{take}?date={self.day}&embed=tab')
+        self.assertContains(page, f'href="{tab}"')
+
+        session = AttendanceSession.objects.get(class_assigned=self.klass)
+        AttendanceRecord.objects.create(session=session, student=self.student, status='A')
+        edit = reverse('academics:class_attendance_edit', args=[self.klass.pk, session.pk])
+        page = self._register(edit)
+        self.assertContains(page, f'hx-post="{edit}"')
+        self.assertNotContains(page, 'btn btn-xs btn-outline gap-1 whitespace-nowrap')  # one day: no date menu
+        self.assertContains(page, '> Taken</span>')
+
+    def test_a_class_with_no_students_says_so(self):
+        self.student.delete()
+        page = self._register(reverse('core:take_attendance', args=[self.klass.pk]) + f'?date={self.day}')
+        self.assertContains(page, 'No students')
+        self.assertNotContains(page, 'Save attendance')
+
+
 class AcademicsAttendanceStaysOnPageTests(AcademicsTestCase):
     """
     The admin/class-detail attendance-taking flows (class_attendance_take,
@@ -2083,7 +2133,8 @@ class AttendanceEmptySessionsExcludedFromListsTests(AcademicsTestCase):
             created_by=self.teacher,
         )
         response = self.client.get(
-            reverse('academics:class_attendance_history', args=[self.klass.pk])
+            reverse('academics:class_attendance_history', args=[self.klass.pk]),
+            HTTP_HX_REQUEST='true',  # it's a pop-up's content
         )
         self.assertEqual(list(response.context['attendance_sessions']), [])
 
@@ -2095,11 +2146,20 @@ class AttendanceEmptySessionsExcludedFromListsTests(AcademicsTestCase):
         )
         AttendanceRecord.objects.create(session=session, student=self.student, status='P')
         response = self.client.get(
-            reverse('academics:class_attendance_history', args=[self.klass.pk])
+            reverse('academics:class_attendance_history', args=[self.klass.pk]),
+            HTTP_HX_REQUEST='true',  # it's a pop-up's content
         )
         sessions = list(response.context['attendance_sessions'])
         self.assertEqual(len(sessions), 1)
         self.assertEqual(sessions[0].pk, session.pk)
+
+    def test_history_opened_by_its_address_goes_to_the_attendance_tab(self):
+        """It's only a pop-up's content: alone it had no page (no styles)."""
+        response = self.client.get(reverse('academics:class_attendance_history', args=[self.klass.pk]))
+        self.assertRedirects(
+            response, reverse('academics:class_detail', args=[self.klass.pk]) + '?tab=attendance',
+            fetch_redirect_response=False,
+        )
 
     def test_empty_session_excluded_from_class_detail_attendance_tab(self):
         AttendanceSession.objects.create(

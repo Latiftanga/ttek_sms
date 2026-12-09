@@ -1,18 +1,17 @@
-// Shared by academics/templates/academics/partials/modal_attendance_take.html
-// and core/templates/core/teacher/partials/take_attendance_content.html - both
-// pages save the same session/student/status shape and share this markup
-// contract on #attendance-form:
+// The attendance register's script: academics/includes/attendance_register.html,
+// the one register a teacher (core/teacher/partials/take_attendance_content.html)
+// and an admin (academics/partials/modal_attendance_take.html) both use. On
+// #attendance-form it expects:
 //   - .student-row[data-name][data-adm], each containing input[type=radio]
 //     status buttons (values P/L/A/E; academics/includes/
 //     attendance_status_buttons.html) and buttons calling markAll(status)
 //     (academics/includes/attendance_bulk_bar.html)
 //   - #present-count / #late-count / #absent-count / #excused-count
 //   - #student-search (calls filterStudents(value)) and #search-scope-hint
-//   - optional #progress-present/-late/-absent/-excused (only the modal has
-//     these; updateSummary() no-ops that part when they're absent)
 //   - #attendance-sync-note (academics/includes/attendance_sync_note.html),
 //     where what hasn't reached the school yet is said; the server marks a
 //     save that went through with the X-Attendance-Saved header
+//   - Back/Cancel links that aren't htmx call attendanceBack(link)
 //
 // Wrapped in an IIFE: this script is re-fetched every time its owning
 // partial is swapped back in (e.g. changing the date), and top-level
@@ -21,9 +20,6 @@
 (function () {
     const form = document.getElementById('attendance-form');
     if (!form) return;
-
-    const totalStudents = document.querySelectorAll('.student-row').length;
-    const hasProgressStrip = !!document.getElementById('progress-present');
 
     function updateSummary() {
         let present = 0, late = 0, absent = 0, excused = 0;
@@ -38,13 +34,6 @@
         document.getElementById('absent-count').textContent = absent;
         document.getElementById('excused-count').textContent = excused;
 
-        if (hasProgressStrip) {
-            const pct = n => totalStudents > 0 ? (n / totalStudents * 100) + '%' : '0%';
-            document.getElementById('progress-present').style.width = pct(present);
-            document.getElementById('progress-late').style.width = pct(late);
-            document.getElementById('progress-absent').style.width = pct(absent);
-            document.getElementById('progress-excused').style.width = pct(excused);
-        }
     }
 
     function updateRowBackground(radio) {
@@ -158,7 +147,7 @@
     } else if (draft) {
         applyStatuses(draft.statuses);
         window.attendanceFormDirty = true;
-        let text = `Not saved yet: your marking from ${when(draft.at)} was kept on this ${DEVICE} and is back. Check it and tap Save Attendance.`;
+        let text = `Not saved yet: your marking from ${when(draft.at)} was kept on this ${DEVICE} and is back. Check it and tap Save attendance.`;
         if (draft.base !== serverState) {
             text += ' Someone has saved this day since, so check carefully.';
         }
@@ -199,7 +188,7 @@
         showNote('offline', OFFLINE_TEXT);
         retryLater();
     });
-    const RETRY_TEXT = `Couldn't save just now. Your marking is kept on this ${DEVICE}; tap Save Attendance to try again.`;
+    const RETRY_TEXT = `Couldn't save just now. Your marking is kept on this ${DEVICE}; tap Save attendance to try again.`;
     form.addEventListener('htmx:timeout', e => { if (e.detail.elt === form) showNote('offline', RETRY_TEXT); });
     form.addEventListener('htmx:responseError', e => { if (e.detail.elt === form) showNote('offline', RETRY_TEXT); });
     form.addEventListener('htmx:beforeOnLoad', e => {
@@ -306,6 +295,16 @@
                 window._navClickPending = false;  // base.html's "a menu link was tapped"
             }
         });
+        // Back and Cancel when they aren't htmx: close the pop-up the
+        // register is in, else follow the link (beforeunload asks then)
+        window.attendanceBack = function (link) {
+            const dialog = link.closest('dialog');
+            if (!dialog) return true;
+            if (window.attendanceFormDirty && !confirm(LEAVE)) return false;
+            window.attendanceFormDirty = false;
+            dialog.close();
+            return false;
+        };
         window.addEventListener('popstate', () => {
             if (window.attendanceFormDirty && !confirm(LEAVE)) {
                 history.pushState(null, '', location.href);

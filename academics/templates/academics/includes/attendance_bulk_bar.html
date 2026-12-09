@@ -7,12 +7,12 @@ Buttons call markAll(); the counts are filled by static/js/attendance-take.js.
 {% endcomment %}
 <div class="flex items-center gap-2">
     <button type="button" onclick="markAll('P')"
-            class="flex-1 sm:flex-none px-6 flex items-center justify-center gap-1.5 h-11 rounded-full bg-success text-success-content font-bold text-sm shadow-sm hover:shadow-md hover:brightness-110 touch-action-manipulation active:scale-95 transition-all whitespace-nowrap">
-        <i class="fa-solid fa-check-double text-xs"></i>
+            class="flex-1 min-w-0 sm:flex-none px-3 flex items-center justify-center gap-1.5 h-11 rounded-full bg-success text-success-content font-bold text-sm shadow-sm hover:shadow-md hover:brightness-110 touch-action-manipulation active:scale-95 transition-all whitespace-nowrap">
+        <span class="hidden sm:inline"><i class="fa-solid fa-check-double text-xs"></i></span>
         Everyone present
     </button>
-    <div class="dropdown dropdown-end">
-        <button type="button" tabindex="0" class="btn btn-ghost h-11 rounded-full gap-1 font-semibold touch-action-manipulation">
+    <div class="dropdown dropdown-end shrink-0">
+        <button type="button" tabindex="0" class="btn btn-ghost h-11 px-2 rounded-full gap-1 font-semibold whitespace-nowrap touch-action-manipulation">
             Mark all as…
             <i class="fa-solid fa-chevron-down text-[0.6rem]"></i>
         </button>

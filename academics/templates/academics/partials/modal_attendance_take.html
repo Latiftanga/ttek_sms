@@ -1,198 +1,25 @@
-{% load core_tags static %}
-
-<style>
-.touch-action-manipulation {
-    touch-action: manipulation;
-    -webkit-tap-highlight-color: transparent;
-}
-.htmx-request .btn-loading-text { display: none; }
-.htmx-request .btn-loading-spinner { display: inline-flex; }
-.btn-loading-spinner { display: none; }
-</style>
-
-<!-- Sticky top action bar -->
-<!-- The negative margin bleeds this edge-to-edge against the ambient p-6
-     padding of the modal-box / #main-content this partial normally loads
-     into. The Class Detail "Attendance" tab swaps this straight into
-     #tab-attendance instead, which has no padding of its own to cancel out
-     - applying the same offset there would push the bar past the card's
-     own border. -->
-<div class="sticky top-0 z-20 bg-base-100/95 backdrop-blur-sm border-b border-base-200 {% if not in_tab %}-mx-6{% endif %} px-4 pt-3 pb-2 mb-0 flex flex-col gap-2">
-
-    <!-- Header row -->
-    <div class="flex items-center gap-2">
-        <a href="{% url 'academics:attendance_reports' %}"
-           onclick="event.preventDefault();
-                    var d=this.closest('dialog'); var t=this.closest('#tab-attendance');
-                    if(d) d.close();
-                    else if(t) window.location.href='{% url 'academics:class_detail' class.pk %}?tab=attendance';
-                    else window.location.href='{% url 'academics:attendance_reports' %}';"
-           class="btn btn-ghost btn-sm btn-circle shrink-0"
-           title="Back">
-            <i class="fa-solid fa-arrow-left"></i>
-        </a>
-        <div class="flex-1 min-w-0">
-            <div class="font-bold text-sm leading-tight truncate">
-                {{ class.name }}{% if is_lesson and subject %} &bull; {{ subject.name }}{% endif %}
-            </div>
-            <div class="text-xs text-base-content/50">
-                {% if not is_lesson and not is_edit %}
-                <div class="dropdown">
-                    <button type="button" tabindex="0" class="btn btn-xs btn-outline gap-1 whitespace-nowrap">
-                        {{ date|date:"D, d M" }}
-                        <i class="fa-solid fa-chevron-down text-[0.6rem]"></i>
-                    </button>
-                    <ul tabindex="0" class="dropdown-content menu menu-sm bg-base-100 rounded-box shadow-lg border border-base-200 w-48 z-50 mt-1 max-h-72 overflow-y-auto flex-nowrap">
-                        {% for d in pickable_dates %}
-                        <li>
-                            <a hx-get="{% url 'academics:class_attendance_take' class.pk %}?date={{ d.value }}{% if in_tab %}&embed=tab{% endif %}"
-                               hx-target="{{ reload_target|default:'#main-content' }}"
-                               {% if not in_tab %}hx-push-url="true"{% endif %}
-                               class="flex items-center justify-between {% if d.selected %}active{% endif %}">
-                                <span>{{ d.label }}</span>
-                                {% if d.marked %}<i class="fa-solid fa-check text-success text-xs"></i>{% endif %}
-                            </a>
-                        </li>
-                        {% endfor %}
-                    </ul>
-                </div>
-                {% elif is_lesson %}
-                <!-- Changing the date routes back to the lesson list rather than
-                     reloading this same timetable entry - which lessons exist on
-                     a given day depends on the day, so the list is what recomputes
-                     that; staying pinned to this entry could land on a date its
-                     schedule doesn't even run on. -->
-                <div class="dropdown">
-                    <button type="button" tabindex="0" class="btn btn-xs btn-outline gap-1 whitespace-nowrap">
-                        {{ date|date:"D, d M" }}
-                        <i class="fa-solid fa-chevron-down text-[0.6rem]"></i>
-                    </button>
-                    <ul tabindex="0" class="dropdown-content menu menu-sm bg-base-100 rounded-box shadow-lg border border-base-200 w-48 z-50 mt-1 max-h-72 overflow-y-auto flex-nowrap">
-                        {% for d in pickable_dates %}
-                        <li>
-                            <a hx-get="{% url 'academics:lesson_attendance_list' class.pk %}?date={{ d.value }}"
-                               hx-target="{{ reload_target|default:'#main-content' }}"
-                               class="flex items-center justify-between {% if d.selected %}active{% endif %}">
-                                <span>{{ d.label }}</span>
-                                {% if d.marked %}<i class="fa-solid fa-check text-success text-xs"></i>{% endif %}
-                            </a>
-                        </li>
-                        {% endfor %}
-                    </ul>
-                </div>
-                {% else %}
-                {{ date|date:"l, j M Y" }}{% if is_edit %} &bull; Editing{% endif %}
-                {% endif %}
-                {% if attendance_taken %}
-                <span class="badge badge-success badge-xs align-middle ml-1"><i class="fa-solid fa-check text-[0.55rem]"></i> Taken</span>
-                {% else %}
-                <span class="badge badge-ghost badge-xs align-middle ml-1">Not taken yet</span>
-                {% endif %}
-            </div>
-        </div>
-    </div>
-
-    {% include "academics/includes/attendance_bulk_bar.html" %}
-
-    <!-- Search -->
-    <div class="relative">
-        <i class="fa-solid fa-search absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40 text-xs pointer-events-none"></i>
-        <input type="search" inputmode="search" autocomplete="off"
-               id="student-search" placeholder="Search student..."
-               class="input input-sm input-bordered w-full pl-8"
-               oninput="filterStudents(this.value)" />
-    </div>
-    <!-- Shown only while a search is active, so the bulk status buttons
-         above don't silently look global when they're actually scoped to
-         the filtered rows. -->
-    <div id="search-scope-hint" class="hidden text-xs text-base-content/50 -mt-1"></div>
-</div>
-
-{% if date_notice %}
-<div class="alert alert-warning py-2 mb-2 text-xs flex items-center gap-2">
-    <i class="fa-solid fa-calendar-day shrink-0"></i>
-    {{ date_notice }}
-</div>
+{% comment %}
+The admin's register: a class's daily register (on its own page, or in
+the class page's Attendance tab when in_tab), a past day being changed
+(is_edit, in a pop-up or the tab), or one lesson's (is_lesson). The
+register itself is academics/includes/attendance_register.html, shared
+with the teacher's. The date menu changes the address bar only for a
+class's daily register on its own page.
+{% endcomment %}
+{% with target=reload_target|default:"#main-content" %}
+{% if is_lesson and timetable_entry_id %}
+    {% url 'academics:take_lesson_attendance' timetable_entry_id as post_url %}
+    {% url 'academics:lesson_attendance_list' class.pk as list_url %}
+    {% include "academics/includes/attendance_register.html" with register_post_url=post_url register_target=target register_back_url=list_url register_date_url=list_url %}
+{% elif in_tab %}
+    {% if is_edit %}{% url 'academics:class_attendance_edit' class.pk session.pk as post_url %}{% else %}{% url 'academics:class_attendance_take' class.pk as post_url %}{% url 'academics:class_attendance_take' class.pk as date_url %}{% endif %}
+    {% url 'academics:class_detail' class.pk as class_url %}
+    {% with tab_url=class_url|add:"?tab=attendance" %}
+    {% include "academics/includes/attendance_register.html" with register_post_url=post_url register_target=target register_back_url=tab_url register_date_url=date_url register_date_suffix="&embed=tab" %}
+    {% endwith %}
+{% else %}
+    {% if is_edit %}{% url 'academics:class_attendance_edit' class.pk session.pk as post_url %}{% else %}{% url 'academics:class_attendance_take' class.pk as post_url %}{% url 'academics:class_attendance_take' class.pk as date_url %}{% endif %}
+    {% url 'academics:attendance_reports' as back_url %}
+    {% include "academics/includes/attendance_register.html" with register_post_url=post_url register_target=target register_back_url=back_url register_date_url=date_url register_date_push=True %}
 {% endif %}
-{% if not attendance_taken %}
-<div class="alert alert-info py-2 {% if not in_tab %}-mx-6{% endif %} px-4 mb-2 text-xs flex items-center gap-2">
-    <i class="fa-solid fa-circle-info shrink-0"></i>
-    Not taken yet for this day. Everyone starts as Present: tap the students who are late or absent, then Save.
-</div>
-{% endif %}
-
-<!-- Thin progress strip under sticky bar -->
-<div class="flex h-1.5 {% if not in_tab %}-mx-6{% endif %} mb-3" id="progress-strip">
-    <div class="bg-success transition-all duration-300" id="progress-present" style="width:0%"></div>
-    <div class="bg-warning transition-all duration-300" id="progress-late" style="width:0%"></div>
-    <div class="bg-error transition-all duration-300" id="progress-absent" style="width:0%"></div>
-    <div class="bg-info transition-all duration-300" id="progress-excused" style="width:0%"></div>
-</div>
-
-<form method="post" id="attendance-form"
-      {% if is_lesson and timetable_entry_id %}
-      action="{% url 'academics:take_lesson_attendance' timetable_entry_id %}"
-      hx-post="{% url 'academics:take_lesson_attendance' timetable_entry_id %}"
-      {% elif is_edit %}
-      action="{% url 'academics:class_attendance_edit' class.pk session.pk %}"
-      hx-post="{% url 'academics:class_attendance_edit' class.pk session.pk %}"
-      {% else %}
-      action="{% url 'academics:class_attendance_take' class.pk %}"
-      hx-post="{% url 'academics:class_attendance_take' class.pk %}"
-      {% endif %}
-      hx-target="{{ reload_target|default:'#main-content' }}"
-      hx-swap="innerHTML"
-      hx-disabled-elt="find button[type=submit]"
-              hx-request='{"timeout": 30000}'
-              data-handles-offline>
-    {% csrf_token %}
-    <input type="hidden" name="date" value="{{ date|date:'Y-m-d' }}">
-
-    <!-- Student list — natural page scroll, no nested container -->
-    <div class="divide-y divide-base-200 pb-20">
-        {% for item in student_list %}
-        <div class="student-row px-1 py-2.5 transition-colors
-                    {% if item.status == 'P' %}bg-success/10
-                    {% elif item.status == 'A' %}bg-error/10
-                    {% elif item.status == 'L' %}bg-warning/10
-                    {% elif item.status == 'E' %}bg-info/10{% endif %}"
-             data-student-id="{{ item.obj.pk }}"
-             data-name="{{ item.obj.full_name|lower }}"
-             data-adm="{{ item.obj.admission_number|lower }}">
-
-            <!-- Name row -->
-            <div class="flex items-center gap-2 mb-2">
-                <span class="w-7 h-7 rounded-full bg-base-200 text-xs font-bold flex items-center justify-center shrink-0 text-base-content/50">
-                    {{ forloop.counter }}
-                </span>
-                <div class="min-w-0 flex-1">
-                    <div class="font-semibold text-sm leading-snug">{{ item.obj.full_name }}</div>
-                    <div class="text-xs text-base-content/50 font-mono">{{ item.obj.admission_number }}</div>
-                </div>
-            </div>
-
-            {% include "academics/includes/attendance_status_buttons.html" %}
-        </div>
-        {% endfor %}
-    </div>
-
-    <!-- Sticky save bar -->
-    <div class="sticky bottom-0 {% if not in_tab %}-mx-6{% endif %} px-4 py-3 bg-base-100/95 backdrop-blur-sm border-t border-base-200 flex flex-wrap gap-x-3 gap-y-2">
-        {% include "academics/includes/attendance_sync_note.html" %}
-        <button type="button"
-                class="btn touch-action-manipulation"
-                onclick="var d=this.closest('dialog'); var t=this.closest('#tab-attendance');
-                         if(d) d.close();
-                         else if(t) window.location.href='{% url 'academics:class_detail' class.pk %}?tab=attendance';
-                         else window.location.href='{% if is_lesson %}{% url 'academics:lesson_attendance_list' class.pk %}{% else %}{% url 'academics:attendance_reports' %}{% endif %}';">
-            Cancel
-        </button>
-        <button type="submit"
-                class="btn btn-primary flex-1 gap-2 touch-action-manipulation">
-            <span class="btn-loading-text"><i class="fa-solid fa-cloud-arrow-up"></i> Save Attendance</span>
-            <span class="btn-loading-spinner"><span class="loading loading-spinner loading-sm"></span> Saving…</span>
-        </button>
-    </div>
-</form>
-
-<script src="{% static 'js/attendance-take.js' %}"></script>
+{% endwith %}

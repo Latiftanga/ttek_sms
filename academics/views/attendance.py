@@ -335,6 +335,10 @@ def class_attendance_edit(request, pk, session_pk):
 def class_attendance_history(request, pk):
     """Show class attendance history in a modal."""
     class_obj = get_object_or_404(Class, pk=pk)
+    # Only a pop-up's content: opened by its address it had no page
+    # around it (no styles), so go where the same history is shown
+    if not request.htmx:
+        return redirect(reverse('academics:class_detail', args=[pk]) + '?tab=attendance')
 
     # Use annotations to get counts in a single query instead of N+1. Excludes
     # sessions with zero records - opening the "take attendance" screen

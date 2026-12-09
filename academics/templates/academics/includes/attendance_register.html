@@ -1,0 +1,168 @@
+{% load static %}
+{% comment %}
+The attendance register: the same for a teacher (My Attendance) and an
+admin (class page, its Attendance tab, a lesson, editing a past day), on
+a page, in a tab or in a pop-up. The two pages around it say only where it
+saves, where Back goes and where the date menu leads:
+
+  register_post_url    where Save posts
+  register_target      what the saved register replaces (hx-target)
+  register_back_url    Back and Cancel
+  register_back_hx     true: Back swaps #main-content in place (htmx);
+                       else a normal link, or closing the pop-up it's in
+  register_date_url    the date menu's address (?date= is added); none: the
+                       date is shown, not picked (editing one past day)
+  register_date_suffix more for the date menu's address ("&embed=tab")
+  register_date_push   the date menu changes the address bar
+  register_date_target what the date menu replaces (default: register_target)
+
+From the page: class, date, student_list ([{'obj', 'status'}]),
+attendance_taken, pickable_dates, and optionally subject (a lesson),
+is_homeroom, is_edit, date_notice.
+Script: static/js/attendance-take.js.
+{% endcomment %}
+
+<style>
+.touch-action-manipulation { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+#attendance-form.htmx-request .register-save-idle { display: none; }
+#attendance-form:not(.htmx-request) .register-save-busy { display: none; }
+</style>
+
+<!-- Header -->
+<div class="flex items-center gap-2 mb-3">
+    <a href="{{ register_back_url }}"
+       {% if register_back_hx %}hx-get="{{ register_back_url }}" hx-target="#main-content" hx-push-url="true"{% else %}onclick="return attendanceBack(this)"{% endif %}
+       class="btn btn-ghost btn-sm btn-circle shrink-0" title="Back" aria-label="Back">
+        <i class="fa-solid fa-arrow-left"></i>
+    </a>
+    <div class="flex-1 min-w-0">
+        <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-base font-bold leading-tight">{{ class.name }}{% if subject %} · {{ subject.name }}{% endif %}</h1>
+            {% if is_homeroom %}<span class="badge badge-primary badge-sm">Class teacher</span>{% endif %}
+        </div>
+        <div class="flex items-center gap-1 mt-0.5 text-xs text-base-content/60">
+            {% if register_date_url %}
+            <div class="dropdown">
+                <button type="button" tabindex="0" class="btn btn-xs btn-outline gap-1 whitespace-nowrap">
+                    {{ date|date:"D, d M" }}
+                    <i class="fa-solid fa-chevron-down text-[0.6rem]"></i>
+                </button>
+                <ul tabindex="0" class="dropdown-content menu menu-sm bg-base-100 rounded-box shadow-lg border border-base-200 w-48 z-50 mt-1 max-h-72 overflow-y-auto flex-nowrap">
+                    {% for d in pickable_dates %}
+                    <li>
+                        <a hx-get="{{ register_date_url }}?date={{ d.value }}{{ register_date_suffix|default:'' }}"
+                           hx-target="{{ register_date_target|default:register_target }}"
+                           {% if register_date_push %}hx-push-url="true"{% endif %}
+                           class="flex items-center justify-between {% if d.selected %}active{% endif %}">
+                            <span>{{ d.label }}</span>
+                            {% if d.marked %}<i class="fa-solid fa-check text-success text-xs"></i>{% endif %}
+                        </a>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% else %}
+            <span class="font-medium">{{ date|date:"l, j M Y" }}</span>
+            {% endif %}
+            {% if attendance_taken %}
+            <span class="badge badge-success badge-xs"><i class="fa-solid fa-check text-[0.55rem]"></i> Taken</span>
+            {% else %}
+            <span class="badge badge-ghost badge-xs">Not taken yet</span>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+{% if date_notice %}
+<div class="alert alert-warning py-2 mb-3 text-xs flex items-center gap-2">
+    <i class="fa-solid fa-calendar-day shrink-0"></i>
+    {{ date_notice }}
+</div>
+{% endif %}
+{% if not attendance_taken and student_list %}
+<div class="alert alert-info py-2 mb-3 text-xs flex items-center gap-2">
+    <i class="fa-solid fa-circle-info shrink-0"></i>
+    Not taken yet for this day. Everyone starts as Present: tap the students who are late or absent, then Save.
+</div>
+{% endif %}
+
+<div class="card bg-base-100 shadow-sm border border-base-200">
+    <div class="card-body p-0">
+        <form method="post" id="attendance-form"
+              action="{{ register_post_url }}"
+              hx-post="{{ register_post_url }}"
+              hx-target="{{ register_target }}"
+              hx-swap="innerHTML"
+              hx-disabled-elt="find button[type=submit]"
+              hx-request='{"timeout": 30000}'
+              data-handles-offline>
+            {% csrf_token %}
+            <input type="hidden" name="date" value="{{ date|date:'Y-m-d' }}">
+
+            {% if student_list %}
+            <!-- Bulk buttons, count and search: stay in view while scrolling -->
+            <div class="sticky top-0 z-10 flex flex-col gap-2 px-3 py-2.5 border-b border-base-200 bg-base-100/95 backdrop-blur-sm rounded-t-box">
+                {% include "academics/includes/attendance_bulk_bar.html" %}
+                <div class="relative">
+                    <i class="fa-solid fa-search absolute left-3 top-1/2 -translate-y-1/2 text-base-content/40 text-xs pointer-events-none"></i>
+                    <input type="search" inputmode="search" autocomplete="off"
+                           id="student-search" placeholder="Find a student…"
+                           class="input input-sm input-bordered w-full pl-8 touch-action-manipulation"
+                           oninput="filterStudents(this.value)">
+                </div>
+                <!-- Shown only while a search is active: the bulk buttons
+                     then apply only to the students shown -->
+                <div id="search-scope-hint" class="hidden text-xs text-base-content/50"></div>
+            </div>
+
+            <div class="divide-y divide-base-200">
+                {% for item in student_list %}
+                <div class="student-row px-3 py-2.5 transition-colors
+                            {% if item.status == 'P' %}bg-success/10{% elif item.status == 'A' %}bg-error/10{% elif item.status == 'L' %}bg-warning/10{% elif item.status == 'E' %}bg-info/10{% endif %}"
+                     data-student-id="{{ item.obj.pk }}"
+                     data-name="{{ item.obj.full_name|lower }}"
+                     data-adm="{{ item.obj.admission_number|lower }}">
+                    <div class="flex items-center gap-2 mb-2">
+                        <span class="w-7 h-7 rounded-full bg-base-200 text-xs font-bold flex items-center justify-center shrink-0 text-base-content/50">{{ forloop.counter }}</span>
+                        <div class="w-8 h-8 rounded-full bg-base-300 text-base-content flex items-center justify-center shrink-0">
+                            {% if item.obj.photo %}
+                            <img src="{{ item.obj.photo.url }}" alt="" class="w-full h-full rounded-full object-cover" loading="lazy" decoding="async" />
+                            {% else %}
+                            <span class="text-xs font-bold">{{ item.obj.first_name|slice:":1" }}{{ item.obj.last_name|slice:":1" }}</span>
+                            {% endif %}
+                        </div>
+                        <div class="min-w-0 flex-1">
+                            <p class="font-semibold text-sm leading-snug">{{ item.obj.full_name }}</p>
+                            <p class="text-xs text-base-content/50 font-mono">{{ item.obj.admission_number }}</p>
+                        </div>
+                    </div>
+                    {% include "academics/includes/attendance_status_buttons.html" %}
+                </div>
+                {% endfor %}
+            </div>
+
+            <!-- Save: stays in view at the bottom -->
+            <div class="sticky bottom-0 flex flex-wrap items-center gap-x-3 gap-y-2 p-3 border-t border-base-200 bg-base-100/95 backdrop-blur-sm rounded-b-box">
+                {% include "academics/includes/attendance_sync_note.html" %}
+                <a href="{{ register_back_url }}"
+                   {% if register_back_hx %}hx-get="{{ register_back_url }}" hx-target="#main-content" hx-push-url="true"{% else %}onclick="return attendanceBack(this)"{% endif %}
+                   class="btn btn-ghost touch-action-manipulation">Cancel</a>
+                <button type="submit" class="btn btn-primary flex-1 sm:flex-none sm:min-w-[140px] ml-auto gap-2 touch-action-manipulation">
+                    <span class="register-save-idle"><i class="fa-solid fa-cloud-arrow-up"></i> Save attendance</span>
+                    <span class="register-save-busy"><span class="loading loading-spinner loading-sm"></span> Saving…</span>
+                </button>
+            </div>
+            {% else %}
+            <div class="text-center py-12 px-4">
+                <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-base-200 flex items-center justify-center">
+                    <i class="fa-solid fa-users-slash text-base-content/30 text-2xl"></i>
+                </div>
+                <h3 class="font-semibold text-base-content/70">No students</h3>
+                <p class="text-sm text-base-content/50">This class has no active students on this day.</p>
+            </div>
+            {% endif %}
+        </form>
+    </div>
+</div>
+
+<script src="{% static 'js/attendance-take.js' %}"></script>
