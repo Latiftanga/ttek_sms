@@ -515,7 +515,7 @@ def _save_category(request, category=None):
         max_assessments = 0
     default_max_marks = _safe_decimal_or_none(values['default_max_marks'])
     if values['default_max_marks'] and default_max_marks is None:
-        return refuse('"Usually marked out of" must be a number.')
+        return refuse('"Usual total marks" must be a number.')
 
     if category is None:
         category = AssessmentCategory(

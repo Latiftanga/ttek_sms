@@ -5,7 +5,6 @@ app_name = 'gradebook'
 
 urlpatterns = [
     path('', views.index, name='index'),
-    path('progress/<int:class_id>/', views.class_progress_detail, name='class_progress_detail'),
     path('settings/', views.gradebook_settings, name='settings'),
     path('settings/report-card/', views.report_card_config_update, name='report_card_config_update'),
     path('settings/grade-alerts/', views.grade_alert_config_update, name='grade_alert_config_update'),

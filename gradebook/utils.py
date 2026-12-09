@@ -1512,3 +1512,92 @@ def marking_grid(term):
             row_cells.append(dict(cell, subject=subject) if cell else None)
         rows.append({'class': class_obj, 'cells': row_cells})
     return {'subjects': subjects, 'rows': rows}
+
+
+# How many "still to do" lines the gradebook page lists before "and N more"
+MARKS_TODO_LIMIT = 8
+
+
+def marks_overview(term):
+    """
+    Have all the marks for ``term`` been entered? For the admin's gradebook
+    page, in plain words: built on marking_grid, so the grid behind
+    "Show all subjects at once" always agrees with it.
+
+    Returns {
+      'grid': marking_grid(term),
+      'classes': per class {'class', 'subjects', 'missing', 'without_assessments',
+                 'no_subjects', 'status'}; subjects are
+                 {'subject', 'teacher', 'assessments', 'students', 'missing', 'entered',
+                 'expected'},
+      'classes_done', 'classes_total',
+      'todo': marks missing, [{'class', 'subject', 'teacher', 'missing'}],
+      'more_todo': how many past MARKS_TODO_LIMIT,
+      'no_subjects': classes with students taking no subject, [{'class', 'count'}],
+      'all_in': every class has assessments and none is missing a mark,
+    }
+    A class's status: 'missing', 'none' (no assessments yet) or 'done'.
+    """
+    grid = marking_grid(term)
+    result = {'grid': grid, 'classes': [], 'classes_done': 0, 'classes_total': 0,
+              'todo': [], 'more_todo': 0, 'no_subjects': [], 'all_in': False}
+    if not term or not grid['rows']:
+        return result
+
+    class_ids = [row['class'].pk for row in grid['rows']]
+    class_subjects = ClassSubject.objects.filter(class_assigned_id__in=class_ids)
+    teachers = {
+        (cs.class_assigned_id, cs.subject_id): cs.teacher
+        for cs in class_subjects.select_related('teacher')
+    }
+    # Students in each class this term taking no subject at all: no marks
+    # are expected from them, so they'd get no report card
+    members = _class_members(class_ids, term)
+    takers = _subject_takers([cs.pk for cs in class_subjects], term)
+    taking = {}
+    for cs in class_subjects:
+        taking.setdefault(cs.class_assigned_id, set()).update(takers.get(cs.pk, set()))
+
+    todo = []
+    for row in grid['rows']:
+        klass = row['class']
+        subjects = []
+        for cell in row['cells']:
+            if not cell:
+                continue
+            subjects.append({
+                'subject': cell['subject'],
+                'teacher': teachers.get((klass.pk, cell['subject'].pk)),
+                'assessments': cell['tests'],
+                'students': cell['students'],
+                'entered': cell['entered'],
+                'expected': cell['expected'],
+                'missing': cell['expected'] - cell['entered'],
+            })
+        missing = sum(s['missing'] for s in subjects)
+        with_assessments = [s for s in subjects if s['assessments']]
+        no_subjects = len(members.get(klass.pk, set()) - taking.get(klass.pk, set()))
+        status = 'missing' if missing else ('done' if with_assessments else 'none')
+        result['classes'].append({
+            'class': klass,
+            'subjects': subjects,
+            'missing': missing,
+            'without_assessments': [s for s in subjects if not s['assessments']],
+            'no_subjects': no_subjects,
+            'status': status,
+        })
+        result['classes_total'] += 1
+        if status == 'done':
+            result['classes_done'] += 1
+        if no_subjects:
+            result['no_subjects'].append({'class': klass, 'count': no_subjects})
+        for s in subjects:
+            if s['missing']:
+                todo.append({'class': klass, 'subject': s['subject'], 'teacher': s['teacher'],
+                             'missing': s['missing']})
+
+    result['todo'] = todo[:MARKS_TODO_LIMIT]
+    result['more_todo'] = max(0, len(todo) - MARKS_TODO_LIMIT)
+    result['all_in'] = (result['classes_done'] == result['classes_total']
+                        and not todo and not result['no_subjects'])
+    return result

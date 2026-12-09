@@ -40,7 +40,7 @@ new_assessment_date.
                value="{{ new_assessment_date|date:'Y-m-d' }}">
     </label>
     <label class="flex flex-col gap-1">
-        <span class="text-xs text-base-content/70">Marked out of</span>
+        <span class="text-xs text-base-content/70">Total marks</span>
         <input type="number" name="points_possible" required min="1" max="9999" step="0.5"
                class="input input-bordered input-sm w-24" x-model="marks">
     </label>

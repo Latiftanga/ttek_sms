@@ -2356,7 +2356,7 @@ class ChangeAssessmentFromColumnTests(PastTermTestCase):
         Score.objects.create(student=self.esi, assignment=self.ct, points=18)
         self._login(self.teacher_user)
         response = self._edit(points_possible='15')
-        self.assertIn("can't be marked out of less", response['HX-Trigger'])
+        self.assertIn("its total marks can't be less", response['HX-Trigger'])
         self.ct.refresh_from_db()
         self.assertEqual(self.ct.points_possible, Decimal(20))
 
@@ -2902,7 +2902,7 @@ class TestsBelongToAClassTests(PastTermTestCase):
 
         self._login(self.admin)
         response = self.client.get(reverse('gradebook:index'))
-        self.assertContains(response, 'Marking progress')
+        self.assertContains(response, 'Show all subjects at once')
 
         self._login(self.teacher_user)
         response = self.client.get(reverse('core:my_grading'))
@@ -2910,6 +2910,45 @@ class TestsBelongToAClassTests(PastTermTestCase):
         self.assertEqual((item['assignments'], item['missing'], item['progress']), (1, 0, 100))
         exam = next(c for c in item['categories'] if c['category'] == self.exam)
         self.assertEqual(exam['count'], 1)
+
+    def test_gradebook_page_says_what_is_still_to_do(self):
+        from gradebook.utils import marks_overview
+
+        # Yaw is in B5 but takes no subject: no marks expected, no report card
+        yaw = Student.objects.create(
+            first_name='Yaw', last_name='Darko', admission_number='S-9', date_of_birth=date(2016, 1, 1),
+            admission_date=date(2025, 9, 1), current_class=self.b5, status=Student.Status.ACTIVE,
+        )
+        Enrollment.objects.create(student=yaw, academic_year=self.this_year, class_assigned=self.b5,
+                                  status=Enrollment.Status.ACTIVE, entry_date=self.this_year.start_date)
+
+        o = marks_overview(self.term)
+        self.assertEqual((o['classes_done'], o['classes_total'], o['all_in']), (0, 2, False))
+        self.assertEqual([(t['class'], t['subject'], t['teacher'], t['missing']) for t in o['todo']],
+                         [(self.b4, self.maths, self.teacher, 1), (self.b5, self.maths, None, 1)])
+        self.assertEqual([(n['class'], n['count']) for n in o['no_subjects']], [(self.b5, 1)])
+
+        self._login(self.admin)
+        page = self.client.get(reverse('gradebook:index'))
+        self.assertContains(page, '<strong>0 of 2</strong> classes have all their marks in', html=False)
+        self.assertContains(page, 'Ama Mensah')
+        self.assertContains(page, '(no teacher set)')
+        self.assertContains(page, f'{self.b5.name} (1)')
+        self.assertContains(page, 'Show all subjects at once')
+        for gone in ('Score Entry Progress', 'Recent Activity', 'Assign.'):
+            self.assertNotContains(page, gone)
+
+        Score.objects.create(student=self.esi, assignment=self.b4_test, points=40)
+        Score.objects.create(student=self.kofi, assignment=self.b5_test, points=60)
+        o = marks_overview(self.term)
+        self.assertEqual((o['classes_done'], o['todo'], o['all_in']), (2, [], False))  # Yaw still
+
+        StudentSubjectEnrollment.objects.create(student=yaw, class_subject=self.cs_b5, is_active=True)
+        Score.objects.create(student=yaw, assignment=self.b5_test, points=50)
+        self.assertTrue(marks_overview(self.term)['all_in'])
+        page = self.client.get(reverse('gradebook:index'))
+        self.assertContains(page, 'All the marks are in, for every class.')
+        self.assertContains(page, 'Calculate grades')
 
     # ---- Category setup in plain language ----
 
@@ -3372,7 +3411,8 @@ class OneScorePageTests(ScorePageTestCase):
         self.assertEqual(response.context['card_back_url'], f'{url}?view=table')
         body = response.content.decode()
         self.assertIn('Student 1 of', body)
-        self.assertIn('of 1 assessment marked', body)
+        self.assertIn('Marks entered for', body)
+        self.assertIn('</span> of 1 assessment', body)
         self.assertIn('tab-active', body.split('All marks')[0][-400:])  # All marks is the open tab
 
     def test_admins_page_has_the_same_tabs_and_card(self):

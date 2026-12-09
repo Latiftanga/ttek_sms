@@ -25,7 +25,7 @@
                    hx-get="{% url 'gradebook:score_entry' %}"
                    hx-target="#main-content"
                    hx-push-url="true">
-                    <i class="fa-solid fa-pen-to-square text-primary"></i> Enter Scores
+                    <i class="fa-solid fa-pen-to-square text-primary"></i> Enter marks
                 </a>
             </li>
             <li>
@@ -64,91 +64,151 @@
     </div>
 </div>
 
-<!-- Stats Section -->
-<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 lg:gap-6 mb-8">
-    <div class="card bg-base-100 shadow-sm border border-base-200">
-        <div class="card-body p-3 md:p-4">
-            <div class="flex items-center gap-2 md:gap-3">
-                <div class="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
-                    <i class="fa-solid fa-chalkboard text-primary text-base md:text-xl"></i>
-                </div>
-                <div class="min-w-0">
-                    <div class="text-xl md:text-2xl font-bold text-primary">{{ stats.classes }}</div>
-                    <div class="text-xs text-base-content/60">Classes</div>
-                </div>
-            </div>
-        </div>
+{% with o=overview %}
+{% if not current_term %}
+<div class="alert alert-warning mb-6">
+    <i class="fa-solid fa-triangle-exclamation"></i>
+    <span>No term is open, so there are no marks to show. Set the current term in Settings.</span>
+</div>
+{% elif not o.classes %}
+<div class="card bg-base-100 shadow-sm border border-base-200 mb-6">
+    <div class="card-body p-5 text-center">
+        <p class="font-semibold">No classes with subjects yet</p>
+        <p class="text-sm text-base-content/60">Give your classes their subjects (Academics, then Classes), and teachers can start entering marks.</p>
     </div>
-    <div class="card bg-base-100 shadow-sm border border-base-200">
-        <div class="card-body p-3 md:p-4">
-            <div class="flex items-center gap-2 md:gap-3">
-                <div class="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-secondary/10 flex items-center justify-center flex-shrink-0">
-                    <i class="fa-solid fa-user-graduate text-secondary text-base md:text-xl"></i>
-                </div>
-                <div class="min-w-0">
-                    <div class="text-xl md:text-2xl font-bold text-secondary">{{ stats.students }}</div>
-                    <div class="text-xs text-base-content/60">Students</div>
-                </div>
-            </div>
+</div>
+{% else %}
+
+{# 1. The answer: are all the marks in, and what's still to do #}
+<div class="card bg-base-100 shadow-sm border {% if o.all_in %}border-success/50{% else %}border-base-200{% endif %} mb-6">
+    <div class="card-body p-4 sm:p-5 gap-3">
+        <h2 class="font-bold text-base sm:text-lg">Marks for {{ current_term.name }}</h2>
+        <p class="text-base">
+            {% if o.all_in %}
+            <i class="fa-solid fa-circle-check text-success mr-1"></i>
+            All the marks are in, for every class.
+            {% else %}
+            <strong>{{ o.classes_done }} of {{ o.classes_total }}</strong> class{{ o.classes_total|pluralize:"es" }} {{ o.classes_done|pluralize:"has,have" }} all {{ o.classes_done|pluralize:"its,their" }} marks in.
+            {% endif %}
+        </p>
+
+        {% if o.todo or o.no_subjects %}
+        <div>
+            <p class="text-sm font-semibold mb-1">Still to do:</p>
+            <ul class="space-y-1.5 text-sm">
+                {% for item in o.todo %}
+                <li class="flex items-start gap-2">
+                    <i class="fa-solid fa-circle text-[6px] mt-2 text-error shrink-0"></i>
+                    <span>
+                        <a href="{% url 'gradebook:score_entry_form' item.class.pk item.subject.pk %}" class="link link-hover font-semibold">{{ item.class.name }} {{ item.subject.name }}</a>:
+                        {{ item.missing }} mark{{ item.missing|pluralize }} missing{% if item.teacher %} <span class="text-base-content/60">({{ item.teacher }})</span>{% else %} <span class="text-base-content/60">(no teacher set)</span>{% endif %}
+                    </span>
+                </li>
+                {% endfor %}
+                {% if o.more_todo %}
+                <li class="text-base-content/60 pl-4">And {{ o.more_todo }} more: see the classes below.</li>
+                {% endif %}
+                {% if o.no_subjects %}
+                <li class="flex items-start gap-2">
+                    <i class="fa-solid fa-circle text-[6px] mt-2 text-error shrink-0"></i>
+                    <span>
+                        <strong>Students with no subjects</strong>, who won't get a report card:
+                        {% for n in o.no_subjects %}<a href="{% url 'academics:class_detail' n.class.pk %}?tab=subjects" class="link link-primary whitespace-nowrap">{{ n.class.name }} ({{ n.count }})</a>{% if not forloop.last %}, {% endif %}{% endfor %}.
+                        <span class="text-base-content/60">Tap a class and give them their subjects.</span>
+                    </span>
+                </li>
+                {% endif %}
+            </ul>
         </div>
-    </div>
-    <div class="card bg-base-100 shadow-sm border border-base-200">
-        <div class="card-body p-3 md:p-4">
-            <div class="flex items-center gap-2 md:gap-3">
-                <div class="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-accent/10 flex items-center justify-center flex-shrink-0">
-                    <i class="fa-solid fa-clipboard-list text-accent text-base md:text-xl"></i>
-                </div>
-                <div class="min-w-0">
-                    <div class="text-xl md:text-2xl font-bold text-accent">{{ stats.assignments }}</div>
-                    <div class="text-xs text-base-content/60 truncate">Assign.</div>
-                </div>
-            </div>
-        </div>
-    </div>
-    <div class="card bg-base-100 shadow-sm border border-base-200">
-        <div class="card-body p-3 md:p-4">
-            <div class="flex items-center gap-2 md:gap-3">
-                <div class="w-10 h-10 md:w-12 md:h-12 rounded-xl bg-info/10 flex items-center justify-center flex-shrink-0">
-                    <div class="radial-progress text-info" style="--value:{{ stats.score_progress }};--size:2rem;--thickness:3px;" role="progressbar">
-                        <span class="text-[8px] md:text-[10px] font-bold">{{ stats.score_progress|floatformat:0 }}%</span>
-                    </div>
-                </div>
-                <div class="min-w-0">
-                    <div class="text-xl md:text-2xl font-bold">{{ stats.scores_entered }}</div>
-                    <div class="text-xs text-base-content/60">
-                        {% if stats.score_progress < 50 %}
-                        <span class="text-warning">In Progress</span>
-                        {% elif stats.score_progress < 100 %}
-                        <span class="text-info">Almost</span>
-                        {% else %}
-                        <span class="text-success">Complete</span>
-                        {% endif %}
-                    </div>
-                </div>
-            </div>
+        {% elif not o.all_in %}
+        <p class="text-sm text-base-content/60">No marks are missing so far: the classes below without a tick have no assessments yet.</p>
+        {% endif %}
+
+        {# The next step, once the marks are in #}
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+            {% if o.all_in %}
+            <span class="text-sm">Next:</span>
+            <a href="{% url 'gradebook:calculate' %}" hx-get="{% url 'gradebook:calculate' %}" hx-target="#main-content" hx-push-url="true"
+               class="btn btn-primary btn-sm gap-1"><i class="fa-solid fa-calculator"></i> Calculate grades</a>
+            <a href="{% url 'gradebook:reports' %}" hx-get="{% url 'gradebook:reports' %}" hx-target="#main-content" hx-push-url="true"
+               class="btn btn-outline btn-sm gap-1"><i class="fa-solid fa-file-lines"></i> Report cards</a>
+            {% else %}
+            <span class="text-xs text-base-content/60">When all the marks are in, calculate grades and then print report cards.</span>
+            {% endif %}
         </div>
     </div>
 </div>
 
-<!-- Marking progress: every class by every subject -->
-{% if grid.rows %}
+{# 2. Every class: tap one for its subjects #}
 <div class="card bg-base-100 shadow-sm border border-base-200 mb-6">
-    <div class="card-body p-3 md:p-4">
-        <div class="flex flex-wrap items-center gap-2 mb-3">
-            <h2 class="font-bold text-sm md:text-base flex items-center gap-2">
-                <i class="fa-solid fa-table-cells text-primary"></i> Marking progress
-            </h2>
-            <span class="text-xs text-base-content/60">Marks entered for each class's own tests. Click a box to open that score sheet.</span>
-            <span class="flex-1"></span>
-            <div class="flex flex-wrap items-center gap-2 text-[11px] text-base-content/70">
-                <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-success"></span>Done</span>
-                <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-info/20"></span>Half or more</span>
-                <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-warning/30"></span>Started</span>
-                <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-error/20"></span>No marks</span>
-                <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded border border-dashed border-base-300"></span>No tests yet</span>
-            </div>
-        </div>
-        <div class="overflow-x-auto border border-base-200 rounded-box">
+    <div class="card-body p-0">
+        <h2 class="font-bold text-base px-4 sm:px-5 pt-4">Classes</h2>
+        <p class="text-xs text-base-content/60 px-4 sm:px-5 pb-2">Tap a class to see each subject.</p>
+        <ul class="divide-y divide-base-200 border-t border-base-200">
+            {% for c in o.classes %}
+            <li x-data="{ open: false }">
+                <button type="button" @click="open = !open" :aria-expanded="open"
+                        class="w-full flex items-center gap-3 px-4 sm:px-5 py-3 text-left hover:bg-base-200/50">
+                    <span class="font-semibold w-16 shrink-0">{{ c.class.name }}</span>
+                    <span class="flex-1 min-w-0 text-sm">
+                        {% if c.status == 'missing' %}
+                        <span class="text-error font-medium">{{ c.missing }} mark{{ c.missing|pluralize }} missing</span>
+                        {% elif c.status == 'done' %}
+                        <span class="text-success font-medium"><i class="fa-solid fa-check mr-1"></i>All marks in</span>
+                        {% else %}
+                        <span class="text-base-content/60">No assessments yet</span>
+                        {% endif %}
+                        {% if c.status != 'none' and c.without_assessments %}<span class="block text-xs text-base-content/60">{% with n=c.without_assessments|length %}{{ n }} subject{{ n|pluralize }} with no assessments yet{% endwith %}</span>{% endif %}
+                        {% if c.no_subjects %}<span class="block text-xs text-error">{{ c.no_subjects }} student{{ c.no_subjects|pluralize }} with no subjects</span>{% endif %}
+                    </span>
+                    <i class="fa-solid fa-chevron-down text-xs text-base-content/50 transition-transform" :class="open && 'rotate-180'"></i>
+                </button>
+                <div x-show="open" x-cloak class="px-4 sm:px-5 pb-3">
+                    <ul class="rounded-box border border-base-200 divide-y divide-base-200 text-sm">
+                        {% for s in c.subjects %}
+                        <li>
+                            <a href="{% url 'gradebook:score_entry_form' c.class.pk s.subject.pk %}"
+                               class="flex items-center gap-3 px-3 py-2 hover:bg-base-200/50">
+                                <span class="flex-1 min-w-0">
+                                    <span class="block truncate">{{ s.subject.name }}</span>
+                                    <span class="block text-xs text-base-content/60 truncate">{% if s.teacher %}{{ s.teacher }}{% else %}No teacher set{% endif %}</span>
+                                </span>
+                                <span class="shrink-0 text-right">
+                                    {% if not s.students %}
+                                    <span class="text-base-content/50">No students take it</span>
+                                    {% elif not s.assessments %}
+                                    <span class="text-base-content/50">No assessments yet</span>
+                                    {% elif s.missing %}
+                                    <span class="text-error font-medium">{{ s.missing }} missing</span>
+                                    {% else %}
+                                    <span class="text-success"><i class="fa-solid fa-check mr-1"></i>All in</span>
+                                    {% endif %}
+                                </span>
+                                <i class="fa-solid fa-chevron-right text-xs text-base-content/30"></i>
+                            </a>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            </li>
+            {% endfor %}
+        </ul>
+
+        {# The class-by-subject grid, for anyone who likes to see it all at once #}
+        <details class="border-t border-base-200 group">
+            <summary class="px-4 sm:px-5 py-3 text-sm link link-primary cursor-pointer" style="list-style: none">
+                <i class="fa-solid fa-table-cells mr-1"></i> Show all subjects at once
+            </summary>
+            {% with grid=o.grid %}
+            <div class="px-3 sm:px-5 pb-4">
+                <div class="flex flex-wrap items-center gap-3 mb-2 text-[11px] text-base-content/70">
+                    <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-success"></span>All in</span>
+                    <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-info/20"></span>Half or more</span>
+                    <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-warning/30"></span>Started</span>
+                    <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-error/20"></span>No marks</span>
+                    <span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded border border-dashed border-base-300"></span>Nothing to enter yet</span>
+                </div>
+                <div class="overflow-x-auto border border-base-200 rounded-box">
             <table class="table table-xs">
                 <thead>
                     <tr class="bg-base-200">
@@ -172,7 +232,7 @@
                                       {% elif cell.percent >= 50 %}bg-info/20
                                       {% elif cell.percent > 0 %}bg-warning/30
                                       {% else %}bg-error/20{% endif %}"
-                               title="{{ row.class.name }} {{ cell.subject.name }}: {% if cell.tests %}{{ cell.tests }} test{{ cell.tests|pluralize }}, {{ cell.entered }} of {{ cell.expected }} marks entered{% else %}no tests yet{% endif %}">
+                               title="{{ row.class.name }} {{ cell.subject.name }}: {% if not cell.tests %}no assessments yet{% elif not cell.students %}no students take it{% else %}{{ cell.tests }} assessment{{ cell.tests|pluralize }}, {{ cell.entered }} of {{ cell.expected }} marks entered{% endif %}">
                                 {% if cell.percent is None %}–{% else %}{{ cell.percent }}%{% endif %}
                             </a>
                             {% endif %}
@@ -182,505 +242,28 @@
                     {% endfor %}
                 </tbody>
             </table>
-        </div>
+</div>
+            </div>
+            {% endwith %}
+        </details>
     </div>
 </div>
+<style>.marking-cell:hover { outline: 2px solid var(--color-primary); outline-offset: 1px; } details > summary::-webkit-details-marker { display: none; }</style>
 {% endif %}
+{% endwith %}
 
-<style>.marking-cell:hover { outline: 2px solid var(--color-primary); outline-offset: 1px; }</style>
-
-<!-- Score Entry Progress (Full Width Hero) -->
-<div class="card bg-base-100 shadow-sm border border-base-200 mb-8">
-    <div class="card-body p-4 sm:p-6">
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-            <h2 class="card-title text-sm sm:text-lg">
-                <i class="fa-solid fa-chart-simple text-success"></i>
-                Score Entry Progress
-            </h2>
-            <div class="flex items-center gap-2">
-                {% if classes_needing_scores %}
-                <div class="badge badge-ghost text-xs">
-                    <span id="progress-summary-complete">0</span>/{{ classes_needing_scores|length }} complete
-                </div>
-                {% endif %}
-                <a href="{% url 'gradebook:score_entry' %}"
-                   hx-get="{% url 'gradebook:score_entry' %}"
-                   hx-target="#main-content"
-                   hx-push-url="true"
-                   class="btn btn-ghost btn-xs">
-                    View All
-                </a>
-            </div>
-        </div>
-
-        {% if classes_needing_scores %}
-        <!-- Filter/Sort Controls -->
-        <div class="flex items-center justify-between gap-2 mb-4 pb-3 border-b border-base-200">
-            <div class="flex items-center gap-1">
-                <button type="button" onclick="filterProgressList('all')" class="btn btn-xs progress-filter active" data-filter="all">
-                    All
-                </button>
-                <button type="button" onclick="filterProgressList('pending')" class="btn btn-xs btn-ghost progress-filter" data-filter="pending">
-                    <i class="fa-solid fa-clock text-warning"></i> <span class="hidden sm:inline">Pending</span>
-                </button>
-                <button type="button" onclick="filterProgressList('complete')" class="btn btn-xs btn-ghost progress-filter" data-filter="complete">
-                    <i class="fa-solid fa-check text-success"></i> <span class="hidden sm:inline">Complete</span>
-                </button>
-            </div>
-            <div class="text-xs text-base-content/60 shrink-0">
-                <span id="visible-count">{{ classes_needing_scores|length }}</span> classes
-            </div>
-        </div>
-
-        <!-- Mobile: List Layout -->
-        <div class="md:hidden space-y-2 max-h-[50vh] overflow-y-auto" id="progress-list-mobile">
-            {% for item in classes_needing_scores %}
-            <div class="rounded-xl border border-base-200 hover:border-primary/30 transition-all progress-item {% if forloop.counter > 6 %}hidden{% endif %}"
-                 data-progress="{{ item.progress }}"
-                 data-status="{% if item.progress == 100 %}complete{% else %}pending{% endif %}"
-                 x-data="{ open: false }">
-                <div class="flex items-center gap-3 p-3">
-                    <!-- Progress Ring -->
-                    <a href="{% url 'gradebook:score_entry' %}?class={{ item.class.pk }}"
-                       hx-get="{% url 'gradebook:score_entry' %}?class={{ item.class.pk }}"
-                       hx-target="#main-content"
-                       hx-push-url="true"
-                       class="radial-progress text-xs shrink-0
-                        {% if item.progress == 100 %}text-success
-                        {% elif item.progress >= 50 %}text-info
-                        {% elif item.progress > 0 %}text-warning
-                        {% else %}text-error{% endif %}"
-                        style="--value:{{ item.progress }};--size:3rem;--thickness:4px;">
-                        <span class="text-[10px] font-bold">{{ item.progress }}%</span>
-                    </a>
-                    <!-- Class Info -->
-                    <a href="{% url 'gradebook:score_entry' %}?class={{ item.class.pk }}"
-                       hx-get="{% url 'gradebook:score_entry' %}?class={{ item.class.pk }}"
-                       hx-target="#main-content"
-                       hx-push-url="true"
-                       class="flex-1 min-w-0">
-                        <div class="font-semibold truncate">{{ item.class.name }}</div>
-                        <div class="flex items-center gap-2 text-xs text-base-content/60">
-                            <span><i class="fa-solid fa-users mr-1"></i>{{ item.student_count }}</span>
-                            {% if item.unenrolled_count %}
-                            <span class="text-warning" title="{{ item.unenrolled_count }} student{{ item.unenrolled_count|pluralize }} in class not enrolled in any subject"><i class="fa-solid fa-user-xmark mr-0.5"></i>{{ item.unenrolled_count }}</span>
-                            {% endif %}
-                            <span><i class="fa-solid fa-clipboard-list mr-1"></i>{{ item.assignments }}</span>
-                        </div>
-                        <div class="flex items-center gap-2 mt-1">
-                            <progress class="progress flex-1 h-1.5
-                                {% if item.progress == 100 %}progress-success
-                                {% elif item.progress >= 50 %}progress-info
-                                {% elif item.progress > 0 %}progress-warning
-                                {% else %}progress-error{% endif %}"
-                                value="{{ item.progress }}" max="100"></progress>
-                        </div>
-                    </a>
-                    <!-- Expand Button -->
-                    <button type="button"
-                            class="btn btn-ghost btn-xs btn-square shrink-0"
-                            hx-get="{% url 'gradebook:class_progress_detail' item.class.pk %}"
-                            hx-target="#class-detail-mobile-{{ item.class.pk }}"
-                            hx-swap="innerHTML"
-                            hx-trigger="click once"
-                            @click="open = !open">
-                        <i class="fa-solid fa-chevron-down text-xs transition-transform duration-200"
-                           :class="open && 'rotate-180'"></i>
-                    </button>
-                </div>
-                <div id="class-detail-mobile-{{ item.class.pk }}" x-show="open" x-collapse></div>
-            </div>
-            {% endfor %}
-        </div>
-        {% if classes_needing_scores|length > 6 %}
-        <div class="md:hidden text-center mt-3" id="show-more-mobile">
-            <button type="button" onclick="toggleProgressList(this)" class="btn btn-sm btn-ghost" data-expanded="false">
-                Show All {{ classes_needing_scores|length }} Classes
-                <i class="fa-solid fa-chevron-down ml-1"></i>
-            </button>
-        </div>
-        {% endif %}
-
-        <!-- Desktop: Table Layout (full width, no max-height cap) -->
-        <div class="hidden md:block overflow-x-auto" id="progress-list-desktop">
-            <table class="table table-sm table-pin-rows">
-                <thead>
-                    <tr class="text-xs uppercase text-base-content/60">
-                        <th>Class</th>
-                        <th class="text-center">Students</th>
-                        <th class="text-center">Assign.</th>
-                        <th class="text-center">Entered</th>
-                        <th class="text-center">Progress</th>
-                        <th class="text-center">Status</th>
-                        <th class="w-8"></th>
-                    </tr>
-                </thead>
-                    {% for item in classes_needing_scores %}
-                    <tbody x-data="{ open: false }"
-                           data-progress="{{ item.progress }}"
-                           data-status="{% if item.progress == 100 %}complete{% else %}pending{% endif %}"
-                           class="progress-item-row">
-                    <tr class="hover">
-                        <td>
-                            <a href="{% url 'gradebook:score_entry' %}?class={{ item.class.pk }}"
-                               hx-get="{% url 'gradebook:score_entry' %}?class={{ item.class.pk }}"
-                               hx-target="#main-content"
-                               hx-push-url="true"
-                               class="flex items-center gap-2">
-                                <div class="w-8 h-8 rounded-lg
-                                    {% if item.progress == 100 %}bg-success/10
-                                    {% elif item.progress >= 50 %}bg-info/10
-                                    {% elif item.progress > 0 %}bg-warning/10
-                                    {% else %}bg-error/10{% endif %}
-                                    flex items-center justify-center">
-                                    <i class="fa-solid fa-chalkboard-user text-sm
-                                        {% if item.progress == 100 %}text-success
-                                        {% elif item.progress >= 50 %}text-info
-                                        {% elif item.progress > 0 %}text-warning
-                                        {% else %}text-error{% endif %}"></i>
-                                </div>
-                                <span class="font-medium">{{ item.class.name }}</span>
-                            </a>
-                        </td>
-                        <td class="text-center">
-                            {{ item.student_count }}{% if item.unenrolled_count %}<span class="text-warning ml-1" title="{{ item.unenrolled_count }} student{{ item.unenrolled_count|pluralize }} in class not enrolled in any subject"><i class="fa-solid fa-user-xmark text-[10px]"></i>{{ item.unenrolled_count }}</span>{% endif %}
-                        </td>
-                        <td class="text-center">{{ item.assignments }}</td>
-                        <td class="text-center">
-                            <span class="font-mono text-sm">{{ item.actual_scores }}/{{ item.expected_scores }}</span>
-                        </td>
-                        <td class="text-center">
-                            <div class="flex items-center gap-2 justify-center">
-                                <progress class="progress w-16 h-2
-                                    {% if item.progress == 100 %}progress-success
-                                    {% elif item.progress >= 50 %}progress-info
-                                    {% elif item.progress > 0 %}progress-warning
-                                    {% else %}progress-error{% endif %}"
-                                    value="{{ item.progress }}" max="100"></progress>
-                                <span class="text-xs font-bold w-8
-                                    {% if item.progress == 100 %}text-success
-                                    {% elif item.progress >= 50 %}text-info
-                                    {% elif item.progress > 0 %}text-warning
-                                    {% else %}text-error{% endif %}">{{ item.progress }}%</span>
-                            </div>
-                        </td>
-                        <td class="text-center">
-                            {% if item.progress == 100 %}
-                            <span class="badge badge-success badge-sm gap-1">
-                                <i class="fa-solid fa-check"></i> Done
-                            </span>
-                            {% elif item.progress == 0 %}
-                            <span class="badge badge-error badge-sm gap-1">
-                                <i class="fa-solid fa-xmark"></i> None
-                            </span>
-                            {% else %}
-                            <span class="badge badge-info badge-sm">
-                                {{ item.remaining_scores }} left
-                            </span>
-                            {% endif %}
-                        </td>
-                        <td>
-                            <button type="button"
-                                    class="btn btn-ghost btn-xs btn-square"
-                                    hx-get="{% url 'gradebook:class_progress_detail' item.class.pk %}"
-                                    hx-target="#class-detail-{{ item.class.pk }}"
-                                    hx-swap="innerHTML"
-                                    hx-trigger="click once"
-                                    @click="open = !open">
-                                <i class="fa-solid fa-chevron-down text-xs transition-transform duration-200"
-                                   :class="open && 'rotate-180'"></i>
-                            </button>
-                        </td>
-                    </tr>
-                    <tr x-show="open" x-collapse>
-                        <td colspan="7" class="p-0">
-                            <div id="class-detail-{{ item.class.pk }}"></div>
-                        </td>
-                    </tr>
-                    </tbody>
-                    {% endfor %}
-            </table>
-        </div>
-
-        <!-- Summary Footer -->
-        <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mt-4 pt-3 border-t border-base-200">
-            <div class="flex items-center gap-3 sm:gap-4 text-xs">
-                <span class="flex items-center gap-1">
-                    <span class="w-2 h-2 rounded-full bg-success"></span>
-                    Complete
-                </span>
-                <span class="flex items-center gap-1">
-                    <span class="w-2 h-2 rounded-full bg-info"></span>
-                    In Progress
-                </span>
-                <span class="flex items-center gap-1">
-                    <span class="w-2 h-2 rounded-full bg-error"></span>
-                    Not Started
-                </span>
-            </div>
-            <a href="{% url 'gradebook:score_entry' %}"
-               hx-get="{% url 'gradebook:score_entry' %}"
-               hx-target="#main-content"
-               hx-push-url="true"
-               class="btn btn-primary btn-sm w-full sm:w-auto">
-                <i class="fa-solid fa-pen-to-square"></i>
-                Enter Scores
-            </a>
-        </div>
-
-        <script>
-        (function() {
-            // Count complete classes. Scoped to .progress-item only (the mobile
-            // list) - both the mobile and desktop lists render the same classes
-            // simultaneously (CSS-hidden, not DOM-removed, per breakpoint), so
-            // an unscoped '[data-status]' query double-counts every class.
-            const items = document.querySelectorAll('.progress-item[data-status]');
-            let complete = 0;
-            items.forEach(item => {
-                if (item.dataset.status === 'complete') complete++;
-            });
-            const summaryEl = document.getElementById('progress-summary-complete');
-            if (summaryEl) summaryEl.textContent = complete;
-        })();
-
-        // Single source of truth for the mobile list's collapsed/expanded
-        // state, shared between filterProgressList and toggleProgressList so
-        // switching filters and back to "All" doesn't desync the 6-item cap
-        // from the "Show All"/"Show Less" button's label.
-        let progressListExpanded = false;
-
-        function filterProgressList(filter) {
-            const mobileItems = document.querySelectorAll('#progress-list-mobile .progress-item');
-            const desktopItems = document.querySelectorAll('#progress-list-desktop .progress-item-row');
-            const buttons = document.querySelectorAll('.progress-filter');
-            let matchCount = 0;
-
-            buttons.forEach(btn => {
-                btn.classList.remove('btn-primary');
-                btn.classList.add('btn-ghost');
-                if (btn.dataset.filter === filter) {
-                    btn.classList.remove('btn-ghost');
-                    btn.classList.add('btn-primary');
-                }
-            });
-
-            mobileItems.forEach((item, index) => {
-                const matches = filter === 'all' || item.dataset.status === filter;
-                if (matches) matchCount++;
-                // Beyond the initial 6-item cap, stay hidden while on the
-                // "All" filter unless the user has explicitly expanded the
-                // list - a narrowing filter (pending/complete) always shows
-                // every match, since there's no cap to apply there.
-                const cappedByCollapse = filter === 'all' && !progressListExpanded && index > 5;
-                item.classList.toggle('hidden', !matches || cappedByCollapse);
-            });
-
-            desktopItems.forEach(item => {
-                const matches = filter === 'all' || item.dataset.status === filter;
-                item.style.display = matches ? '' : 'none';
-            });
-
-            document.getElementById('visible-count').textContent = matchCount;
-
-            // Show the "Show All" button only when it still has a job to do:
-            // on the "All" filter, collapsed, with more than 6 classes.
-            const showMoreBtn = document.getElementById('show-more-mobile');
-            if (showMoreBtn) {
-                showMoreBtn.style.display = (filter === 'all' && !progressListExpanded) ? '' : 'none';
-            }
-        }
-
-        function toggleProgressList(btn) {
-            const container = document.getElementById('progress-list-mobile');
-            const items = container.querySelectorAll('.progress-item');
-            progressListExpanded = !progressListExpanded;
-
-            items.forEach((item, index) => {
-                if (index > 5) {
-                    item.classList.toggle('hidden', !progressListExpanded);
-                }
-            });
-
-            btn.dataset.expanded = progressListExpanded.toString();
-            if (progressListExpanded) {
-                btn.innerHTML = 'Show Less <i class="fa-solid fa-chevron-up ml-1"></i>';
-            } else {
-                btn.innerHTML = 'Show All {{ classes_needing_scores|length }} Classes <i class="fa-solid fa-chevron-down ml-1"></i>';
-            }
-        }
-        </script>
-        {% elif classes %}
-        <div class="text-center py-8">
-            <div class="w-16 h-16 rounded-full bg-info/10 flex items-center justify-center mx-auto mb-4">
-                <i class="fa-solid fa-clipboard-check text-info text-2xl"></i>
-            </div>
-            <p class="text-base-content/60 mb-1">No assignments created yet</p>
-            <p class="text-sm text-base-content/40 mb-4">Create assignments to start entering scores</p>
-            <a href="{% url 'gradebook:score_entry' %}"
-               hx-get="{% url 'gradebook:score_entry' %}"
-               hx-target="#main-content"
-               hx-push-url="true"
-               class="btn btn-sm btn-primary">
-                <i class="fa-solid fa-plus"></i>
-                Create Assignment
-            </a>
-        </div>
+{# 3. How marks are added up: one line, red only when something's wrong #}
+<div class="rounded-box border {% if total_percentage != 100 or not grading_systems %}border-error/30 bg-error/5{% else %}border-base-200{% endif %} px-4 py-3 mb-6 text-sm flex flex-wrap items-center gap-x-3 gap-y-1">
+    <span class="flex-1 min-w-0">
+        {% if categories %}
+        <span class="text-base-content/70">Marks are made up of</span>
+        {% for cat in categories %}{{ cat.name }} {{ cat.percentage }}%{% if not forloop.last %} + {% endif %}{% endfor %}
+        {% if total_percentage != 100 %}<strong class="text-error"> = {{ total_percentage }}%, not 100%: fix this before calculating grades.</strong>{% endif %}
         {% else %}
-        <div class="text-center py-8 text-base-content/40">
-            <i class="fa-solid fa-chalkboard text-4xl mb-3"></i>
-            <p class="text-sm">No classes found</p>
-            <p class="text-xs">Create classes in Academics first</p>
-        </div>
+        <strong class="text-error">No assessment types are set up yet.</strong>
         {% endif %}
-    </div>
-</div>
-
-<!-- Bottom Grid: Score Categories, Grading Systems, Recent Activity -->
-<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-6">
-    <!-- Score Categories -->
-    <div class="card bg-base-100 shadow-sm border border-base-200">
-        <div class="card-body p-4 sm:p-5">
-            <div class="flex items-center justify-between mb-4">
-                <h2 class="card-title text-base">
-                    <i class="fa-solid fa-layer-group text-info"></i>
-                    Score Categories
-                </h2>
-                <a href="{% url 'gradebook:settings' %}"
-                   hx-get="{% url 'gradebook:settings' %}"
-                   hx-target="#main-content"
-                   hx-push-url="true"
-                   class="btn btn-ghost btn-xs">
-                    <i class="fa-solid fa-gear"></i>
-                </a>
-            </div>
-
-            {% if categories %}
-            <div class="space-y-3">
-                {% for cat in categories %}
-                <div class="flex items-center gap-3">
-                    <div class="flex-1">
-                        <div class="flex items-center justify-between mb-1">
-                            <span class="text-sm font-medium">{{ cat.name }}</span>
-                            <span class="text-sm font-bold text-primary">{{ cat.percentage }}%</span>
-                        </div>
-                        <progress class="progress progress-primary w-full h-2" value="{{ cat.percentage }}" max="100"></progress>
-                    </div>
-                </div>
-                {% endfor %}
-            </div>
-
-            <!-- Total Check -->
-            <div class="divider my-2"></div>
-            <div class="flex items-center justify-between text-sm">
-                <span class="font-medium">Total</span>
-                <span class="badge {% if total_percentage == 100 %}badge-success{% elif total_percentage > 100 %}badge-error{% else %}badge-warning{% endif %}">
-                    {{ total_percentage }}%
-                </span>
-            </div>
-            {% else %}
-            <div class="text-center py-6">
-                <div class="w-12 h-12 rounded-full bg-warning/10 flex items-center justify-center mx-auto mb-3">
-                    <i class="fa-solid fa-triangle-exclamation text-warning text-xl"></i>
-                </div>
-                <p class="text-sm text-base-content/60 mb-3">No categories configured</p>
-                <a href="{% url 'gradebook:settings' %}"
-                   hx-get="{% url 'gradebook:settings' %}"
-                   hx-target="#main-content"
-                   hx-push-url="true"
-                   class="btn btn-sm btn-primary">
-                    <i class="fa-solid fa-plus"></i>
-                    Add Categories
-                </a>
-            </div>
-            {% endif %}
-        </div>
-    </div>
-
-    <!-- Grading Systems -->
-    <div class="card bg-base-100 shadow-sm border border-base-200">
-        <div class="card-body p-4 sm:p-5">
-            <div class="flex items-center justify-between mb-4">
-                <h2 class="card-title text-base">
-                    <i class="fa-solid fa-star text-warning"></i>
-                    Grading Systems
-                </h2>
-                <a href="{% url 'gradebook:settings' %}"
-                   hx-get="{% url 'gradebook:settings' %}"
-                   hx-target="#main-content"
-                   hx-push-url="true"
-                   class="btn btn-ghost btn-xs">
-                    <i class="fa-solid fa-gear"></i>
-                </a>
-            </div>
-
-            {% if grading_systems %}
-            <div class="space-y-2">
-                {% for system in grading_systems %}
-                <div class="flex items-center gap-3 p-3 rounded-lg bg-base-200/50 border border-base-200">
-                    <div class="w-10 h-10 rounded-lg bg-warning/10 flex items-center justify-center">
-                        <i class="fa-solid fa-award text-warning"></i>
-                    </div>
-                    <div class="flex-1 min-w-0">
-                        <div class="font-medium text-sm truncate">{{ system.name }}</div>
-                        <div class="text-xs text-base-content/60">{{ system.scales.count }} grade levels</div>
-                    </div>
-                    <div class="badge badge-ghost badge-sm">{{ system.get_level_display }}</div>
-                </div>
-                {% endfor %}
-            </div>
-            {% else %}
-            <div class="text-center py-6">
-                <div class="w-12 h-12 rounded-full bg-warning/10 flex items-center justify-center mx-auto mb-3">
-                    <i class="fa-solid fa-star text-warning text-xl"></i>
-                </div>
-                <p class="text-sm text-base-content/60 mb-3">No grading systems</p>
-                <a href="{% url 'gradebook:settings' %}"
-                   hx-get="{% url 'gradebook:settings' %}"
-                   hx-target="#main-content"
-                   hx-push-url="true"
-                   class="btn btn-sm btn-warning">
-                    <i class="fa-solid fa-plus"></i>
-                    Add System
-                </a>
-            </div>
-            {% endif %}
-        </div>
-    </div>
-
-    <!-- Recent Activity -->
-    <div class="card bg-base-100 shadow-sm border border-base-200">
-        <div class="card-body p-4 sm:p-5">
-            <h2 class="card-title text-base mb-4">
-                <i class="fa-solid fa-clock-rotate-left text-info"></i>
-                Recent Activity
-            </h2>
-
-            {% if recent_scores %}
-            <div class="space-y-3">
-                {% for score in recent_scores %}
-                <div class="flex items-center gap-3">
-                    <div class="avatar placeholder">
-                        <div class="bg-neutral text-neutral-content rounded-full w-8 h-8 flex items-center justify-center">
-                            <span class="text-xs font-medium">{{ score.student.first_name.0 }}{{ score.student.last_name.0 }}</span>
-                        </div>
-                    </div>
-                    <div class="flex-1 min-w-0">
-                        <div class="text-sm font-medium truncate">{{ score.student.full_name }}</div>
-                        <div class="text-xs text-base-content/60 truncate">
-                            {{ score.assignment.subject.short_name }} - {{ score.assignment.name }}
-                        </div>
-                    </div>
-                    <div class="badge badge-primary badge-sm">{{ score.points }}/{{ score.assignment.points_possible }}</div>
-                </div>
-                {% endfor %}
-            </div>
-            {% else %}
-            <div class="text-center py-6 text-base-content/40">
-                <i class="fa-solid fa-clock text-3xl mb-2"></i>
-                <p class="text-sm">No recent activity</p>
-                <p class="text-xs">Start entering scores to see activity here</p>
-            </div>
-            {% endif %}
-        </div>
-    </div>
+        {% if not grading_systems %}<strong class="text-error block">No grading scale is set up yet.</strong>{% endif %}
+    </span>
+    <a href="{% url 'gradebook:settings' %}" hx-get="{% url 'gradebook:settings' %}" hx-target="#main-content" hx-push-url="true"
+       class="link link-primary whitespace-nowrap">Settings</a>
 </div>

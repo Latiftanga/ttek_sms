@@ -74,7 +74,7 @@ score-entry.js.
             <div class="flex items-center justify-between gap-2 rounded-xl bg-primary/10 px-3 py-2 mb-3">
                 <div>
                     <div class="text-sm font-semibold">Total so far</div>
-                    <div class="text-xs text-base-content/60"><span data-card-marked>{{ card_marked }}</span> of {{ card_total }} assessment{{ card_total|pluralize }} marked</div>
+                    <div class="text-xs text-base-content/60">Marks entered for <span data-card-marked>{{ card_marked }}</span> of {{ card_total }} assessment{{ card_total|pluralize }}</div>
                 </div>
                 <span class="text-lg font-bold tabular-nums"><span data-total>{% if current_row.total is not None %}{{ current_row.total|floatformat:1 }}{% else %}–{% endif %}</span><span class="text-xs font-normal text-base-content/60"> / 100</span></span>
             </div>

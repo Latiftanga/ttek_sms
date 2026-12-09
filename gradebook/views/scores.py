@@ -903,7 +903,7 @@ def assignment_edit(request, pk):
         if highest is not None and highest > points:
             return _inline_message(
                 f"A student already has {highest:g} on this assessment, "
-                f"so it can't be marked out of less than that."
+                f"so its total marks can't be less than that."
             )
 
     with transaction.atomic():

@@ -121,7 +121,7 @@ scope with `adding` and `editing`.
                         <div class="text-xs text-base-content/60">Out of {{ item.test.points_possible|floatformat:"-2" }} · {{ item.test.date|date:"j M" }}</div>
                     </div>
                     <span class="badge badge-sm" :class="progress('{{ item.test.pk }}').done === progress('{{ item.test.pk }}').total ? 'badge-success' : 'badge-warning'"
-                          x-text="progress('{{ item.test.pk }}').done + '/' + progress('{{ item.test.pk }}').total + ' marked'">{{ item.marked }}/{{ item.marks|length }} marked</span>
+                          x-text="progress('{{ item.test.pk }}').done + '/' + progress('{{ item.test.pk }}').total + ' entered'">{{ item.marked }}/{{ item.marks|length }} entered</span>
                     <i class="fa-solid fa-chevron-right text-base-content/40"></i>
                 </button>
                 {% endfor %}
@@ -221,7 +221,7 @@ scope with `adding` and `editing`.
             </div>
             {% endfor %}
             <div x-show="shown().length === 0" class="py-8 text-center text-sm text-base-content/60">
-                <template x-if="q"><span>No student matches “<span x-text="q"></span>”{% if editing_allowed %}<span x-show="blanksOnly"> among blank marks. Turn off “Only blank marks” to find a student already marked.</span>{% endif %}</span></template>
+                <template x-if="q"><span>No student matches “<span x-text="q"></span>”{% if editing_allowed %}<span x-show="blanksOnly"> among blank marks. Turn off “Only blank marks” to find a student whose mark is already in.</span>{% endif %}</span></template>
                 <template x-if="!q"><span><i class="fa-solid fa-circle-check text-success"></i> Every mark for this assessment is entered.</span></template>
             </div>
         </div>

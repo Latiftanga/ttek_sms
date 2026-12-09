@@ -145,7 +145,7 @@
                 <div class="grid grid-cols-3 gap-4 mb-4">
                     <div class="text-center p-2 sm:p-3 rounded-lg bg-base-200/50">
                         <div class="text-xl sm:text-2xl font-bold text-primary">{{ today_attendance.sessions_taken }}</div>
-                        <div class="text-xs text-base-content/60">Classes Marked</div>
+                        <div class="text-xs text-base-content/60">Registers taken</div>
                         <div class="text-[10px] text-base-content/40 mb-2">of {{ today_attendance.total_classes }}</div>
                         <progress class="progress progress-primary w-full h-1.5" value="{{ today_attendance.sessions_taken }}" max="{{ today_attendance.total_classes }}"></progress>
                     </div>
@@ -192,12 +192,12 @@
                 </div>
                 <p class="text-xs text-base-content/50 mt-3 text-center">
                     <i class="fa-solid fa-info-circle mr-1"></i>
-                    Remind teachers to mark attendance for these classes
+                    Remind their class teachers to take the register
                 </p>
                 {% else %}
                 <div class="text-center py-4 text-success">
                     <i class="fa-solid fa-check-circle text-2xl mb-2"></i>
-                    <p class="text-sm font-medium">All classes marked!</p>
+                    <p class="text-sm font-medium">All registers taken!</p>
                 </div>
                 {% endif %}
             </div>
