@@ -104,7 +104,9 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
         {% if group.limit == 1 %}one test a term{% elif group.limit %}up to {{ group.limit }} tests a term{% else %}as many tests as needed{% endif %}
     </span>
     <span class="flex-1"></span>
-    {% if editing_allowed %}
+    {% if group.retired %}
+    <span class="text-xs text-base-content/50">No longer used · no new tests</span>
+    {% elif editing_allowed %}
         {% if group.full %}
         <span class="text-xs text-base-content/50">{{ group.count }}/{{ group.limit }} tests · full</span>
         {% else %}
@@ -144,7 +146,9 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
                         <span class="font-semibold">{{ group.category.name }}</span>
                         {% endif %}
                         <span class="badge badge-sm badge-primary badge-outline">{{ group.weight }}%</span>
-                        {% if editing_allowed %}
+                        {% if group.retired %}
+                            <span class="text-[10px] font-normal text-base-content/50" title="This category is no longer used: no new tests can be added to it">no longer used</span>
+                        {% elif editing_allowed %}
                             {% if group.full %}
                             <span class="text-[10px] font-normal text-base-content/50" title="This category has its maximum number of tests">{{ group.count }}/{{ group.limit }} · full</span>
                             {% else %}

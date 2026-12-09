@@ -317,16 +317,38 @@ class GradeScale(models.Model):
         ]
 
 
+SUMMATIVE_HINTS = ('end of term', 'end-of-term', 'end of semester', 'final', 'terminal', 'termly')
+
+
+def guess_category_type(name, short_name=''):
+    """
+    Summative for an end-of-term exam ("End of Term Exam", "Final Exam",
+    "Supervised Termly Assessment", "Examination"), formative for the rest,
+    including mid-term and mid-semester exams, which count as class work.
+    """
+    text = f'{name} {short_name}'.lower()
+    if 'mid' in text:
+        return 'CLASS_SCORE'
+    if 'exam' in text or any(hint in text for hint in SUMMATIVE_HINTS):
+        return 'EXAM'
+    return 'CLASS_SCORE'
+
+
 class AssessmentCategory(models.Model):
     """
     School-wide assessment categories (applies to all subjects).
     e.g., Class Score (30%), Examination (70%)
     """
-    # Category types for programmatic identification
+    # Every category is formative (continuous assessment / class work, adds
+    # up to the Class Score) or summative (the end-of-term exam, the Exam
+    # score). The stored values predate the formative/summative wording and
+    # are kept because saved grade breakdowns (SubjectTermGrade.category_scores)
+    # record them.
+    FORMATIVE = 'CLASS_SCORE'
+    SUMMATIVE = 'EXAM'
     CATEGORY_TYPES = [
-        ('CLASS_SCORE', 'Class Score / Continuous Assessment'),
-        ('EXAM', 'Examination / Final Exam'),
-        ('OTHER', 'Other'),
+        (FORMATIVE, 'Formative (class work / CA)'),
+        (SUMMATIVE, 'Summative (end-of-term exam)'),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -341,8 +363,7 @@ class AssessmentCategory(models.Model):
     category_type = models.CharField(
         max_length=15,
         choices=CATEGORY_TYPES,
-        default='OTHER',
-        help_text='Type of category for grade calculation'
+        help_text='Formative counts in the Class Score, summative in the Exam score'
     )
     percentage = models.IntegerField(
         validators=[MinValueValidator(0), MaxValueValidator(100)],
@@ -411,7 +432,14 @@ class AssessmentCategory(models.Model):
                 f'Total percentage cannot exceed 100%. Current: {total}%, Adding: {self.percentage}%'
             )
 
+    @property
+    def is_summative(self):
+        return self.category_type == self.SUMMATIVE
+
     def save(self, *args, **kwargs):
+        # Code that doesn't say (seed scripts, tests) gets the type from the name
+        if self.category_type not in (self.FORMATIVE, self.SUMMATIVE):
+            self.category_type = guess_category_type(self.name, self.short_name)
         # Skip validation for programmatic saves (migrations, bulk ops)
         if not kwargs.pop('skip_validation', False):
             self.full_clean()
@@ -760,8 +788,10 @@ class SubjectTermGrade(models.Model):
         blank=True,
         help_text='Examination percentage (legacy, for standard 2-category system)'
     )
-    # Dynamic category scores - supports any number of assessment categories
-    # Format: {"category_id": {"score": 15.5, "short_name": "CA", "name": "Class Score"}, ...}
+    # The breakdown as calculated, kept so report cards show the categories
+    # and weights the term used even after they change. Format:
+    # {"<category id>": {"score": 15.5 or None, "short_name": "CA", "name": "Class Score",
+    #                    "percentage": 30, "category_type": "CLASS_SCORE", "order": 1}, ...}
     category_scores = models.JSONField(
         default=dict,
         blank=True,
@@ -826,8 +856,7 @@ class SubjectTermGrade(models.Model):
         every assignment equally regardless of its own points_possible,
         instead of pooling earned/possible points first).
         """
-        from .utils import get_active_categories, calculate_category_scores
-        categories = get_active_categories()
+        from .utils import categories_counted, calculate_category_scores
 
         # Pre-fetch all assignments for this subject/term with their scores
         # in ONE query, then build the same lookup shapes
@@ -836,6 +865,7 @@ class SubjectTermGrade(models.Model):
             subject=self.subject,
             term=self.term
         ).select_related('assessment_category'))
+        categories = categories_counted(all_assignments)
 
         assignments_by_subject_category = defaultdict(list)
         for assignment in all_assignments:
@@ -864,7 +894,7 @@ class SubjectTermGrade(models.Model):
         self.total_score = result['total_score']
 
         return {
-            entry['short_name']: Decimal(str(entry['score']))
+            entry['short_name']: Decimal(str(entry['score'])) if entry['score'] is not None else None
             for entry in result['category_scores_json'].values()
         }
 

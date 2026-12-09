@@ -19,6 +19,7 @@ from .models import (
 )
 from .utils import (
     calculate_category_scores,
+    categories_counted,
     determine_grade_from_scales,
     build_assignments_lookup,
     build_scores_lookup,
@@ -139,14 +140,13 @@ def recalculate_subject_grade(student, subject, term):
                 term=term
             )
 
-            # Get active categories ordered by display order
-            categories = list(AssessmentCategory.objects.filter(is_active=True).order_by('order'))
-
             # Prefetch all assignments for this subject/term (single query)
             all_assignments = list(Assignment.objects.filter(
                 subject=subject,
                 term=term
             ).select_related('assessment_category'))
+            # Active categories, plus retired ones these tests are in
+            categories = categories_counted(all_assignments)
 
             # Build lookups using shared utilities
             assignments_lookup = build_assignments_lookup(all_assignments)

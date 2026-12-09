@@ -3,7 +3,7 @@ from django.core.validators import MaxValueValidator
 from decimal import Decimal
 
 from .models import (
-    GradingSystem, GradeScale, AssessmentCategory,
+    GradingSystem, GradeScale,
     Assignment, SubjectTermGrade, TermReport
 )
 from . import config
@@ -73,84 +73,6 @@ class GradeScaleForm(forms.ModelForm):
             if existing.exists():
                 raise forms.ValidationError(
                     f'Aggregate points {aggregate_points} is already used by grade "{existing.first().grade_label}".'
-                )
-
-        return cleaned_data
-
-
-class AssessmentCategoryForm(forms.ModelForm):
-    """Form for creating/editing assessment categories."""
-
-    class Meta:
-        model = AssessmentCategory
-        fields = [
-            'name', 'short_name', 'category_type', 'percentage', 'order',
-            'expected_assessments', 'min_assessments', 'max_assessments', 'is_active'
-        ]
-        widgets = {
-            'name': forms.TextInput(attrs={'class': 'input input-bordered w-full', 'placeholder': 'e.g., Class Score'}),
-            'short_name': forms.TextInput(attrs={'class': 'input input-bordered w-full', 'placeholder': 'e.g., CA', 'maxlength': '10'}),
-            'category_type': forms.Select(attrs={'class': 'select select-bordered w-full'}),
-            'percentage': forms.NumberInput(attrs={'class': 'input input-bordered w-full', 'min': '0', 'max': '100'}),
-            'order': forms.NumberInput(attrs={'class': 'input input-bordered w-full', 'min': '0'}),
-            'expected_assessments': forms.NumberInput(attrs={
-                'class': 'input input-bordered w-full', 'min': '0',
-                'placeholder': '0 = no recommendation'
-            }),
-            'min_assessments': forms.NumberInput(attrs={
-                'class': 'input input-bordered w-full', 'min': '0',
-                'placeholder': '0 = no minimum'
-            }),
-            'max_assessments': forms.NumberInput(attrs={
-                'class': 'input input-bordered w-full', 'min': '0',
-                'placeholder': '0 = no maximum'
-            }),
-            'is_active': forms.CheckboxInput(attrs={'class': 'checkbox checkbox-primary'}),
-        }
-        labels = {
-            'expected_assessments': 'Expected Assessments',
-            'min_assessments': 'Minimum Assessments',
-            'max_assessments': 'Maximum Assessments',
-        }
-        help_texts = {
-            'expected_assessments': 'Recommended number of assessments per subject per term (advisory)',
-            'min_assessments': 'Minimum required assessments (enforced)',
-            'max_assessments': 'Maximum allowed assessments (enforced)',
-        }
-
-    def clean_percentage(self):
-        percentage = self.cleaned_data.get('percentage')
-        if percentage is not None:
-            if percentage < 0 or percentage > 100:
-                raise forms.ValidationError('Percentage must be between 0 and 100.')
-        return percentage
-
-    def clean_short_name(self):
-        short_name = self.cleaned_data.get('short_name', '')
-        return short_name.upper()
-
-    def clean(self):
-        cleaned_data = super().clean()
-        min_assessments = cleaned_data.get('min_assessments', 0) or 0
-        max_assessments = cleaned_data.get('max_assessments', 0) or 0
-        expected_assessments = cleaned_data.get('expected_assessments', 0) or 0
-
-        # Validate min <= max if both are set
-        if min_assessments > 0 and max_assessments > 0:
-            if min_assessments > max_assessments:
-                raise forms.ValidationError(
-                    'Minimum assessments cannot be greater than maximum assessments.'
-                )
-
-        # Validate expected is within min/max range if set
-        if expected_assessments > 0:
-            if min_assessments > 0 and expected_assessments < min_assessments:
-                raise forms.ValidationError(
-                    'Expected assessments cannot be less than minimum assessments.'
-                )
-            if max_assessments > 0 and expected_assessments > max_assessments:
-                raise forms.ValidationError(
-                    'Expected assessments cannot be greater than maximum assessments.'
                 )
 
         return cleaned_data

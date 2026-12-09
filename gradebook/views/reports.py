@@ -20,11 +20,11 @@ from .base import (
 from core.utils import admin_required
 from ..staleness import needs_recalculation
 from ..models import (
-    GradingSystem, AssessmentCategory,
+    GradingSystem,
     SubjectTermGrade, TermReport,
     ReportDistributionLog,
 )
-from ..utils import get_school_context, compute_report_category_scores, attach_category_scores
+from ..utils import get_school_context, build_result_columns
 from ..term_scope import parse_term_id, report_class, scope_for_term, term_scope
 from academics.models import Class
 from students.models import Student, Enrollment
@@ -106,7 +106,8 @@ def _get_student_report_data(student, current_term):
 
     grade_summary = dict(Counter(sg.grade for sg in subject_grades if sg.grade))
 
-    categories = list(AssessmentCategory.objects.filter(is_active=True).order_by('order'))
+    # Marks columns as this term was calculated (sets grade.result_scores)
+    categories = build_result_columns(subject_grades)
 
     grading_system = _get_cached_grading_system()
 
@@ -456,13 +457,7 @@ def report_card_print(request, student_id):
             )
 
     report_data = _get_student_report_data(student, current_term)
-    subject_grades = report_data['subject_grades']
-    categories = report_data['categories']
     school = report_data['school']
-
-    # Calculate and attach category-wise scores for each subject
-    category_scores_map = compute_report_category_scores(student, current_term, categories)
-    attach_category_scores(subject_grades, categories, category_scores_map)
 
     # Reuse or create verification record and generate QR code
     verification = None

@@ -108,6 +108,9 @@ def report_card_config_update(request):
     school_settings.rc_show_promotion = 'rc_show_promotion' in request.POST
     school_settings.rc_show_grading_key = 'rc_show_grading_key' in request.POST
     school_settings.rc_show_qr_code = 'rc_show_qr_code' in request.POST
+    layout = request.POST.get('rc_score_layout')
+    if layout in dict(SchoolSettings.RC_SCORE_LAYOUTS):
+        school_settings.rc_score_layout = layout
     school_settings.save()
 
     # head_teacher_message lives on Term, not SchoolSettings - it's a
@@ -385,32 +388,33 @@ def grade_scale_delete(request, pk):
 
 # Ready-made starting points for a school with no categories yet. Each
 # category: (name, short name, weight, tests per term (0 = as many as
-# needed)). Schools change any of it afterwards.
+# needed), formative or summative). Schools change any of it afterwards.
+F, S = AssessmentCategory.FORMATIVE, AssessmentCategory.SUMMATIVE
 CATEGORY_PRESETS = {
     'ca_exam': {
         'label': 'Class assessment + exam',
         'categories': [
-            ('Continuous Assessment', 'CA', 30, 0),
-            ('End of Term Exam', 'EXAM', 70, 1),
+            ('Continuous Assessment', 'CA', 30, 0, F),
+            ('End of Term Exam', 'EXAM', 70, 1, S),
         ],
     },
     'detailed': {
         'label': 'Several kinds of class work + exam',
         'categories': [
-            ('Class Exercise', 'CE', 10, 0),
-            ('Class Test', 'CT', 10, 0),
-            ('Mid-term Test', 'MT', 20, 1),
-            ('End of Term Exam', 'EXAM', 60, 1),
+            ('Class Exercise', 'CE', 10, 0, F),
+            ('Class Test', 'CT', 10, 0, F),
+            ('Mid-term Test', 'MT', 20, 1, F),
+            ('End of Term Exam', 'EXAM', 60, 1, S),
         ],
     },
     'shs': {
         'label': 'SHS',
         'categories': [
-            ('Individual Assessment', 'IA', 10, 0),
-            ('Mid-semester Exam', 'MS', 15, 1),
-            ('Portfolio', 'PF', 10, 0),
-            ('Group Work', 'GW', 15, 0),
-            ('Supervised Termly Assessment', 'STA', 50, 1),
+            ('Individual Assessment', 'IA', 10, 0, F),
+            ('Mid-semester Exam', 'MS', 15, 1, F),
+            ('Portfolio', 'PF', 10, 0, F),
+            ('Group Work', 'GW', 15, 0, F),
+            ('Supervised Termly Assessment', 'STA', 50, 1, S),
         ],
     },
 }
@@ -424,6 +428,17 @@ def _others_total(category=None):
     return others.aggregate(total=models.Sum('percentage'))['total'] or 0
 
 
+def _earlier_terms(category):
+    """Terms before the current one with tests in ``category``, newest first."""
+    if category is None:
+        return []
+    current = Term.get_current()
+    terms = Term.objects.filter(assignments__assessment_category=category).distinct()
+    if current is not None:
+        terms = terms.exclude(pk=current.pk).filter(start_date__lt=current.start_date)
+    return list(terms.select_related('academic_year').order_by('-start_date'))
+
+
 def _category_form(request, category=None, error='', values=None):
     others = _others_total(category)
     limit = category.max_assessments if category else 0
@@ -432,10 +447,17 @@ def _category_form(request, category=None, error='', values=None):
         'error': error,
         'others_total': others,
         'left': max(0, 100 - others),
+        'category_types': AssessmentCategory.CATEGORY_TYPES,
+        # Changing the weight or type of a category used in earlier terms
+        # changes their results if they are recalculated
+        'earlier_terms': _earlier_terms(category),
+        # Retiring it once its replacements have tests this term stops these counting
+        'tests_this_term': category.assignments.filter(term=Term.get_current()).count() if category else 0,
         # The form's answers: the category's, or what was just posted
         'v': values or {
             'name': category.name if category else '',
             'short_name': category.short_name if category else '',
+            'category_type': category.category_type if category else '',
             'percentage': category.percentage if category else max(0, 100 - others),
             'tests': ('one' if limit == 1 else 'up_to' if limit > 1 else 'many') if category else 'many',
             'tests_limit': limit if limit > 1 else 5,
@@ -451,6 +473,8 @@ def _save_category(request, category=None):
     values = {
         'name': post.get('name', '').strip(),
         'short_name': post.get('short_name', '').strip().upper(),
+        # No answer (an old page) keeps the category's type; a new one must say
+        'category_type': post.get('category_type') or (category.category_type if category else ''),
         'percentage': post.get('percentage', '').strip(),
         # No answer (an old page) keeps the category's setting; a new one allows as many as needed.
         'tests': post.get('tests') or (
@@ -468,6 +492,8 @@ def _save_category(request, category=None):
         return refuse('Give the category a name and a short name.')
     if len(values['short_name']) > 10:
         return refuse('The short name can be at most 10 letters.')
+    if values['category_type'] not in (AssessmentCategory.FORMATIVE, AssessmentCategory.SUMMATIVE):
+        return refuse('Say whether it is formative (class work) or summative (the end-of-term exam).')
     percentage = _safe_int(values['percentage'], default=-1)
     if not 0 <= percentage <= 100:
         return refuse('Its share of the final marks must be a number from 0 to 100.')
@@ -498,6 +524,7 @@ def _save_category(request, category=None):
     # Only what the form asks; position and the unused minimum stay as they were.
     category.name = values['name']
     category.short_name = values['short_name']
+    category.category_type = values['category_type']
     category.percentage = percentage
     category.max_assessments = max_assessments
     category.default_max_marks = default_max_marks
@@ -568,10 +595,10 @@ def category_preset(request):
             request, 'Starting setups are only for a school with no categories yet.', 'gradebook:settings',
         )
     with transaction.atomic():
-        for position, (name, short, weight, tests) in enumerate(preset['categories'], 1):
+        for position, (name, short, weight, tests, kind) in enumerate(preset['categories'], 1):
             AssessmentCategory.objects.create(
                 name=name, short_name=short, percentage=weight, max_assessments=tests,
-                order=position,
+                category_type=kind, order=position,
             )
     response = HttpResponse(status=204)
     response['HX-Trigger'] = 'refreshSettings'

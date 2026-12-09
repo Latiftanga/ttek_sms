@@ -658,30 +658,67 @@ class WardDetailAttendanceStatsTests(SchoolTestCase):
         from core.utils import get_valid_school_days
         return get_valid_school_days(self.term.start_date, self.term.end_date, term=self.term)
 
-    def test_results_show_a_column_for_each_category(self):
+    def _ward_grade_with_categories(self):
+        """Saved grade over three categories in use and one since retired (with a real 0)."""
+        from datetime import date
         from academics.models import Subject
-        from gradebook.models import AssessmentCategory, SubjectTermGrade
+        from core.models import SchoolSettings
+        from gradebook.models import AssessmentCategory, Assignment, Score, SubjectTermGrade
 
         cats = [AssessmentCategory.objects.create(name=n, short_name=sn, percentage=p, order=o)
                 for o, (n, sn, p) in enumerate([('Class Exercise', 'CE', 10), ('Mid-term Test', 'MT', 30),
                                                 ('End of Term Exam', 'EXAM', 60)], 1)]
         old = AssessmentCategory.objects.create(name='Old Quiz', short_name='OQ', percentage=0,
                                                 is_active=False, order=9)
-        unused = AssessmentCategory.objects.create(name='Unused', short_name='UN', percentage=0,
-                                                   is_active=False, order=10)
+        AssessmentCategory.objects.create(name='Unused', short_name='UN', percentage=0,
+                                          is_active=False, order=10)
         maths = Subject.objects.create(name='Mathematics', short_name='MATH')
-        SubjectTermGrade.objects.create(
-            student=self.student, subject=maths, term=self.term, total_score=Decimal('48'),
-            category_scores={str(cats[0].pk): {'score': 8.0}, str(cats[1].pk): {'score': 0.0},
-                             str(cats[2].pk): {'score': 40.0}, str(old.pk): {'score': 0.0}},
+        midterm = Assignment.objects.create(
+            class_assigned=self.klass, assessment_category=cats[1], subject=maths, term=self.term,
+            name='Mid-term', points_possible=30, date=date.today())
+        Score.objects.create(student=self.student, assignment=midterm, points=0)
+        SubjectTermGrade.objects.update_or_create(
+            student=self.student, subject=maths, term=self.term,
+            defaults={'total_score': Decimal('48'), 'category_scores': {
+                str(cats[0].pk): {'score': 8.0}, str(cats[1].pk): {'score': 0.0},
+                str(cats[2].pk): {'score': 40.0}, str(old.pk): {'score': 0.0}}},
         )
+        return cats, old, SchoolSettings.load()
+
+    def test_results_show_a_column_for_each_category(self):
+        cats, old, settings = self._ward_grade_with_categories()
+        settings.rc_score_layout = 'per_category'
+        settings.save()
         resp = self.client.get(reverse('core:ward_detail', args=[self.student.pk]))
-        self.assertEqual(resp.context['categories'], cats + [old])  # not the unused one
+        self.assertEqual([c.name for c in resp.context['categories']],
+                         [c.name for c in cats] + [old.name])  # not the unused one
         body = resp.content.decode()
         for name in ('Class Exercise', 'Mid-term Test', 'End of Term Exam', 'Old Quiz'):
-            self.assertIn(f'title="{name}:', body)
-        self.assertNotIn('title="Unused:', body)
+            self.assertIn(f'title="{name}', body)
+        self.assertNotIn('title="Unused', body)
         self.assertIn('<td class="text-center">0.0</td>', body)  # a real 0 is shown, not "-"
+        # Old Quiz's 0 was never marked: "-"
+        self.assertEqual(body.count('<td class="text-center">0.0</td>'), 1)
+
+    def test_existing_schools_keep_a_column_per_category(self):
+        import importlib
+        from django.apps import apps as django_apps
+        from core.models import SchoolSettings
+
+        settings = SchoolSettings.load()
+        self.assertEqual(settings.rc_score_layout, 'class_exam')  # a new school's default
+        migration = importlib.import_module('core.migrations.0031_schoolsettings_rc_score_layout')
+        migration.keep_existing_layout(django_apps, None)
+        settings.refresh_from_db()
+        self.assertEqual(settings.rc_score_layout, 'per_category')
+
+    def test_results_show_class_score_and_exam_by_default(self):
+        self._ward_grade_with_categories()
+        resp = self.client.get(reverse('core:ward_detail', args=[self.student.pk]))
+        columns = resp.context['categories']
+        self.assertEqual([(c.short_name, c.percentage) for c in columns], [('Class Score', 40), ('Exam', 60)])
+        (grade,) = resp.context['subject_grades']
+        self.assertEqual(grade.result_scores, {'formative': 8.0, 'summative': 40.0})
 
     def test_holiday_dated_record_excluded_from_stats(self):
         """A day later marked a holiday must not count toward present/total,

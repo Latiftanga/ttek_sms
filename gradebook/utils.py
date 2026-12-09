@@ -6,6 +6,8 @@ import base64
 import os
 import logging
 from collections import defaultdict
+from dataclasses import dataclass
+from types import SimpleNamespace
 from decimal import Decimal, InvalidOperation
 from typing import Optional, Dict, List, Tuple, Any
 
@@ -13,7 +15,9 @@ from django.db import connection
 from django.conf import settings as django_settings
 from django.db.models import Count, Max
 
-from .models import Assignment, Score, AssessmentCategory, SubjectTermGrade, TermReport
+from .models import (
+    Assignment, Score, AssessmentCategory, SubjectTermGrade, TermReport, guess_category_type,
+)
 from academics.models import ClassSubject, StudentSubjectEnrollment
 from students.models import Student
 
@@ -177,8 +181,8 @@ def calculate_category_scores(
     Returns:
         Dictionary containing:
         - category_scores_json: JSON-serializable category breakdown
-        - class_score: Decimal total for CLASS_SCORE type categories
-        - exam_score: Decimal total for EXAM type categories
+        - class_score: Decimal total of the formative categories
+        - exam_score: Decimal total of the summative categories
         - total_score: Decimal total across all categories
 
     A student with no marked score at all in the subject (it has no
@@ -210,31 +214,29 @@ def calculate_category_scores(
                 possible += Decimal(str(assignment.points_possible))
                 any_marked = True
 
-        if possible > 0:
-            percentage = (earned / possible) * 100
-            category_total = (percentage * Decimal(str(category.percentage))) / 100
-        else:
-            category_total = Decimal('0.0')
-
-        rounded_total = round(category_total, 2)
-
-        # Store in JSON format for dynamic category support
-        category_scores_json[str(category.pk)] = {
-            'score': float(rounded_total),
+        entry = {
+            'score': None,
             'short_name': category.short_name,
             'name': category.name,
             'percentage': category.percentage,
             'category_type': category.category_type,
             'order': category.order,
         }
+        # Stored in JSON so a term's report card shows the categories and
+        # weights it was calculated with, even after they change. A category
+        # with tests but nothing marked for the student keeps score None
+        # ("-"), not a 0 they didn't get.
+        category_scores_json[str(category.pk)] = entry
+        if possible == 0:
+            continue
 
+        category_total = (earned / possible) * Decimal(str(category.percentage))
+        entry['score'] = float(round(category_total, 2))
         total += category_total
-
-        # Aggregate by category type for legacy fields
-        if category.category_type == 'CLASS_SCORE':
-            class_score_total += category_total
-        elif category.category_type == 'EXAM':
+        if category.category_type == AssessmentCategory.SUMMATIVE:
             exam_score_total += category_total
+        else:
+            class_score_total += category_total
 
     if not any_marked:
         return {'category_scores_json': {}, 'class_score': None, 'exam_score': None, 'total_score': None}
@@ -395,9 +397,10 @@ def compute_report_category_scores_bulk(students, term, categories):
             ).setdefault(category_id, {'earned': Decimal('0'), 'possible': Decimal('0')})
             entry = raw_scores[student_id][subject_id][category_id]
 
+            # A blank mark counts in neither, as in calculate_category_scores()
             if score.points is not None:
                 entry['earned'] += score.points
-            entry['possible'] += score.assignment.points_possible
+                entry['possible'] += score.assignment.points_possible
 
     # Build per-student, per-subject, per-category weighted scores. Every
     # requested student gets an entry (even with no scores at all), so
@@ -419,34 +422,190 @@ def compute_report_category_scores_bulk(students, term, categories):
     return result
 
 
-def result_categories(grades):
+def categories_counted(assignments):
     """
-    The category columns for a student's results: every category in use,
-    plus any no longer in use that still has a score on these grades, in
-    the school's order. Each grade's category_scores holds the score per
-    category (gradebook.utils.calculate_category_scores).
+    The categories a calculation counts for the given tests (one term's):
+    those in use, plus a retired one the tests are in, so recalculating a
+    term that used a category since retired still counts its marks.
+
+    A retired category's tests only count while the term's categories still
+    fit in 100: if a school retired a category part-way through a term and
+    its replacements already have tests there, counting both would give
+    totals over 100, so the retired one's stray tests don't count.
     """
-    used = {key for grade in grades for key in (grade.category_scores or {})}
-    return [
-        cat for cat in AssessmentCategory.objects.order_by('order', 'name')
-        if cat.is_active or str(cat.pk) in used
+    from django.db.models import Q
+
+    used = {a.assessment_category_id for a in assignments}
+    categories = list(AssessmentCategory.objects.filter(
+        Q(is_active=True) | Q(pk__in=used)
+    ).order_by('order', 'name'))
+    if sum(c.percentage for c in categories if c.pk in used) > 100:
+        categories = [c for c in categories if c.is_active]
+    return categories
+
+
+@dataclass
+class ResultColumn:
+    """A marks column on report cards and results pages (templates read it like a category)."""
+    pk: str
+    name: str
+    short_name: str
+    percentage: int
+    order: tuple = ()
+    category_type: str = ''
+
+
+def _saved_entries(grade):
+    """
+    The grade's saved breakdown, {category id: entry}, or None when it is
+    missing or in an old format and has to be worked out from the scores.
+    """
+    data = grade.category_scores
+    if not isinstance(data, dict) or (not data and grade.total_score is not None):
+        return None
+    if any(not isinstance(entry, dict) or 'score' not in entry for entry in data.values()):
+        return None
+    return {str(key): dict(entry) for key, entry in data.items()}
+
+
+def _entries_from_scores(grades, categories_by_id):
+    """Breakdowns for grades saved without one, from their scores and today's categories."""
+    by_term = defaultdict(list)
+    for grade in grades:
+        by_term[grade.term_id].append(grade)
+    categories = list(categories_by_id.values())
+    found = {}
+    for term_id, term_grades in by_term.items():
+        students = [SimpleNamespace(id=sid) for sid in {g.student_id for g in term_grades}]
+        live = compute_report_category_scores_bulk(students, term_id, categories)
+        for grade in term_grades:
+            subject_scores = live.get(grade.student_id, {}).get(grade.subject_id, {})
+            found[grade.pk] = {
+                str(cat_id): {
+                    'score': score,
+                    'name': categories_by_id[cat_id].name,
+                    'short_name': categories_by_id[cat_id].short_name,
+                    'percentage': categories_by_id[cat_id].percentage,
+                    'category_type': categories_by_id[cat_id].category_type,
+                    'order': categories_by_id[cat_id].order,
+                }
+                for cat_id, score in subject_scores.items() if score is not None
+            }
+    return found
+
+
+def build_result_columns(grades, layout=None):
+    """
+    The marks columns for a set of SubjectTermGrades (one student's term, or
+    a whole class's), and each grade's score per column.
+
+    Each term shows the categories and weights its grades were calculated
+    with (SubjectTermGrade.category_scores), not today's settings, so
+    changing categories between terms or years never changes an earlier
+    report card. Grades saved without a breakdown are worked out from their
+    scores.
+
+    layout is SchoolSettings.rc_score_layout: 'class_exam' adds formative
+    categories up as Class Score and summative ones as Exam; 'per_category'
+    gives each category its own column.
+
+    Sets grade.result_scores = {column pk: score or None} (read by the
+    get_category_score template filter) and returns the columns, which
+    templates use like categories (pk, name, short_name, percentage).
+    """
+    if layout is None:
+        from core.models import SchoolSettings
+        layout = SchoolSettings.load().rc_score_layout
+
+    grades = list(grades)
+    categories_by_id = {cat.pk: cat for cat in AssessmentCategory.objects.all()}
+    by_str_id = {str(pk): cat for pk, cat in categories_by_id.items()}
+
+    entries_by_grade = {}
+    unsaved = []
+    for grade in grades:
+        entries = _saved_entries(grade)
+        if entries is None:
+            unsaved.append(grade)
+        else:
+            entries_by_grade[grade.pk] = entries
+    if unsaved:
+        entries_by_grade.update(_entries_from_scores(unsaved, categories_by_id))
+
+    # A 0 saved before blanks were kept apart: "-" if nothing was marked there
+    zeros = [
+        (grade, key) for grade in grades
+        for key, entry in entries_by_grade[grade.pk].items() if entry['score'] == 0
     ]
+    if zeros:
+        marked = set(Score.objects.filter(
+            student_id__in={g.student_id for g, _ in zeros},
+            assignment__term_id__in={g.term_id for g, _ in zeros},
+            points__isnull=False,
+        ).values_list(
+            'student_id', 'assignment__subject_id', 'assignment__term_id', 'assignment__assessment_category_id',
+        ).distinct())
+        marked = {(st, su, te, str(cat)) for st, su, te, cat in marked}
+        for grade, key in zeros:
+            if (grade.student_id, grade.subject_id, grade.term_id, key) not in marked:
+                entries_by_grade[grade.pk][key]['score'] = None
 
+    # One column per category the grades have, described as they were saved
+    columns = {}
+    for grade in grades:
+        for key, entry in entries_by_grade[grade.pk].items():
+            current = by_str_id.get(key)
+            kind = entry.get('category_type')
+            if kind not in (AssessmentCategory.FORMATIVE, AssessmentCategory.SUMMATIVE):
+                kind = current.category_type if current else guess_category_type(
+                    entry.get('name', ''), entry.get('short_name', ''))
+                entry['category_type'] = kind
+            if key not in columns:
+                order = entry.get('order', current.order if current else 0)
+                columns[key] = ResultColumn(
+                    pk=key,
+                    name=entry.get('name') or (current.name if current else ''),
+                    short_name=entry.get('short_name') or (current.short_name if current else ''),
+                    percentage=entry.get('percentage', current.percentage if current else 0),
+                    order=(order, entry.get('name', '')),
+                    category_type=kind,
+                )
+    per_category = sorted(columns.values(), key=lambda c: c.order)
 
-def attach_category_scores(subject_grades, categories, category_scores_map):
-    """
-    Attach category scores to SubjectTermGrade objects for template rendering.
+    if layout != 'class_exam':
+        for grade in grades:
+            entries = entries_by_grade[grade.pk]
+            grade.result_scores = {
+                col.pk: entries[col.pk]['score'] if col.pk in entries else None
+                for col in per_category
+            }
+        return per_category
 
-    Args:
-        subject_grades: List of SubjectTermGrade instances
-        categories: List of AssessmentCategory instances
-        category_scores_map: Output of compute_report_category_scores()
-    """
-    for sg in subject_grades:
-        sg.category_scores = {}
-        subject_cat_scores = category_scores_map.get(sg.subject_id, {})
-        for cat in categories:
-            sg.category_scores[cat.pk] = subject_cat_scores.get(cat.pk)
+    groups = [
+        ('formative', 'Class Score', 'Formative', AssessmentCategory.FORMATIVE),
+        ('summative', 'Exam', 'Summative', AssessmentCategory.SUMMATIVE),
+    ]
+    result = []
+    for pk, short_name, label, kind in groups:
+        members = [col for col in per_category if col.category_type == kind]
+        if members:
+            result.append(ResultColumn(
+                pk=pk,
+                short_name=short_name,
+                name=f"{label}: {', '.join(col.name for col in members)}",
+                percentage=sum(col.percentage for col in members),
+                category_type=kind,
+            ))
+    for grade in grades:
+        entries = entries_by_grade[grade.pk]
+        grade.result_scores = {}
+        for column in result:
+            scores = [
+                entry['score'] for entry in entries.values()
+                if entry['category_type'] == column.category_type and entry['score'] is not None
+            ]
+            grade.result_scores[column.pk] = round(sum(scores), 2) if scores else None
+    return result
 
 
 # ============ Assessment Status ============

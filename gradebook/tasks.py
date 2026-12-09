@@ -43,7 +43,7 @@ def generate_report_pdf(term_report, tenant_schema, shared_context=None):
         raise
 
     with schema_context(tenant_schema):
-        from .models import SubjectTermGrade, AssessmentCategory
+        from .models import SubjectTermGrade
 
         student = term_report.student
         current_term = term_report.term
@@ -61,22 +61,14 @@ def generate_report_pdf(term_report, tenant_schema, shared_context=None):
                 term=current_term
             ).select_related('subject').order_by('-subject__is_core', 'subject__name'))
 
-        # Get assessment categories (use shared if available)
+        # Marks columns as the term was calculated. Bulk export works them
+        # out once for the whole class (same columns on every report card,
+        # grade.result_scores already set); a single download does its own.
         if shared_context and 'categories' in shared_context:
             categories = shared_context['categories']
         else:
-            categories = list(AssessmentCategory.objects.filter(
-                is_active=True
-            ).order_by('order'))
-
-        # Compute and attach category-wise scores for report card display
-        # (use shared per-class prefetch if available)
-        from .utils import compute_report_category_scores, attach_category_scores
-        if shared_context and 'category_scores_by_student' in shared_context:
-            category_scores_map = shared_context['category_scores_by_student'].get(student.id, {})
-        else:
-            category_scores_map = compute_report_category_scores(student, current_term, categories)
-        attach_category_scores(subject_grades, categories, category_scores_map)
+            from .utils import build_result_columns
+            categories = build_result_columns(subject_grades)
 
         # Get school info (use shared if available)
         if shared_context and 'school' in shared_context:
@@ -576,10 +568,9 @@ def export_class_reports_zip(self, class_id, tenant_schema):
         errors = []
 
         # Pre-fetch shared data to avoid redundant queries per student
-        from .models import AssessmentCategory, GradingSystem
+        from .models import GradingSystem
         from core.models import SchoolSettings
         shared_context = {
-            'categories': list(AssessmentCategory.objects.filter(is_active=True).order_by('order')),
             'rc_config': SchoolSettings.load(),
             'grading_system': GradingSystem.objects.filter(is_active=True).prefetch_related('scales').first(),
         }
@@ -589,7 +580,7 @@ def export_class_reports_zip(self, class_id, tenant_schema):
         # generate_report_pdf() reads these back from shared_context.
         from collections import defaultdict
         from .models import SubjectTermGrade
-        from .utils import compute_report_category_scores_bulk
+        from .utils import build_result_columns
 
         students = [tr.student for tr in term_reports]
         student_ids = [s.id for s in students]
@@ -600,8 +591,9 @@ def export_class_reports_zip(self, class_id, tenant_schema):
             subject_grades_by_student[sg.student_id].append(sg)
         shared_context['subject_grades_by_student'] = dict(subject_grades_by_student)
 
-        shared_context['category_scores_by_student'] = compute_report_category_scores_bulk(
-            students, current_term, shared_context['categories']
+        shared_context['categories'] = build_result_columns(
+            [sg for grades in subject_grades_by_student.values() for sg in grades],
+            layout=shared_context['rc_config'].rc_score_layout,
         )
         try:
             from schools.models import School

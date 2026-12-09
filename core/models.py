@@ -717,6 +717,15 @@ class SchoolSettings(models.Model):
     rc_show_promotion = models.BooleanField(default=True, help_text="Show promotion status")
     rc_show_grading_key = models.BooleanField(default=True, help_text="Show grading scale key in footer")
     rc_show_qr_code = models.BooleanField(default=True, help_text="Show QR verification code")
+    RC_SCORE_LAYOUTS = [
+        ('class_exam', 'Class Score + Exam'),
+        ('per_category', 'A column per category'),
+    ]
+    rc_score_layout = models.CharField(
+        max_length=20, choices=RC_SCORE_LAYOUTS, default='class_exam',
+        help_text="Marks on report cards and results pages: formative categories added up as "
+                  "Class Score and summative as Exam, or a column for each category",
+    )
     rc_title = models.CharField(max_length=100, default="Terminal Report Card", help_text="Custom report card title")
     rc_display_name = models.CharField(max_length=200, blank=True, default="", help_text="Custom school name for report card. Use | to split into two lines.")
 

@@ -2,11 +2,11 @@
 Add or change an assessment category, in plain language. A category is a
 kind of work with its own share of the final 100 marks (e.g. Class
 Exercise 10%, End of Term Exam 60%); teachers record tests in it.
-Needs: v (the answers), others_total, left; category when
-changing one; error.
+Needs: v (the answers), others_total, left, category_types; category and
+earlier_terms when changing one; error.
 {% endcomment %}
 <h3 class="font-bold text-lg mb-1">{% if category %}Change “{{ category.name }}”{% else %}Add a category{% endif %}</h3>
-<p class="text-xs text-base-content/60 mb-4">A kind of work with its own share of the final 100 marks, e.g. Class Exercise, Mid-term Test, End of Term Exam. Each category gets its own column on report cards.</p>
+<p class="text-xs text-base-content/60 mb-4">A kind of work with its own share of the final 100 marks, e.g. Class Exercise, Mid-term Test, End of Term Exam. Formative categories add up to the Class Score on report cards, summative ones to the Exam score.</p>
 
 {% if error %}
 <div class="alert alert-error mb-3 py-2 text-sm">
@@ -32,6 +32,14 @@ changing one; error.
       }">
     {% csrf_token %}
     <div class="space-y-4">
+        {% if earlier_terms %}
+        <div class="alert alert-warning py-2 text-xs">
+            <i class="fa-solid fa-triangle-exclamation"></i>
+            <span>Used in {% for term in earlier_terms|slice:":3" %}{{ term }}{% if not forloop.last %}, {% endif %}{% endfor %}{% if earlier_terms|length > 3 %} and {{ earlier_terms|length|add:"-3" }} more term{{ earlier_terms|length|add:"-3"|pluralize }}{% endif %}.
+                Their report cards keep the name and share they were calculated with, but changing the share or formative/summative here changes their results if they are recalculated.
+                Lock those terms first, or untick "In use" and add a new category.</span>
+        </div>
+        {% endif %}
         <!-- Name -->
         <div class="grid grid-cols-3 gap-3">
             <label class="col-span-2 flex flex-col gap-1">
@@ -47,6 +55,18 @@ changing one; error.
                        @input="shortTouched = true">
             </label>
         </div>
+
+        <!-- Formative or summative -->
+        <fieldset class="flex flex-col gap-1.5">
+            <legend class="text-sm font-medium mb-1">Formative or summative?</legend>
+            {% for value, label in category_types %}
+            <label class="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="radio" name="category_type" value="{{ value }}" required class="radio radio-sm radio-primary"{% if v.category_type == value %} checked{% endif %}>
+                {{ label }}
+                <span class="text-xs text-base-content/50">{% if value == 'EXAM' %}counts in the Exam score{% else %}e.g. class assignments, class tests, mid-term, group work; counts in the Class Score{% endif %}</span>
+            </label>
+            {% endfor %}
+        </fieldset>
 
         <!-- Weight -->
         <div class="flex flex-col gap-1">
@@ -99,6 +119,9 @@ changing one; error.
             <input type="checkbox" name="is_active" class="checkbox checkbox-sm checkbox-primary mt-0.5"{% if v.is_active %} checked{% endif %}>
             <span>In use
                 <span class="block text-xs text-base-content/60">Untick to stop using it: teachers can't add tests to it and it no longer counts in the 100 marks. Marks already entered are kept.</span>
+                {% if tests_this_term and category.is_active %}
+                <span class="block text-xs text-warning mt-1">It has {{ tests_this_term }} test{{ tests_this_term|pluralize }} this term. Best to retire it between terms: once new categories have tests this term, the marks in these stop counting.</span>
+                {% endif %}
             </span>
         </label>
         {% endif %}

@@ -62,7 +62,18 @@
                             <div class="text-xs">Mid-term Test <strong>20%</strong> · End of Term Exam <strong>60%</strong></div>
                         </div>
                     </div>
-                    <p class="text-xs text-base-content/60">Report cards and the student and parent results pages show a column for each category, then the total. The shares must add up to 100. Inside a category, the marks of its tests are added up: a student with 8/10 and 15/20 has 23 of 30 there.</p>
+                    <p>Each category is <strong>formative</strong> (continuous assessment: class assignments, class tests, mid-term, group work, projects) or <strong>summative</strong> (the end-of-term exam). On report cards the formative categories add up to the <strong>Class Score</strong> and the summative ones to the <strong>Exam</strong> score, or each category gets its own column if you choose that under Report Card.</p>
+                    <p class="text-xs text-base-content/60">The shares must add up to 100. Inside a category, the marks of its tests are added up: a student with 8/10 and 15/20 has 23 of 30 there.</p>
+                    <div class="rounded-lg border border-base-300 bg-base-100 p-2 text-xs space-y-1">
+                        <div class="font-medium">Changing categories for a new term or year</div>
+                        <p>Each term's report cards keep the categories that term used, so last term can be CA + Exam and this term Class Assignments, Mid-term, Group Work + End of Term.</p>
+                        <ol class="list-decimal ml-4 space-y-0.5">
+                            <li>Finish the old term: calculate grades and lock it.</li>
+                            <li>Untick "In use" on the old categories. Don't rename them or change their share: that would change the old term if it were recalculated.</li>
+                            <li>Add the new categories, saying for each whether it is formative or summative.</li>
+                            <li>Don't switch in the middle of a term: tests already recorded stay in their old category.</li>
+                        </ol>
+                    </div>
                 </div>
             </details>
 
@@ -99,7 +110,8 @@
                         </div>
                         <div class="badge badge-primary badge-lg font-mono">{{ cat.short_name }}</div>
                         <div class="min-w-0">
-                            <div class="font-medium">{{ cat.name }} <span class="font-bold">{{ cat.percentage }}%</span></div>
+                            <div class="font-medium">{{ cat.name }} <span class="font-bold">{{ cat.percentage }}%</span>
+                                <span class="badge badge-sm {% if cat.category_type == 'EXAM' %}badge-secondary{% else %}badge-accent{% endif %} badge-outline ml-1">{% if cat.category_type == 'EXAM' %}Summative{% else %}Formative{% endif %}</span></div>
                             <div class="text-xs text-base-content/60">
                                 {% if cat.max_assessments == 1 %}One test a term{% elif cat.max_assessments %}Up to {{ cat.max_assessments }} tests a term{% else %}As many tests as needed{% endif %}{% if cat.default_max_marks %} · usually out of {{ cat.default_max_marks|floatformat:"-2" }}{% endif %}
                                 {% if not cat.is_active %}<span class="text-warning">· Not in use</span>{% endif %}
@@ -136,7 +148,7 @@
                     <button type="submit" class="w-full text-left p-3 rounded-lg border border-base-300 hover:border-primary hover:bg-primary/5">
                         <div class="font-medium text-sm">{{ preset.label }}</div>
                         <div class="text-xs text-base-content/60">
-                            {% for name, short, weight, tests in preset.categories %}{{ name }} {{ weight }}%{% if not forloop.last %} · {% endif %}{% endfor %}
+                            {% for name, short, weight, tests, kind in preset.categories %}{{ name }} {{ weight }}%{% if not forloop.last %} · {% endif %}{% endfor %}
                         </div>
                     </button>
                 </form>
@@ -417,6 +429,26 @@
                               placeholder="e.g. School reopens Monday, January 12th.">{{ current_term.head_teacher_message }}</textarea>
                     <p class="text-[11px] text-base-content/40 mt-1 px-1">Shown on every report card for the current term ({{ current_term.name|default:"no current term set" }}). Leave blank to hide.</p>
                 </div>
+
+                <!-- Marks layout -->
+                <fieldset class="rounded-lg border border-base-200 p-3 space-y-2">
+                    <legend class="text-xs font-semibold uppercase tracking-wider text-base-content/50 px-1">Marks columns</legend>
+                    <label class="flex items-start gap-2 cursor-pointer">
+                        <input type="radio" name="rc_score_layout" value="class_exam" class="radio radio-sm radio-primary mt-0.5"
+                               {% if school_settings.rc_score_layout != 'per_category' %}checked{% endif %}>
+                        <span class="text-sm">Class Score + Exam
+                            <span class="block text-[11px] text-base-content/50">Formative categories added up as Class Score, summative as Exam, e.g. Class Score 30 · Exam 70 · Total.</span>
+                        </span>
+                    </label>
+                    <label class="flex items-start gap-2 cursor-pointer">
+                        <input type="radio" name="rc_score_layout" value="per_category" class="radio radio-sm radio-primary mt-0.5"
+                               {% if school_settings.rc_score_layout == 'per_category' %}checked{% endif %}>
+                        <span class="text-sm">A column per category
+                            <span class="block text-[11px] text-base-content/50">e.g. Class Test 15 · Project Work 15 · End of Term Exam 70 · Total.</span>
+                        </span>
+                    </label>
+                    <p class="text-[11px] text-base-content/40">Also used on the student and parent results pages. Each term shows the categories it was calculated with.</p>
+                </fieldset>
 
                 <!-- Student Info Group -->
                 <div class="rounded-lg border border-base-200 overflow-hidden">

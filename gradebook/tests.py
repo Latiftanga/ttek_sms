@@ -18,7 +18,7 @@ from .models import (
     GradingSystem, GradeScale, AssessmentCategory,
     Assignment, Score, SubjectTermGrade, TermReport, RemarkTemplate
 )
-from .forms import GradeScaleForm, AssessmentCategoryForm, ScoreForm
+from .forms import GradeScaleForm, ScoreForm
 from .utils import (
     compute_term_attendance_stats, calculate_category_scores,
     compute_report_category_scores, compute_report_category_scores_bulk,
@@ -244,81 +244,6 @@ class GradeScaleFormTest(GradebookTenantTestCase):
             grading_system=self.grading_system
         )
         self.assertFalse(form.is_valid())
-
-
-class AssessmentCategoryFormTest(GradebookTenantTestCase):
-    """Tests for AssessmentCategoryForm."""
-
-    def test_valid_form(self):
-        """Test form with valid data."""
-        form = AssessmentCategoryForm(
-            data={
-                'name': 'Class Score',
-                'short_name': 'ca',
-                'category_type': 'CLASS_SCORE',
-                'percentage': 30,
-                'order': 1,
-                'expected_assessments': 0,
-                'min_assessments': 0,
-                'max_assessments': 0,
-                'is_active': True
-            }
-        )
-        self.assertTrue(form.is_valid(), form.errors)
-
-    def test_short_name_uppercase(self):
-        """Test short_name is converted to uppercase."""
-        form = AssessmentCategoryForm(
-            data={
-                'name': 'Class Score',
-                'short_name': 'ca',
-                'category_type': 'CLASS_SCORE',
-                'percentage': 30,
-                'order': 1,
-                'expected_assessments': 0,
-                'min_assessments': 0,
-                'max_assessments': 0,
-                'is_active': True
-            }
-        )
-        self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.cleaned_data['short_name'], 'CA')
-
-    def test_percentage_out_of_range_invalid(self):
-        """Test form rejects percentage outside 0-100."""
-        form = AssessmentCategoryForm(
-            data={
-                'name': 'Test',
-                'short_name': 'T',
-                'category_type': 'OTHER',
-                'percentage': 150,
-                'order': 1,
-                'expected_assessments': 0,
-                'min_assessments': 0,
-                'max_assessments': 0,
-                'is_active': True
-            }
-        )
-        self.assertFalse(form.is_valid())
-
-    def test_assessment_count_validation(self):
-        """Test min/max assessment count validation."""
-        # Min greater than max should fail
-        form = AssessmentCategoryForm(
-            data={
-                'name': 'Test',
-                'short_name': 'T',
-                'category_type': 'OTHER',
-                'percentage': 30,
-                'order': 1,
-                'expected_assessments': 2,
-                'min_assessments': 5,
-                'max_assessments': 3,
-                'is_active': True
-            }
-        )
-        self.assertFalse(form.is_valid())
-        self.assertIn('Minimum assessments cannot be greater than maximum', str(form.errors))
 
 
 class ScoreFormTest(GradebookTenantTestCase):
@@ -1752,7 +1677,7 @@ class CategoryMaxAssessmentsDefaultTests(GradebookTenantTestCase):
 
     def test_create_without_a_tests_answer_allows_as_many_as_needed(self):
         response = self.client.post(reverse('gradebook:category_create'), {
-            'name': 'Class Score', 'short_name': 'CA', 'percentage': '30',
+            'name': 'Class Score', 'short_name': 'CA', 'category_type': 'CLASS_SCORE', 'percentage': '30',
         })
         self.assertEqual(response.status_code, 204)
         category = AssessmentCategory.objects.get(short_name='CA')
@@ -2988,8 +2913,8 @@ class TestsBelongToAClassTests(PastTermTestCase):
     # ---- Category setup in plain language ----
 
     def _category_post(self, **overrides):
-        data = {'name': 'Class Test', 'short_name': 'ct', 'percentage': '0', 'tests': 'up_to',
-                'tests_limit': '4', 'default_max_marks': '20'}
+        data = {'name': 'Class Test', 'short_name': 'ct', 'category_type': 'CLASS_SCORE', 'percentage': '0',
+                'tests': 'up_to', 'tests_limit': '4', 'default_max_marks': '20'}
         data.update(overrides)
         return data
 
@@ -3025,6 +2950,8 @@ class TestsBelongToAClassTests(PastTermTestCase):
         self.assertContains(response, 'value="Class Test"')  # answers kept
         response = self.client.post(reverse('gradebook:category_create'), self._category_post(tests_limit='1'))
         self.assertContains(response, '2 or more')
+        response = self.client.post(reverse('gradebook:category_create'), self._category_post(category_type=''))
+        self.assertContains(response, 'formative (class work) or summative')
         self.assertFalse(AssessmentCategory.objects.filter(short_name='CT').exists())
 
     def test_categories_move_up_and_down(self):
@@ -3084,3 +3011,241 @@ class TestsBelongToAClassTests(PastTermTestCase):
 
         Score.objects.create(student=self.esi, assignment=self.b4_test, points=40)
         self.assertEqual(self.client.get(url).context['sheet']['start_view'], 'overview')
+
+
+class CategoriesChangeBetweenTermsTests(ReviewFixTestCase):
+    """
+    Categories belong to the school, not a year: a school that used CA + EX
+    last year and moves to other categories this year must still get last
+    year's report cards exactly as they were calculated.
+    """
+
+    def setUp(self):
+        super().setUp()
+        from core.models import SchoolSettings
+
+        AssessmentCategory.objects.filter(pk=self.exam.pk).update(percentage=70)
+        self.ca = AssessmentCategory.objects.create(
+            name='Continuous Assessment', short_name='CA', percentage=30, category_type='CLASS_SCORE',
+        )
+        ca_test = Assignment.objects.create(
+            class_assigned=self.b4, assessment_category=self.ca, subject=self.maths, term=self.past_term,
+            name='Class test', points_possible=20, date=date(2025, 6, 1),
+        )
+        Score.objects.create(student=self.kofi, assignment=ca_test, points=15)  # 22.5 of 30
+        Score.objects.create(student=self.kofi, assignment=self.past_assignment, points=70)  # 49 of 70
+        self._pick(self.past_term)
+        self._calculate()
+        self.settings = SchoolSettings.load()
+
+    def _past_grade(self):
+        return SubjectTermGrade.objects.get(student=self.kofi, subject=self.maths, term=self.past_term)
+
+    def _report(self, view='gradebook:student_report'):
+        response = self.client.get(reverse(view, args=[self.kofi.pk]) + f'?term={self.past_term.pk}')
+        self.assertEqual(response.status_code, 200)
+        (grade,) = response.context['subject_grades']
+        return response.context['categories'], grade
+
+    def _move_to_new_categories(self):
+        AssessmentCategory.objects.filter(pk__in=[self.ca.pk, self.exam.pk]).update(is_active=False)
+        for name, short, weight, kind in (('Class Test', 'CT', 15, 'CLASS_SCORE'),
+                                          ('Project Work', 'PW', 15, 'CLASS_SCORE'),
+                                          ('End of Term Exams', 'ETE', 70, 'EXAM')):
+            AssessmentCategory.objects.create(name=name, short_name=short, percentage=weight, category_type=kind)
+
+    def test_calculation_saves_the_split(self):
+        grade = self._past_grade()
+        self.assertEqual((grade.class_score, grade.exam_score, grade.total_score),
+                         (Decimal('22.50'), Decimal('49.00'), Decimal('71.50')))
+        self.assertEqual(grade.class_score + grade.exam_score, grade.total_score)
+
+    def test_old_report_card_unchanged_after_new_categories_and_edits(self):
+        Term.objects.filter(pk=self.past_term.pk).update(grades_locked=True)
+        self._move_to_new_categories()
+        # Even renaming and reweighting the retired one leaves the locked term alone
+        AssessmentCategory.objects.filter(pk=self.exam.pk).update(name='Final Paper', percentage=60)
+
+        for view in ('gradebook:student_report', 'gradebook:report_card_print'):
+            columns, grade = self._report(view)
+            self.assertEqual([(c.short_name, c.percentage) for c in columns], [('Class Score', 30), ('Exam', 70)])
+            self.assertEqual(grade.result_scores, {'formative': 22.5, 'summative': 49.0})
+            self.assertEqual(grade.total_score, Decimal('71.50'))
+
+        self.settings.rc_score_layout = 'per_category'
+        self.settings.save()
+        columns, grade = self._report()
+        self.assertEqual([(c.name, c.short_name, c.percentage) for c in columns],
+                         [('Continuous Assessment', 'CA', 30), ('Exam', 'EX', 70)])
+        self.assertEqual(list(grade.result_scores.values()), [22.5, 49.0])
+
+        # Bulk export builds the same columns from the same grades
+        from .utils import build_result_columns
+        columns = build_result_columns([self._past_grade()], layout='per_category')
+        self.assertEqual([c.name for c in columns], ['Continuous Assessment', 'Exam'])
+
+    def test_editing_a_category_used_earlier_warns(self):
+        response = self.client.get(reverse('gradebook:category_edit', args=[self.ca.pk]))
+        self.assertContains(response, 'Used in Third Term - 2024/2025')
+        self.assertContains(response, 'Formative or summative?')
+        new = AssessmentCategory.objects.create(name='Group Work', short_name='GW', percentage=0)
+        response = self.client.get(reverse('gradebook:category_edit', args=[new.pk]))
+        self.assertNotContains(response, 'Used in')
+
+    def test_locked_term_is_not_recalculated(self):
+        Term.objects.filter(pk=self.past_term.pk).update(grades_locked=True)
+        response = self.client.post(reverse('gradebook:calculate_class', args=[self.b4.pk]), HTTP_HX_REQUEST='true')
+        self.assertEqual(response.status_code, 403)
+
+    def test_teachers_cannot_pick_a_retired_category(self):
+        self._move_to_new_categories()
+        # A test this term in CA, from before it was retired
+        Assignment.objects.create(
+            class_assigned=self.b4, assessment_category=self.ca, subject=self.maths, term=self.term,
+            name='Old quiz', points_possible=10, date=date(2025, 9, 20),
+        )
+        self._pick(self.term)
+        self._login(self.teacher_user)
+        response = self.client.get(reverse('gradebook:score_entry_form', args=[self.b4.pk, self.maths.pk]))
+        self.assertEqual(response.status_code, 200)
+        offered = [str(opt['value']) for opt in response.context['new_assessment_categories']]
+        self.assertNotIn(str(self.ca.pk), offered)
+        self.assertIn(str(AssessmentCategory.objects.get(short_name='CT').pk), offered)
+        body = response.content.decode()
+        self.assertNotIn(f"adding = '{self.ca.pk}'", body)  # no + on its column
+        self.assertIn('no longer used', body)
+        # And the server refuses it anyway
+        self.client.post(reverse('gradebook:assignment_create'), {
+            'class_id': self.b4.pk, 'subject_id': self.maths.pk, 'category_id': str(self.ca.pk),
+            'name': 'Sneaky', 'points_possible': '10', 'date': '2025-10-01',
+        }, HTTP_HX_REQUEST='true')
+        self.assertFalse(Assignment.objects.filter(name='Sneaky').exists())
+
+    def test_retiring_mid_term_never_takes_a_total_over_100(self):
+        self._move_to_new_categories()
+        # A CA test from before it was retired, and one in its replacement
+        for category, name in ((self.ca, 'Old quiz'), (AssessmentCategory.objects.get(short_name='CT'), 'Test 1')):
+            test = Assignment.objects.create(
+                class_assigned=self.b4, assessment_category=category, subject=self.maths, term=self.term,
+                name=name, points_possible=10, date=date(2025, 10, 1),
+            )
+            Score.objects.create(student=self.esi, assignment=test, points=10)
+        self._save('100')  # the exam
+        self._pick(self.term)
+        self._calculate()
+        grade = SubjectTermGrade.objects.get(student=self.esi, subject=self.maths, term=self.term)
+        self.assertLessEqual(grade.total_score, 100)
+        self.assertNotIn(str(self.ca.pk), grade.category_scores)
+        # The score sheet's totals agree
+        response = self.client.get(reverse('gradebook:score_entry_form', args=[self.b4.pk, self.maths.pk]))
+        (row,) = [r for r in response.context['sheet']['rows'] if r['student'] == self.esi]
+        self.assertLessEqual(row['total'], 100)
+
+    def test_unmarked_category_does_not_break_calculate_scores(self):
+        self._move_to_new_categories()
+        Assignment.objects.create(
+            class_assigned=self.b4, assessment_category=AssessmentCategory.objects.get(short_name='CT'),
+            subject=self.maths, term=self.term, name='Test 1', points_possible=10, date=date(2025, 10, 1),
+        )
+        self._save('85')
+        grade = SubjectTermGrade.objects.get(student=self.esi, subject=self.maths, term=self.term)
+        self.assertIn('CT', grade.calculate_scores())
+
+    def test_recalculating_counts_retired_categories(self):
+        self._move_to_new_categories()
+        self._calculate()
+        grade = self._past_grade()
+        self.assertEqual(grade.total_score, Decimal('71.50'))
+        self.assertEqual({e['short_name'] for e in grade.category_scores.values()}, {'CA', 'EX'})
+
+    def test_this_term_shows_its_own_categories(self):
+        self._move_to_new_categories()
+        test = Assignment.objects.create(
+            class_assigned=self.b4, assessment_category=AssessmentCategory.objects.get(short_name='CT'),
+            subject=self.maths, term=self.term, name='Test 1', points_possible=10, date=date(2025, 10, 1),
+        )
+        Score.objects.create(student=self.esi, assignment=test, points=5)
+        self._pick(self.term)
+        self._calculate()
+        self.settings.rc_score_layout = 'per_category'
+        self.settings.save()
+        response = self.client.get(reverse('gradebook:student_report', args=[self.esi.pk]))
+        names = [c.short_name for c in response.context['categories']]
+        self.assertIn('CT', names)
+        self.assertNotIn('CA', names)
+
+    def test_category_with_tests_but_nothing_marked_is_blank(self):
+        self._move_to_new_categories()
+        ct = AssessmentCategory.objects.get(short_name='CT')
+        Assignment.objects.create(
+            class_assigned=self.b4, assessment_category=ct, subject=self.maths, term=self.term,
+            name='Test 1', points_possible=10, date=date(2025, 10, 1),
+        )
+        self._save('85')  # Esi's exam, the only mark
+        self._pick(self.term)
+        self._calculate()
+        grade = SubjectTermGrade.objects.get(student=self.esi, subject=self.maths, term=self.term)
+        self.assertIsNone(grade.category_scores[str(ct.pk)]['score'])
+        self.assertEqual(grade.class_score + grade.exam_score, grade.total_score)
+
+
+class CategoryTypeTests(GradebookTenantTestCase):
+    """Every category is formative or summative."""
+
+    def test_presets_say_formative_or_summative(self):
+        User.objects.create_user(email='admin@school.com', password='pw', is_school_admin=True)
+        self.client.login(email='admin@school.com', password='pw')
+        self.client.post(reverse('gradebook:category_preset'), {'preset': 'detailed'})
+        types = dict(AssessmentCategory.objects.values_list('short_name', 'category_type'))
+        self.assertEqual(types, {'CE': 'CLASS_SCORE', 'CT': 'CLASS_SCORE', 'MT': 'CLASS_SCORE', 'EXAM': 'EXAM'})
+
+    def test_type_from_name_keeps_mid_term_exams_formative(self):
+        from .models import guess_category_type
+        cases = {
+            'End of Term Exam': 'EXAM', 'Examination': 'EXAM', 'Final Exam': 'EXAM',
+            'Supervised Termly Assessment': 'EXAM', 'Mid-semester Exam': 'CLASS_SCORE',
+            'Mid-term Test': 'CLASS_SCORE', 'Midterm Exam': 'CLASS_SCORE', 'Class Test': 'CLASS_SCORE',
+            'Group Work': 'CLASS_SCORE', 'Continuous Assessment': 'CLASS_SCORE',
+        }
+        self.assertEqual({name: guess_category_type(name) for name in cases}, cases)
+
+    def test_code_that_does_not_say_gets_it_from_the_name(self):
+        exam = AssessmentCategory.objects.create(name='End of Term Exams', short_name='ETE', percentage=60)
+        work = AssessmentCategory.objects.create(name='Project Work', short_name='PW', percentage=40)
+        self.assertEqual((exam.category_type, work.category_type), ('EXAM', 'CLASS_SCORE'))
+
+    def test_migration_types_other_categories_and_saved_breakdowns(self):
+        import importlib
+        from django.apps import apps as django_apps
+        from academics.models import Subject as SubjectModel
+
+        migration = importlib.import_module('gradebook.migrations.0025_category_formative_summative')
+        test = AssessmentCategory.objects.create(name='Class Test', short_name='CT', percentage=15)
+        exam = AssessmentCategory.objects.create(name='End of Term Exams', short_name='ETE', percentage=40)
+        AssessmentCategory.objects.filter(pk__in=[test.pk, exam.pk]).update(category_type='OTHER')
+        year = AcademicYear.objects.create(name='2025/2026', start_date=date(2025, 9, 1), end_date=date(2026, 7, 31))
+        term = Term.objects.create(academic_year=year, name='First Term', term_number=1,
+                                   start_date=date(2025, 9, 8), end_date=date(2025, 12, 19))
+        student = Student.objects.create(
+            first_name='Ama', last_name='Owusu', admission_number='S-9', date_of_birth=date(2015, 1, 1),
+            admission_date=date(2022, 9, 1), current_class=self._a_class(), status=Student.Status.ACTIVE,
+        )
+        grade = SubjectTermGrade.objects.create(
+            student=student, subject=SubjectModel.objects.create(name='Science', short_name='SCI'), term=term,
+            total_score=Decimal('40.00'),
+            category_scores={
+                str(test.pk): {'score': 12.0, 'name': 'Class Test', 'short_name': 'CT', 'category_type': 'OTHER'},
+                str(exam.pk): {'score': 28.0, 'name': 'End of Term Exams', 'short_name': 'ETE',
+                               'category_type': 'OTHER'},
+            },
+        )
+
+        migration.forwards(django_apps, None)
+
+        test.refresh_from_db()
+        exam.refresh_from_db()
+        self.assertEqual((test.category_type, exam.category_type), ('CLASS_SCORE', 'EXAM'))
+        grade.refresh_from_db()
+        self.assertEqual(grade.category_scores[str(exam.pk)]['category_type'], 'EXAM')
+        self.assertEqual((grade.class_score, grade.exam_score, grade.total_score),
+                         (Decimal('12.00'), Decimal('28.00'), Decimal('40.00')))

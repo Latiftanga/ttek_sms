@@ -4455,7 +4455,7 @@ def my_results(request):
             if grading_system:
                 grade_scales = grading_system.scales.all().order_by('order')
 
-    from gradebook.utils import result_categories
+    from gradebook.utils import build_result_columns
 
     # Separate core and elective subjects
     subject_grades = list(subject_grades)
@@ -4470,7 +4470,7 @@ def my_results(request):
         'subject_grades': subject_grades,
         'core_grades': core_grades,
         'elective_grades': elective_grades,
-        'categories': result_categories(subject_grades),
+        'categories': build_result_columns(subject_grades),
         'term_report': term_report,
         'grading_system': grading_system,
         'grade_scales': grade_scales,
@@ -4870,7 +4870,7 @@ def ward_detail(request, pk):
                         'total': att['total_school_days'],
                     }
 
-    from gradebook.utils import result_categories
+    from gradebook.utils import build_result_columns
 
     subject_grades = list(subject_grades)
     context = {
@@ -4879,7 +4879,7 @@ def ward_detail(request, pk):
         'is_primary': student_guardian.is_primary,
         'term_report': term_report,
         'subject_grades': subject_grades,
-        'categories': result_categories(subject_grades),
+        'categories': build_result_columns(subject_grades),
         'attendance_records': attendance_records,
         'attendance_stats': attendance_stats,
         'current_term': current_term,

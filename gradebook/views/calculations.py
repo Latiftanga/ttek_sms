@@ -13,11 +13,11 @@ from django.db import IntegrityError, transaction
 from .base import admin_required, htmx_render, is_school_admin, teacher_or_admin_required
 from ..staleness import mark_calculated
 from ..models import (
-    GradingSystem, AssessmentCategory, Assignment,
+    GradingSystem, Assignment,
     Score, SubjectTermGrade, TermReport,
 )
 from ..signals import signals_disabled
-from ..utils import calculate_category_scores, determine_grade_from_scales
+from ..utils import calculate_category_scores, categories_counted, determine_grade_from_scales
 from .. import config
 from ..term_scope import term_scope
 from django.db import connection
@@ -81,12 +81,12 @@ def _prefetch_grade_data(class_obj, scope):
         f'{len(student_subject_map)} students with enrolled subjects'
     )
 
-    categories = list(AssessmentCategory.objects.filter(is_active=True))
-
     assignments = list(Assignment.objects.filter(
         subject_id__in=subject_ids,
         term=current_term
     ).select_related('assessment_category'))
+    # Retired categories still count for the terms whose tests are in them
+    categories = categories_counted(assignments)
 
     assignments_by_subject_category = defaultdict(list)
     for assign in assignments:

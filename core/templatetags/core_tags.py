@@ -674,6 +674,12 @@ def get_category_score(grade, category):
     if grade is None or category is None:
         return None
 
+    # Set by gradebook.utils.build_result_columns: {column pk: score}
+    result_scores = getattr(grade, 'result_scores', None)
+    if result_scores is not None:
+        score = result_scores.get(str(category.pk))
+        return round(score, 1) if score is not None else None
+
     category_scores = getattr(grade, 'category_scores', None)
     if not category_scores:
         return None

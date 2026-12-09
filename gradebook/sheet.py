@@ -14,7 +14,7 @@ from decimal import Decimal
 from django.db.models import Q
 
 from .models import AssessmentCategory, Score
-from .utils import calculate_category_scores
+from .utils import calculate_category_scores, categories_counted
 
 
 # A sheet with more test and result columns than this gets category tabs.
@@ -50,6 +50,8 @@ def build_score_sheet(subject, assignments, students, student_url=None):
     categories = list(
         AssessmentCategory.objects.filter(Q(is_active=True) | Q(pk__in=used)).order_by('order', 'name')
     )
+    # What the totals count (a retired category's stray tests may not)
+    counted = categories_counted(assignments)
     tests_by_category = {cat.id: [] for cat in categories}
     for test in sorted(assignments, key=lambda a: (a.date, a.name)):
         tests_by_category.setdefault(test.assessment_category_id, []).append(test)
@@ -70,6 +72,8 @@ def build_score_sheet(subject, assignments, students, student_url=None):
             'count': len(tests_by_category[cat.id]),
             'limit': cat.max_assessments,
             'full': cat.max_assessments > 0 and len(tests_by_category[cat.id]) >= cat.max_assessments,
+            # Not in use: its tests this term still show, but no new ones
+            'retired': not cat.is_active,
         }
         for cat in categories
     ]
@@ -81,7 +85,7 @@ def build_score_sheet(subject, assignments, students, student_url=None):
         calc = calculate_category_scores(
             student_id=student.id,
             subject_id=subject.id,
-            categories=categories,
+            categories=counted,
             assignments_by_subject_category={(subject.id, cat.id): tests_by_category[cat.id] for cat in categories},
             scores_lookup=scores_lookup,
         )

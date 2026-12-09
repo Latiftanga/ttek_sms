@@ -25,6 +25,11 @@
                 <span class="text-xs text-base-content/60">Title:</span>
                 <span class="font-semibold text-sm truncate">{{ school_settings.rc_title|default:"Terminal Report Card" }}</span>
             </div>
+            <div class="flex items-center gap-2 p-2.5 rounded-lg bg-primary/5 border border-primary/10">
+                <i class="fa-solid fa-table-columns text-primary text-xs"></i>
+                <span class="text-xs text-base-content/60">Marks:</span>
+                <span class="font-semibold text-sm truncate">{{ school_settings.get_rc_score_layout_display }}</span>
+            </div>
             {% if school_settings.rc_display_name %}
             <div class="flex items-center gap-2 p-2.5 rounded-lg bg-info/5 border border-info/10">
                 <i class="fa-solid fa-school text-info text-xs"></i>
