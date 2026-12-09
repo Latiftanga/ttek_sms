@@ -3,7 +3,7 @@
 <div id="enter-scores-page"
      x-data="{ init() { localStorage.setItem('teacherScoreViewMode', '{% if view_mode == 'student' %}student{% else %}table{% endif %}'); } }"
      x-init="init()">
-{% gradebook_term_bar %}
+{% gradebook_term_bar compact=True %}
 
 <!-- Page Header -->
 <div class="flex items-center gap-2 sm:gap-3 mb-4">
@@ -18,7 +18,7 @@
     </a>
     <div class="flex-1 min-w-0">
         <h1 class="text-base sm:text-xl font-bold truncate">{{ subject.name }}</h1>
-        <p class="text-[10px] sm:text-xs text-base-content/60">{{ class_obj.name }}{% if current_term %} · {{ current_term.name }} {{ current_term.academic_year.name }}{% endif %}</p>
+        <p class="text-[10px] sm:text-xs text-base-content/60">{{ class_obj.name }}</p>
     </div>
     <div class="flex flex-wrap items-center gap-2 shrink-0">
         {% if not editing_allowed %}
@@ -254,16 +254,6 @@
 {% else %}
 <!-- TABLE VIEW: the shared score sheet, grouped by category -->
 <div id="table-score-view">
-    <div class="md:hidden alert alert-info py-2 mb-3">
-        <i class="fa-solid fa-lightbulb text-sm shrink-0"></i>
-        <span class="text-sm flex-1">Tip: Student View is easier on a phone</span>
-        <a href="{% url 'core:enter_scores' class_obj.pk subject.pk %}?view=student"
-           hx-get="{% url 'core:enter_scores' class_obj.pk subject.pk %}?view=student"
-           hx-target="#main-content" hx-push-url="true" hx-swap="innerHTML" hx-select="unset"
-           class="btn btn-info btn-xs shrink-0">
-            Switch <i class="fa-solid fa-arrow-right ml-1"></i>
-        </a>
-    </div>
     {% if not assignments and editing_allowed %}
     <div class="alert alert-info mb-3 py-2">
         <i class="fa-solid fa-circle-info text-sm"></i>

@@ -3249,3 +3249,30 @@ class CategoryTypeTests(GradebookTenantTestCase):
         self.assertEqual(grade.category_scores[str(exam.pk)]['category_type'], 'EXAM')
         self.assertEqual((grade.class_score, grade.exam_score, grade.total_score),
                          (Decimal('12.00'), Decimal('28.00'), Decimal('40.00')))
+
+
+class ScoreEntryRoomTests(PastTermTestCase):
+    """Score entry on a phone: room for the marks, students told apart."""
+
+    def _entry_page(self, term):
+        self._login(self.teacher_user)
+        self._pick(term)
+        response = self.client.get(reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk]))
+        self.assertEqual(response.status_code, 200)
+        return response.content.decode()
+
+    def test_current_term_is_one_line_and_no_student_view_tip(self):
+        body = self._entry_page(self.term)
+        self.assertIn('select-ghost', body)          # the one-line term picker
+        self.assertNotIn('Back to current term', body)
+        self.assertNotIn('Student View is easier', body)
+
+    def test_an_earlier_term_keeps_the_full_bar(self):
+        body = self._entry_page(self.past_term)
+        self.assertIn('Back to current term', body)
+        self.assertIn('View only', body)
+
+    def test_students_shown_with_full_first_name_and_admission_number(self):
+        body = self._entry_page(self.term)
+        self.assertIn('Owusu, Esi', body)
+        self.assertIn('S-2', body)

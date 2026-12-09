@@ -1,6 +1,6 @@
 {% load core_tags gradebook_terms %}
 
-{% gradebook_term_bar %}
+{% gradebook_term_bar compact=True %}
 
 <!-- Page Header -->
 <div class="flex flex-wrap items-center gap-2 sm:gap-3 mb-6">
@@ -144,14 +144,8 @@
 <script>
 // Score Entry initialization - designed to work with HTMX history restore
 (function() {
-    // Below this width, default to the per-student card view (no horizontal
-    // scrolling) instead of the assignment-columns table. Matches this
-    // page's existing md: (768px) breakpoint used elsewhere for mobile
-    // layout decisions. Explicit "Table View"/"Student View" menu choices
-    // bypass this - they hit their target URLs directly with no param.
     function scoreFormUrl(classId, subjectId) {
-        var mobile = window.innerWidth < 768;
-        return `/gradebook/scores/${classId}/${subjectId}/` + (mobile ? '?view=mobile' : '');
+        return `/gradebook/scores/${classId}/${subjectId}/`;
     }
 
     function initScoreEntry() {

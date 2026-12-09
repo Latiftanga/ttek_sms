@@ -17,13 +17,19 @@ register = template.Library()
 
 
 @register.inclusion_tag('gradebook/includes/term_bar.html', takes_context=True)
-def gradebook_term_bar(context):
-    """Which term the gradebook is working on, with the switcher and catch-up controls."""
+def gradebook_term_bar(context, compact=False):
+    """
+    Which term the gradebook is working on, with the switcher and catch-up
+    controls. compact: one slim line while on the current term, for pages
+    where room matters (score entry on a phone); an earlier term still gets
+    the full bar, since what can be changed there matters.
+    """
     request = context['request']
     scope = term_scope(request)
     if scope is None:
         return {'scope': None}
     return {
+        'compact': compact and scope.is_current,
         'scope': scope,
         'terms': selectable_terms(),
         'is_admin': is_school_admin(request.user),

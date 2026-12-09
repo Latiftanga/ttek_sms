@@ -252,11 +252,9 @@ def score_entry_form(request, class_id, subject_id):
     """Score entry form for a specific class/subject.
 
     OPTIMIZED: Uses select_related and builds lookup dict for O(1) score access.
-    The table is responsive (sticky columns, compact sizing on small screens),
-    but on narrow screens the client requests the per-student card view
-    instead (?view=mobile) - this renders that view for the first enrolled
-    student with no extra round-trip, since the student list is already
-    loaded below either way.
+    ?view=mobile renders the one-student view for the first enrolled student
+    (old links; phones are no longer sent there automatically, since
+    teachers enter one test for the whole class, not one student at a time).
     """
     # Get base context from shared helper (DRY)
     context = _get_score_entry_base_context(request, class_id, subject_id)

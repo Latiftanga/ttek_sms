@@ -1,5 +1,20 @@
 {% if scope %}
 {% include "gradebook/includes/catch_up_notice.html" %}
+{% if compact %}
+<form id="gradebook-term-bar" class="mb-2 flex items-center gap-1.5 text-xs text-base-content/60"
+      hx-post="{% url 'gradebook:select_term' %}" hx-trigger="change" hx-swap="none">
+    <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}">
+    <i class="fa-solid fa-calendar-days"></i>
+    <label for="gradebook-term" class="sr-only">Working on</label>
+    <select id="gradebook-term" name="term" class="select select-xs select-ghost min-w-0 max-w-full truncate font-medium">
+        {% for t in terms %}
+        <option value="{{ t.pk }}" {% if t.pk == scope.term.pk %}selected{% endif %}>
+            {{ t.name }} – {{ t.academic_year.name }}{% if t.pk == scope.current.pk %} (current){% endif %}
+        </option>
+        {% endfor %}
+    </select>
+</form>
+{% else %}
 <div id="gradebook-term-bar"
      class="mb-4 rounded-xl border p-3 text-sm flex flex-col gap-2 {% if scope.is_current %}border-base-200 bg-base-100{% else %}border-warning bg-warning/10{% endif %}">
     <form class="flex flex-wrap items-center gap-2"
@@ -55,4 +70,5 @@
     {% endif %}
     {% endif %}
 </div>
+{% endif %}
 {% endif %}

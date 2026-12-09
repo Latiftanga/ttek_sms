@@ -196,11 +196,9 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
                     <a href="{{ row.url }}" hx-get="{{ row.url }}" hx-target="{{ sheet_link_target|default:'#main-content' }}" hx-swap="{{ sheet_link_swap|default:'innerHTML' }}" hx-push-url="true"
                        class="block hover:text-primary" title="Enter all of {{ row.student.first_name }}'s scores">
                     {% endif %}
-                        <div class="font-medium text-xs sm:text-sm">
-                            <span class="md:hidden">{{ row.student.last_name|slice:":10" }}, {{ row.student.first_name.0 }}.</span>
-                            <span class="hidden md:inline">{{ row.student.last_name }}, {{ row.student.first_name }}</span>
-                        </div>
-                        <div class="text-[10px] text-base-content/50 hidden md:block">{{ row.student.admission_number }}</div>
+                        <!-- Full first name and the admission number: classes can have two of the same name -->
+                        <div class="font-medium text-xs sm:text-sm max-w-32 md:max-w-none truncate" title="{{ row.student.full_name }}">{{ row.student.last_name }}, {{ row.student.first_name }}</div>
+                        <div class="text-[10px] text-base-content/50">{{ row.student.admission_number }}</div>
                     {% if row.url %}</a>{% endif %}
                 </td>
                 {% for g in row.groups %}

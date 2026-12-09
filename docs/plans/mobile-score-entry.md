@@ -1,6 +1,22 @@
 # Plan: score entry that works on a phone
 
-Status: step 1 done 2026-12-09 (not committed); steps 2-5 not started.
+Status: steps 1-2 done 2026-12-09; steps 3-5 not started.
+
+### Step 2 as built
+- `{% gradebook_term_bar compact=True %}` on the teacher's entry page and
+  the admin score entry page: one slim term picker while on the current
+  term; an earlier term still gets the full bar (view-only, catch-up and
+  lock notes matter there).
+- Removed the "Student View is easier on a phone" tip and the admin page's
+  automatic switch to Student View on narrow screens (`?view=mobile` still
+  works for old links). The teacher page's subtitle no longer repeats the
+  term.
+- Students in the score sheet show as "Mensah, Yusuf" with the admission
+  number on every screen size (phones showed "Mensah, Y.", and the demo
+  class has two Yusuf Mensahs).
+- On a 393 x 727 phone viewport the first mark box moved from 462 px to
+  323 px down. The rest is the table's two header rows, which step 3
+  replaces on phones.
 
 ### Step 1 as built
 - Mark boxes: `w-20 px-1` in the table (was 56 px), `w-24 px-2` in Student
