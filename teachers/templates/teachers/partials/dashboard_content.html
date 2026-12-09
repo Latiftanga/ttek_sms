@@ -41,6 +41,7 @@
                     <i class="fa-solid fa-pen-to-square text-primary"></i> Enter Scores
                 </a>
             </li>
+            {% if takes_registers %}
             <li>
                 <a href="{% url 'core:my_attendance' %}"
                    hx-get="{% url 'core:my_attendance' %}"
@@ -49,6 +50,7 @@
                     <i class="fa-solid fa-clipboard-check text-success"></i> Attendance
                 </a>
             </li>
+            {% endif %}
             <li>
                 <a href="{% url 'gradebook:reports' %}"
                    hx-get="{% url 'gradebook:reports' %}"
@@ -83,7 +85,7 @@
 
 <!-- Quick Actions - Grid on mobile, inline on tablet -->
 <div class="lg:hidden mb-6">
-    <div class="grid grid-cols-4 gap-2">
+    <div class="grid {% if takes_registers %}grid-cols-4{% else %}grid-cols-3{% endif %} gap-2">
         <a href="{% url 'core:my_grading' %}"
            hx-get="{% url 'core:my_grading' %}"
            hx-target="#main-content"
@@ -94,6 +96,7 @@
             </div>
             <span class="text-xs font-medium text-base-content/70 group-hover:text-primary">Scores</span>
         </a>
+        {% if takes_registers %}
         <a href="{% url 'core:my_attendance' %}"
            hx-get="{% url 'core:my_attendance' %}"
            hx-target="#main-content"
@@ -104,6 +107,7 @@
             </div>
             <span class="text-xs font-medium text-base-content/70 group-hover:text-success">Attendance</span>
         </a>
+        {% endif %}
         <a href="{% url 'gradebook:reports' %}"
            hx-get="{% url 'gradebook:reports' %}"
            hx-target="#main-content"
@@ -363,6 +367,7 @@
                                                 Enter Scores
                                             </a>
                                         </li>
+                                        {% if data.class.class_teacher_id == teacher.pk or data.class.attendance_type == 'per_lesson' %}
                                         <li>
                                             <a href="{% url 'core:my_attendance' %}?class={{ data.class.pk }}"
                                                hx-get="{% url 'core:my_attendance' %}?class={{ data.class.pk }}"
@@ -372,6 +377,7 @@
                                                 Attendance
                                             </a>
                                         </li>
+                                        {% endif %}
                                         <li>
                                             <a href="{% url 'gradebook:reports' %}?class={{ data.class.pk }}"
                                                hx-get="{% url 'gradebook:reports' %}?class={{ data.class.pk }}"
@@ -541,6 +547,7 @@
                         <i class="fa-solid fa-chevron-right text-xs text-base-content/30"></i>
                     </a>
 
+                    {% if takes_registers %}
                     <a href="{% url 'core:my_attendance' %}"
                        hx-get="{% url 'core:my_attendance' %}"
                        hx-target="#main-content"
@@ -551,10 +558,11 @@
                         </div>
                         <div class="flex-1">
                             <div class="font-medium">Take Attendance</div>
-                            <div class="text-xs text-base-content/50">Mark student presence</div>
+                            <div class="text-xs text-base-content/50">Take your class's register</div>
                         </div>
                         <i class="fa-solid fa-chevron-right text-xs text-base-content/30"></i>
                     </a>
+                    {% endif %}
 
                     <a href="{% url 'gradebook:reports' %}"
                        hx-get="{% url 'gradebook:reports' %}"

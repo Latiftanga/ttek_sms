@@ -1416,6 +1416,9 @@ class AttendanceInPlainWordsTests(AcademicsTestCase):
         self.create_class_subject(self.klass, self.create_subject('English', 'ENG'))
         self._log_in_as_teacher()
         self.assertFalse(self._menu_has_attendance())  # teaches B1, takes no register
+        home = self.client.get(reverse('core:index'))
+        self.assertEqual(home.status_code, 200)
+        self.assertNotContains(home, reverse('core:my_attendance'))  # nor on their dashboard
         page = self.client.get(reverse('core:my_attendance'))
         self.assertNotContains(page, 'role="tablist"')  # by an old link: only why
         self.assertNotContains(page, 'By class')
@@ -1438,6 +1441,7 @@ class AttendanceInPlainWordsTests(AcademicsTestCase):
         self.klass.class_teacher = self.teacher
         self.klass.save(update_fields=['class_teacher'])
         self.assertTrue(self._menu_has_attendance())  # class teacher
+        self.assertContains(self.client.get(reverse('core:index')), reverse('core:my_attendance'))
 
     def test_class_teacher_looking_at_a_past_day_can_catch_up(self):
         self.klass.class_teacher = self.teacher

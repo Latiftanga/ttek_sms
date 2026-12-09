@@ -1294,8 +1294,12 @@ def teacher_dashboard(request):
                 'color': 'success' if rate >= 90 else ('warning' if rate >= 75 else 'error'),
             }
 
+    # Attendance links only for a teacher with a register to take, as in the menu
+    from academics.utils import teacher_takes_registers
+
     context = {
         'teacher': teacher,
+        'takes_registers': teacher_takes_registers(teacher),
         'current_term': current_term,
         'homeroom_classes': homeroom_classes,
         'classes_taught': classes_taught,
