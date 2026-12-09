@@ -3240,15 +3240,13 @@ def take_attendance(request, class_id):
 
     # GET: Prepare form data
     context = build_context()
+    # Said on the page, above the register: a toast would sit over the
+    # Save button on a phone
+    context['date_notice'] = adjusted_notice
 
-    if adjusted_notice and not request.htmx:
-        messages.info(request, adjusted_notice)
-    response = htmx_render(
+    return htmx_render(
         request, 'core/teacher/take_attendance.html', 'core/teacher/partials/take_attendance_content.html', context
     )
-    if adjusted_notice and request.htmx:
-        response['HX-Trigger'] = json.dumps({'showToast': {'message': adjusted_notice, 'type': 'info'}})
-    return response
 
 
 @login_required

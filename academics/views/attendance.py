@@ -221,15 +221,13 @@ def class_attendance_take(request, pk):
 
     # GET Request: Prepare data for the form
     context = build_context()
+    # Said on the page, above the register: a toast would sit over the
+    # Save button on a phone
+    context['date_notice'] = adjusted_notice
 
     # Use partial for HTMX, full page for direct access/refresh
     if request.htmx:
-        response = render(request, 'academics/partials/modal_attendance_take.html', context)
-        if adjusted_notice:
-            response['HX-Trigger'] = json.dumps({'showToast': {'message': adjusted_notice, 'type': 'info'}})
-        return response
-    if adjusted_notice:
-        messages.info(request, adjusted_notice)
+        return render(request, 'academics/partials/modal_attendance_take.html', context)
     return render(request, 'academics/class_attendance_take.html', context)
 
 
@@ -708,15 +706,13 @@ def take_lesson_attendance(request, timetable_entry_id):
 
     # GET Request: Prepare data for the form
     context = build_context()
+    # Said on the page, above the register: a toast would sit over the
+    # Save button on a phone
+    context['date_notice'] = adjusted_notice
 
     # Use partial for HTMX, full page for direct access/refresh
     if request.htmx:
-        response = render(request, 'academics/partials/modal_attendance_take.html', context)
-        if adjusted_notice:
-            response['HX-Trigger'] = json.dumps({'showToast': {'message': adjusted_notice, 'type': 'info'}})
-        return response
-    if adjusted_notice:
-        messages.info(request, adjusted_notice)
+        return render(request, 'academics/partials/modal_attendance_take.html', context)
     return render(request, 'academics/class_attendance_take.html', context)
 
 

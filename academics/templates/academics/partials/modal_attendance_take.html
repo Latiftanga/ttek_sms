@@ -142,6 +142,12 @@
     <div id="search-scope-hint" class="hidden text-xs text-base-content/50 -mt-1"></div>
 </div>
 
+{% if date_notice %}
+<div class="alert alert-warning py-2 mb-2 text-xs flex items-center gap-2">
+    <i class="fa-solid fa-calendar-day shrink-0"></i>
+    {{ date_notice }}
+</div>
+{% endif %}
 {% if not attendance_taken %}
 <div class="alert alert-info py-2 {% if not in_tab %}-mx-6{% endif %} px-4 mb-2 text-xs flex items-center gap-2">
     <i class="fa-solid fa-circle-info shrink-0"></i>
@@ -170,7 +176,9 @@
       {% endif %}
       hx-target="{{ reload_target|default:'#main-content' }}"
       hx-swap="innerHTML"
-      hx-disabled-elt="find button[type=submit]">
+      hx-disabled-elt="find button[type=submit]"
+              hx-request='{"timeout": 30000}'
+              data-handles-offline>
     {% csrf_token %}
     <input type="hidden" name="date" value="{{ date|date:'Y-m-d' }}">
 
@@ -221,7 +229,8 @@
     </div>
 
     <!-- Sticky save bar -->
-    <div class="sticky bottom-0 {% if not in_tab %}-mx-6{% endif %} px-4 py-3 bg-base-100/95 backdrop-blur-sm border-t border-base-200 flex gap-3">
+    <div class="sticky bottom-0 {% if not in_tab %}-mx-6{% endif %} px-4 py-3 bg-base-100/95 backdrop-blur-sm border-t border-base-200 flex flex-wrap gap-x-3 gap-y-2">
+        {% include "academics/includes/attendance_sync_note.html" %}
         <button type="button"
                 class="btn touch-action-manipulation"
                 onclick="var d=this.closest('dialog'); var t=this.closest('#tab-attendance');

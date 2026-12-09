@@ -1122,6 +1122,14 @@ class AttendanceTermEndedCatchUpTests(AcademicsTestCase):
         self.assertGreaterEqual(session.date, self.lapsed_term.start_date)
         self.assertLessEqual(session.date, self.lapsed_term.end_date)
 
+    def test_landed_day_is_said_on_the_page_not_in_a_toast(self):
+        """On a phone a toast sat over the register's Save button."""
+        for url in (reverse('core:take_attendance', args=[self.klass.pk]),
+                    reverse('academics:class_attendance_take', args=[self.klass.pk])):
+            response = self.client.get(url, HTTP_HX_REQUEST='true')
+            self.assertContains(response, 'The current term ended')
+            self.assertNotIn('showToast', response.get('HX-Trigger', ''))
+
     def test_explicit_date_beyond_lapsed_term_end_is_still_blocked(self):
         """The auto-landing relaxation only applies when no date was
         explicitly chosen - an explicit pick outside the term is still
@@ -1312,6 +1320,52 @@ class CoreTakeAttendanceStaysOnPageTests(AcademicsTestCase):
         )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.url, reverse('core:my_attendance'))
+
+
+class AttendanceSavedSignalTests(AcademicsTestCase):
+    """
+    The register keeps a copy on the phone until the school has it
+    (static/js/attendance-take.js); it drops the copy only on the
+    X-Attendance-Saved header, since a refusal is a 204 "success" to htmx.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.klass = self.create_class('basic', 1)
+        self.klass.class_teacher = self.teacher
+        self.klass.save(update_fields=['class_teacher'])
+        self.student = self.create_student('Ama', 'STU-410', class_obj=self.klass)
+        today = timezone.localdate()
+        self.weekday = today - timedelta(days=(today.isoweekday() - 1) % 7)
+
+    def _save(self, url_name, day):
+        return self.client.post(
+            reverse(url_name, args=[self.klass.pk]),
+            {'date': day.isoformat(), f'status_{self.student.pk}': 'A'},
+            HTTP_HX_REQUEST='true',
+        )
+
+    def test_a_save_that_went_through_says_so(self):
+        for url_name in ('core:take_attendance', 'academics:class_attendance_take'):
+            response = self._save(url_name, self.weekday)
+            self.assertEqual(response.get('X-Attendance-Saved'), '1', url_name)
+        self.assertEqual(AttendanceRecord.objects.get(student=self.student).status, 'A')
+
+    def test_a_refused_save_does_not(self):
+        future = self.weekday + timedelta(days=14)
+        for url_name in ('core:take_attendance', 'academics:class_attendance_take'):
+            response = self._save(url_name, future)
+            self.assertIsNone(response.get('X-Attendance-Saved'), url_name)
+        self.assertFalse(AttendanceRecord.objects.exists())
+
+    def test_the_register_handles_its_own_offline_messages(self):
+        """base.html's offline pop-ups would cover the Save button."""
+        response = self.client.get(
+            reverse('core:take_attendance', args=[self.klass.pk]) + f'?date={self.weekday.isoformat()}',
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertContains(response, 'data-handles-offline')
+        self.assertContains(response, 'id="attendance-sync-note"')
 
 
 class AcademicsAttendanceStaysOnPageTests(AcademicsTestCase):

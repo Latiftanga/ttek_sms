@@ -950,6 +950,7 @@
                 var loader = document.getElementById('nav-loader');
                 if (loader) loader.classList.remove('active');
                 console.warn('HTMX send error:', e.detail);
+                if (e.detail.elt.closest('[data-handles-offline]')) return;
                 e.detail.elt.classList.add('htmx-request-failed');
                 NetworkManager.showRetryToast(e.detail.elt, 'Network error');
             });
@@ -975,12 +976,14 @@
             // Handle timeout
             document.body.addEventListener('htmx:timeout', function(e) {
                 console.warn('HTMX timeout:', e.detail);
+                if (e.detail.elt.closest('[data-handles-offline]')) return;
                 e.detail.elt.classList.add('htmx-request-failed');
                 NetworkManager.showNetworkProblem('warning', 'Request Timeout', 'The server is taking too long. Please try again.', 5000);
             });
 
             // Handle server errors (5xx)
             document.body.addEventListener('htmx:responseError', function(e) {
+                if (e.detail.elt.closest('[data-handles-offline]')) return;
                 const status = e.detail.xhr?.status;
                 if (status >= 500) {
                     console.error('Server error:', status);
@@ -1020,8 +1023,12 @@
             });
 
             // Show warning before request if offline (but don't block - let it fail naturally)
+            // A form marked data-handles-offline says so itself, beside its
+            // Save button (the attendance register keeps a copy on the
+            // phone); these pop-ups would cover that button.
             document.body.addEventListener('htmx:beforeRequest', function(e) {
                 // If offline, show warning but let request proceed (it will fail and show retry option)
+                if (e.defaultPrevented || e.detail.elt.closest('[data-handles-offline]')) return;
                 if (!navigator.onLine) {
                     NetworkManager.showNetworkProblem('warning', 'You appear to be offline', 'Request may fail.', 2000);
                 }

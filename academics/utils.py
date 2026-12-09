@@ -439,6 +439,9 @@ def resolve_reload_target(request):
     return f'#{htmx_target}' if htmx_target in known_targets else '#main-content'
 
 
+ATTENDANCE_SAVED_HEADER = 'X-Attendance-Saved'
+
+
 def blocked_redirect(request, message, redirect_url, toast_type='warning'):
     """
     Redirect after blocking an action, showing `message` via a toast for
@@ -606,10 +609,15 @@ def save_attendance_records(request, session, students, redirect_url,
 
     if request.htmx:
         if on_success:
-            return on_success(total)
-        response = HttpResponse(status=204)
-        response['HX-Trigger'] = 'closeModal'
-        response['HX-Redirect'] = redirect_url
+            response = on_success(total)
+        else:
+            response = HttpResponse(status=204)
+            response['HX-Trigger'] = 'closeModal'
+            response['HX-Redirect'] = redirect_url
+        # Tells the page (static/js/attendance-take.js) the register is
+        # saved, so it can drop the copy kept on the phone: a refusal
+        # (blocked_redirect's 204) is a success to htmx too.
+        response[ATTENDANCE_SAVED_HEADER] = '1'
         return response
 
     return redirect(redirect_url)
