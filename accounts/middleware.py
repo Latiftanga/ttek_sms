@@ -9,6 +9,14 @@ from .isolation import SESSION_SCHOOL_KEY, current_school_key
 logger = logging.getLogger(__name__)
 
 
+# Files and background requests the browser makes by itself (the offline
+# service worker, health checks, the development auto-refresh). The
+# password-change and profile-setup checks let these through: redirecting
+# them to a form makes the browser reload that form, and a reload landing
+# while a new password is saved signed the person straight out.
+BACKGROUND_PATH_PREFIXES = ('/static/', '/media/', '/sw.js', '/offline/', '/health/', '/__reload__/')
+
+
 class SchoolSessionMiddleware:
     """
     Sign out any session being used at a school other than the one it was
@@ -79,8 +87,9 @@ class ForcePasswordChangeMiddleware:
                 # Check if current path is allowed
                 is_allowed = current_path in self._allowed_paths
 
-                # Also allow static/media files
-                if current_path.startswith('/static/') or current_path.startswith('/media/'):
+                # Also allow files and background requests: redirecting
+                # those reloads the page while the password is being saved
+                if current_path.startswith(BACKGROUND_PATH_PREFIXES):
                     is_allowed = True
 
                 if not is_allowed:
@@ -113,8 +122,7 @@ class ProfileSetupMiddleware:
     ]
 
     ALLOWED_PATH_PREFIXES = [
-        '/static/',
-        '/media/',
+        *BACKGROUND_PATH_PREFIXES,
         '/profile-setup/',
     ]
 

@@ -263,11 +263,8 @@ def handle_step_post(request, step, steps, context):
         logger.info('Profile setup completed for user %s', user.email)
         messages.success(request, 'Profile setup completed! Welcome to the platform.')
 
-        # Redirect based on user type
-        if getattr(user, 'is_teacher', False):
-            return redirect('teachers:index')
-        elif getattr(user, 'is_parent', False):
-            return redirect('students:guardian_dashboard')
+        # The home page shows each person their own dashboard (teacher,
+        # parent, admin). Not teachers:index: that's the admin's teacher list.
         return redirect('core:index')
 
     return redirect('accounts:profile_setup')
@@ -312,8 +309,12 @@ class ForcePasswordChangeView(PasswordChangeView):
         import json
         from django.http import HttpResponse
 
-        # Save the new password
+        # Save the new password, and keep them signed in: a new password
+        # otherwise ends the session it was changed in (Django's own view
+        # does this; this override must too)
+        from django.contrib.auth import update_session_auth_hash
         form.save()
+        update_session_auth_hash(self.request, form.user)
 
         # Clear the must_change_password flag
         user = self.request.user

@@ -1482,3 +1482,50 @@ class ClientAddressTests(TestCase):
 
     def test_junk_header_ignored(self):
         self.assertEqual(self._ip('172.19.0.5', HTTP_CF_CONNECTING_IP='not-an-ip'), '172.19.0.5')
+
+
+class FirstSignInTests(SchoolTestCase):
+    """A new teacher's first sign-in: change the temporary password, set up, reach their dashboard."""
+
+    def setUp(self):
+        from django_tenants.test.client import TenantClient
+
+        self.client = TenantClient(self.tenant)
+        self.user = User.objects.create_user(
+            email=None, phone='+233559001234', password='temp-pass-12', is_teacher=True,
+            must_change_password=True, profile_setup_completed=False,
+        )
+
+    def test_changing_the_password_keeps_them_signed_in_and_setup_ends_on_their_dashboard(self):
+        from django.urls import reverse
+
+        # Through the sign-in form with their phone, as a teacher would
+        self.client.post(reverse('accounts:login'), {'username': '055 900 1234', 'password': 'temp-pass-12'})
+        self.assertIn('_auth_user_id', self.client.session)
+        response = self.client.post(reverse('accounts:password_change'), {
+            'old_password': 'temp-pass-12', 'new_password1': 'Fresh-Pass-2026', 'new_password2': 'Fresh-Pass-2026',
+        })
+        self.assertEqual(response.status_code, 302)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.must_change_password)
+        # Still signed in: on to profile setup, not back to the sign-in page
+        response = self.client.get('/', follow=True)
+        self.assertNotIn('/login/', response.redirect_chain[-1][0])
+        self.assertIn('/profile-setup/', response.redirect_chain[-1][0])
+
+        self.user.profile_setup_completed = False
+        self.user.save(update_fields=['profile_setup_completed'])
+        session = self.client.session
+        session['profile_setup_step'] = 'complete'
+        session.save()
+        response = self.client.post(reverse('accounts:profile_setup_step', args=['complete']), follow=True)
+        self.assertEqual(response.redirect_chain[0][0], reverse('core:index'))
+        self.assertNotContains(response, 'do not have permission')
+
+    def test_background_requests_are_not_sent_to_the_password_form(self):
+        from django.urls import reverse
+
+        self.client.force_login(self.user)
+        self.assertRedirects(self.client.get('/'), reverse('accounts:password_change'), fetch_redirect_response=False)
+        response = self.client.get('/sw.js')
+        self.assertNotEqual(response.get('Location'), reverse('accounts:password_change'))
