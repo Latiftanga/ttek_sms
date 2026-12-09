@@ -128,11 +128,11 @@
         </div>
         <div class="bg-base-100 rounded-xl border border-base-200 p-3 text-center">
             <div class="text-2xl font-bold text-warning">{{ classes_pending_today|default:0 }}</div>
-            <div class="text-xs text-base-content/60">Pending</div>
+            <div class="text-xs text-base-content/60">Not done</div>
         </div>
         <div class="bg-base-100 rounded-xl border border-base-200 p-3 text-center">
             <div class="text-2xl font-bold {% if stats.rate >= 80 %}text-success{% elif stats.rate >= 60 %}text-warning{% else %}text-error{% endif %}">{{ stats.rate|default:0 }}%</div>
-            <div class="text-xs text-base-content/60">Rate</div>
+            <div class="text-xs text-base-content/60">Present</div>
         </div>
     </div>
 
@@ -147,7 +147,7 @@
                 <div class="flex items-center gap-2">
                     <div class="join print:hidden">
                         <button class="btn btn-xs join-item btn-active" onclick="filterClasses('all', this)">All</button>
-                        <button class="btn btn-xs join-item" onclick="filterClasses('pending', this)">Pending</button>
+                        <button class="btn btn-xs join-item" onclick="filterClasses('pending', this)">Not done</button>
                         <button class="btn btn-xs join-item" onclick="filterClasses('done', this)">Done</button>
                     </div>
                 </div>
@@ -194,14 +194,14 @@
                                     {% if item.has_today %}
                                     <i class="fa-solid fa-circle-check mr-1"></i>Done
                                     {% else %}
-                                    <i class="fa-solid fa-clock mr-1"></i>Pending
+                                    <i class="fa-solid fa-clock mr-1"></i>Not done
                                     {% endif %}
                                 </span>
                             </div>
                             <div class="mt-1">
                                 <span class="badge badge-sm {% if item.days_unmarked == 0 %}badge-success{% elif item.completion_rate >= 80 %}badge-warning{% else %}badge-error{% endif %} gap-1">
                                     <i class="fa-solid fa-clipboard-check text-[10px]"></i>
-                                    {{ item.days_marked }}/{{ valid_days_count }} marked
+                                    {{ item.days_marked }} of {{ valid_days_count }} days taken
                                 </span>
                             </div>
                         </div>
@@ -345,7 +345,7 @@
                             </span>
                             {% endif %}
                             <span>
-                                {{ item.days_marked }}/{{ valid_days_count }} days marked
+                                {{ item.days_marked }} of {{ valid_days_count }} days taken
                                 {% if item.days_unmarked > 0 %}
                                 <span class="text-error">&middot; {{ item.days_unmarked }} missing</span>
                                 {% endif %}

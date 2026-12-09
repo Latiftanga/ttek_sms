@@ -1368,6 +1368,62 @@ class AttendanceSavedSignalTests(AcademicsTestCase):
         self.assertContains(response, 'id="attendance-sync-note"')
 
 
+class AttendanceInPlainWordsTests(AcademicsTestCase):
+    """Step B of docs/plans/attendance-review.md: words a teacher reads."""
+
+    def setUp(self):
+        super().setUp()
+        self.klass = self.create_class('basic', 1)
+        self.student = self.create_student('Ama', 'STU-420', class_obj=self.klass)
+        today = timezone.localdate()
+        self.weekday = today - timedelta(days=(today.isoweekday() - 1) % 7)
+
+    def _log_in_as_teacher(self):
+        user = User.objects.create_user(email='words@school.com', password='testpass123', is_teacher=True)
+        self.teacher.user = user
+        self.teacher.save(update_fields=['user'])
+        self.client.login(email='words@school.com', password='testpass123')
+
+    def test_register_summary(self):
+        from academics.utils import register_summary
+        self.assertEqual(register_summary(['P', 'P', 'A']), '2 present, 1 absent')
+        self.assertEqual(register_summary(['L', 'E']), '1 late, 1 excused')
+        self.assertEqual(register_summary([]), 'no students')
+
+    def test_subject_teacher_is_told_why_there_is_no_register(self):
+        """Not "No Classes Assigned" under "11 Classes"."""
+        self.create_class_subject(self.klass, self.create_subject('English', 'ENG'))
+        self._log_in_as_teacher()
+        response = self.client.get(reverse('core:my_attendance'))
+        self.assertContains(response, 'No register for you to take')
+        self.assertContains(response, 'taken by its class teacher')
+        self.assertNotContains(response, 'No Classes Assigned')
+        self.assertNotContains(response, 'to take</div>')  # no tiles counting nothing
+
+    def test_class_teacher_sees_their_register(self):
+        self.klass.class_teacher = self.teacher
+        self.klass.save(update_fields=['class_teacher'])
+        self._log_in_as_teacher()
+        response = self.client.get(reverse('core:my_attendance'))
+        self.assertContains(response, 'Register to take')
+        self.assertContains(response, 'Class teacher')
+        self.assertNotContains(response, 'Homeroom')
+
+    def test_registers_use_words_and_say_what_was_saved(self):
+        self.klass.class_teacher = self.teacher
+        self.klass.save(update_fields=['class_teacher'])
+        for url_name in ('core:take_attendance', 'academics:class_attendance_take'):
+            url = reverse(url_name, args=[self.klass.pk])
+            page = self.client.get(f'{url}?date={self.weekday.isoformat()}', HTTP_HX_REQUEST='true')
+            for words in ('>Present</span>', '>Absent</span>', '>Excused</span>', 'Everyone present', 'Everyone absent', ' present'):
+                self.assertContains(page, words, msg_prefix=url_name)
+            self.assertNotContains(page, 'All A', msg_prefix=url_name)
+            saved = self.client.post(url, {'date': self.weekday.isoformat(), f'status_{self.student.pk}': 'A'},
+                                     HTTP_HX_REQUEST='true')
+            self.assertIn('1 absent', saved.get('HX-Trigger', ''), url_name)
+            self.assertNotIn('records', saved.get('HX-Trigger', ''), url_name)
+
+
 class AcademicsAttendanceStaysOnPageTests(AcademicsTestCase):
     """
     The admin/class-detail attendance-taking flows (class_attendance_take,

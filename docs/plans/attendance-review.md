@@ -1,6 +1,6 @@
 # Attendance review (Dec 2026)
 
-Status: Step A done; B and C to do.
+Status: Steps A and B done; C to do.
 
 Found by using the registers as a teacher (phone) and an admin (laptop).
 
@@ -30,20 +30,35 @@ Research: offline attendance apps write to the device first, queue, send
 when back online, and say what's pending (Clappia, Kaymbu, Google's
 offline & sync guidelines); MDN: `beforeunload` is unreliable on mobile.
 
-## Step B: clear for non-tech teachers (to do)
+## Step B: clear for non-tech teachers (done)
 
-- A teacher who isn't a class teacher sees "No Classes Assigned" under
-  "11 Classes": say only class teachers take the daily register.
-- P / L / A / E and "All L / All A / All E" in words; ask before marking
-  the whole class absent.
-- "Homeroom" → "Class teacher"; "Rate (30d)"; "(20 records)" → students;
-  "0/23 marked" → days.
-- Date picker wraps on a phone; icon-only tabs on My Attendance.
+- Status buttons in words, Present / Late / Absent / Excused
+  (`academics/includes/attendance_status_buttons.html`, both registers).
+  Everyone starts as Present; the teacher taps the exceptions.
+- "Everyone present", with late / absent / excused for the whole class
+  behind "Mark all as…"; those ask first ("Mark all 20 students
+  absent?"), since one tap used to mark a whole class absent.
+  The count so far in words: "19 present · 0 late · 1 absent · 0 excused"
+  (`academics/includes/attendance_bulk_bar.html`).
+- "Saved" says what was saved: "Attendance saved for B1: 19 present,
+  1 absent." (`register_summary`; it used to give rows written, "(1 records)"
+  after changing one student).
+- My Attendance: a subject teacher is told why there's no register ("Each
+  class's daily register is taken by its class teacher…") instead of
+  "No Classes Assigned" under "11 Classes"; tiles count registers to take;
+  tabs in words on phones (date / Summary / History); "Class teacher" not
+  "Homeroom"/"HR"; "Not done" not "Pending"; "registers" not "sessions";
+  "19 present" not "19P"; "–" rather than a red 0% before anything is taken.
+- Admin attendance list: "0 of 23 days taken" (it read as students next to
+  "20 students").
+- "Everyone present" no longer stretches across a laptop screen (its
+  `md:` classes weren't in the built CSS).
 
 ## Step C: one register (to do)
 
 - `core/teacher/partials/take_attendance_content.html` and
   `academics/partials/modal_attendance_take.html` are two copies of the same
-  register (they already share the script).
+  register. They now share the script, the status buttons, the bulk bar and
+  the sync note; the header, notes and student row are still copied.
 - `class_attendance_history` opened by its address renders unstyled (it's
   a modal fragment).

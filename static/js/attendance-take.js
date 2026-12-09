@@ -3,7 +3,9 @@
 // pages save the same session/student/status shape and share this markup
 // contract on #attendance-form:
 //   - .student-row[data-name][data-adm], each containing input[type=radio]
-//     status buttons (values P/L/A/E) and buttons calling markAll(status)
+//     status buttons (values P/L/A/E; academics/includes/
+//     attendance_status_buttons.html) and buttons calling markAll(status)
+//     (academics/includes/attendance_bulk_bar.html)
 //   - #present-count / #late-count / #absent-count / #excused-count
 //   - #student-search (calls filterStudents(value)) and #search-scope-hint
 //   - optional #progress-present/-late/-absent/-excused (only the modal has
@@ -231,7 +233,7 @@
         const hint = document.getElementById('search-scope-hint');
         if (!hint) return;
         if (q) {
-            hint.textContent = `Bulk status buttons above apply only to the ${visible} student${visible === 1 ? '' : 's'} shown.`;
+            hint.textContent = `"Everyone present" and "Mark all as…" apply only to the ${visible} student${visible === 1 ? '' : 's'} shown.`;
             hint.classList.remove('hidden');
         } else {
             hint.classList.add('hidden');
@@ -245,6 +247,14 @@
         const rows = Array.from(document.querySelectorAll('.student-row'))
             .filter(row => row.style.display !== 'none');
         if (!rows.length) return;
+        // Present is how a register starts, so undoing it costs nothing;
+        // the others change a whole class with one tap, so ask first
+        const word = { L: 'late', A: 'absent', E: 'excused' }[status];
+        if (word) {
+            const who = rows.length === document.querySelectorAll('.student-row').length
+                ? `all ${rows.length} students` : `the ${rows.length} student${rows.length === 1 ? '' : 's'} shown`;
+            if (!confirm(`Mark ${who} ${word}?`)) return;
+        }
         rows.forEach(row => {
             const radio = row.querySelector(`input[type="radio"][value="${status}"]`);
             if (!radio) return;

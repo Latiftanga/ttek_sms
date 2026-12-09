@@ -3215,7 +3215,7 @@ def take_attendance(request, class_id):
         students = list(students_in_class(class_obj, target_date).filter(status='active'))
         redirect_url = reverse('core:my_attendance')
 
-        def stay_on_page(total):
+        def stay_on_page(summary):
             # Re-render the same date's attendance screen in place instead
             # of navigating the teacher away to My Attendance - the save
             # already went through, so there's nothing left to confirm by
@@ -3226,7 +3226,7 @@ def take_attendance(request, class_id):
             )
             response['HX-Trigger'] = json.dumps({
                 'showToast': {
-                    'message': f'Attendance saved for {class_obj.name} ({total} records).',
+                    'message': f'Attendance saved for {class_obj.name}: {summary}.',
                     'type': 'success',
                 }
             })

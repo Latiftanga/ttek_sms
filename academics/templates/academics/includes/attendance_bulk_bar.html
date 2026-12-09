@@ -1,0 +1,31 @@
+{% comment %}
+The top of a register (both registers): "Everyone present", the rarer
+"everyone late / absent / excused" behind a menu (each asks first: one tap
+used to mark a whole class absent), and the count so far in words (it was
+four coloured numbers, "20 · 0 · 0 · 0").
+Buttons call markAll(); the counts are filled by static/js/attendance-take.js.
+{% endcomment %}
+<div class="flex items-center gap-2">
+    <button type="button" onclick="markAll('P')"
+            class="flex-1 sm:flex-none px-6 flex items-center justify-center gap-1.5 h-11 rounded-full bg-success text-success-content font-bold text-sm shadow-sm hover:shadow-md hover:brightness-110 touch-action-manipulation active:scale-95 transition-all whitespace-nowrap">
+        <i class="fa-solid fa-check-double text-xs"></i>
+        Everyone present
+    </button>
+    <div class="dropdown dropdown-end">
+        <button type="button" tabindex="0" class="btn btn-ghost h-11 rounded-full gap-1 font-semibold touch-action-manipulation">
+            Mark all as…
+            <i class="fa-solid fa-chevron-down text-[0.6rem]"></i>
+        </button>
+        <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box shadow-lg border border-base-200 w-52 z-50 mt-1">
+            <li><button type="button" onclick="markAll('L'); document.activeElement.blur()">Everyone late</button></li>
+            <li><button type="button" onclick="markAll('A'); document.activeElement.blur()" class="text-error">Everyone absent</button></li>
+            <li><button type="button" onclick="markAll('E'); document.activeElement.blur()">Everyone excused</button></li>
+        </ul>
+    </div>
+</div>
+<p class="text-xs text-base-content/70" aria-live="polite">
+    <span class="font-bold text-success" id="present-count">0</span> present
+    · <span class="font-bold text-warning" id="late-count">0</span> late
+    · <span class="font-bold text-error" id="absent-count">0</span> absent
+    · <span class="font-bold text-info" id="excused-count">0</span> excused
+</p>

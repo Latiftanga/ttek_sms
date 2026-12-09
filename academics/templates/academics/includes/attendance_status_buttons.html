@@ -1,0 +1,27 @@
+{% comment %}
+One student's status on a register (both registers), in words: a bare
+P / L / A / E meant nothing to a teacher who hadn't been told. Everyone
+starts as Present; the teacher taps the exceptions. 44px tall (touch
+target guideline): the most repeated tap in the app.
+
+Needs: item ({'obj': student, 'status': 'P'|'L'|'A'|'E'}).
+Radios named status_<pk>, values P/L/A/E (static/js/attendance-take.js).
+{% endcomment %}
+<div class="grid grid-cols-4 gap-1.5 sm:max-w-md" role="radiogroup" aria-label="{{ item.obj.full_name }}">
+    <label class="block touch-action-manipulation">
+        <input type="radio" name="status_{{ item.obj.pk }}" value="P" class="peer hidden" required {% if item.status == 'P' %}checked{% endif %} />
+        <span class="flex items-center justify-center h-11 rounded-full text-xs sm:text-sm font-semibold cursor-pointer select-none bg-base-200 text-base-content/60 peer-checked:bg-success peer-checked:text-success-content transition-all active:scale-95">Present</span>
+    </label>
+    <label class="block touch-action-manipulation">
+        <input type="radio" name="status_{{ item.obj.pk }}" value="L" class="peer hidden" {% if item.status == 'L' %}checked{% endif %} />
+        <span class="flex items-center justify-center h-11 rounded-full text-xs sm:text-sm font-semibold cursor-pointer select-none bg-base-200 text-base-content/60 peer-checked:bg-warning peer-checked:text-warning-content transition-all active:scale-95">Late</span>
+    </label>
+    <label class="block touch-action-manipulation">
+        <input type="radio" name="status_{{ item.obj.pk }}" value="A" class="peer hidden" {% if item.status == 'A' %}checked{% endif %} />
+        <span class="flex items-center justify-center h-11 rounded-full text-xs sm:text-sm font-semibold cursor-pointer select-none bg-base-200 text-base-content/60 peer-checked:bg-error peer-checked:text-error-content transition-all active:scale-95">Absent</span>
+    </label>
+    <label class="block touch-action-manipulation" title="Absent with permission">
+        <input type="radio" name="status_{{ item.obj.pk }}" value="E" class="peer hidden" {% if item.status == 'E' %}checked{% endif %} />
+        <span class="flex items-center justify-center h-11 rounded-full text-xs sm:text-sm font-semibold cursor-pointer select-none bg-base-200 text-base-content/60 peer-checked:bg-info peer-checked:text-info-content transition-all active:scale-95">Excused</span>
+    </label>
+</div>

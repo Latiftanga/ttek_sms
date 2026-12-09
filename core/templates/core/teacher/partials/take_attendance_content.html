@@ -22,12 +22,12 @@
         <div class="flex items-center gap-2 flex-wrap">
             <h1 class="text-base font-bold leading-tight">{{ class.name }}</h1>
             {% if is_homeroom %}
-            <span class="badge badge-primary badge-sm">Homeroom</span>
+            <span class="badge badge-primary badge-sm">Class teacher</span>
             {% endif %}
         </div>
         <div class="flex items-center gap-1 mt-0.5">
             <div class="dropdown">
-                <button type="button" tabindex="0" class="btn btn-xs btn-outline gap-1">
+                <button type="button" tabindex="0" class="btn btn-xs btn-outline gap-1 whitespace-nowrap">
                     {{ date|date:"D, d M" }}
                     <i class="fa-solid fa-chevron-down text-[0.6rem]"></i>
                 </button>
@@ -46,23 +46,11 @@
                 </ul>
             </div>
             {% if attendance_taken %}
-            <span class="badge badge-success badge-xs align-middle"><i class="fa-solid fa-check text-[0.55rem]"></i> Marked</span>
+            <span class="badge badge-success badge-xs align-middle"><i class="fa-solid fa-check text-[0.55rem]"></i> Taken</span>
             {% else %}
-            <span class="badge badge-ghost badge-xs align-middle">Not yet marked</span>
+            <span class="badge badge-ghost badge-xs align-middle">Not taken yet</span>
             {% endif %}
         </div>
-    </div>
-    <!-- Live counter - lives here (not the bulk-actions row below) so
-         "All Present" isn't fighting it for width on narrow phones, where
-         its text used to wrap onto two lines. -->
-    <div class="flex items-center gap-1 text-xs font-bold bg-base-200 rounded-full px-2.5 h-7 shrink-0">
-        <span class="text-success" id="present-count">{{ student_list|length }}</span>
-        <span class="text-base-content/25">·</span>
-        <span class="text-warning" id="late-count">0</span>
-        <span class="text-base-content/25">·</span>
-        <span class="text-error" id="absent-count">0</span>
-        <span class="text-base-content/25">·</span>
-        <span class="text-info" id="excused-count">0</span>
     </div>
 </div>
 
@@ -75,7 +63,7 @@
 {% if not attendance_taken %}
 <div class="alert alert-info py-2 mb-3 text-xs flex items-center gap-2">
     <i class="fa-solid fa-circle-info shrink-0"></i>
-    Nothing saved yet for this day — rows below are pre-filled to Present for fast marking. Review before saving.
+    Not taken yet for this day. Everyone starts as Present: tap the students who are late or absent, then Save.
 </div>
 {% endif %}
 
@@ -95,37 +83,7 @@
             <!-- Quick Actions Bar — sticky -->
             <div class="sticky top-0 z-10 flex flex-col gap-2 px-3 py-2.5 border-b border-base-200 bg-base-100/95 backdrop-blur-sm">
 
-                <!-- Row 1: Bulk actions -->
-                <div class="flex items-center gap-2">
-                    <!-- All Present — primary pill. flex-1 fills the row on
-                         mobile (deliberate, next to the fixed-width L/A/E);
-                         on md+ that same flex-1 let it stretch into a long
-                         thin bar that read as a colored banner rather than
-                         a button, so it's capped back to content width with
-                         comfortable padding instead, plus a shadow/hover
-                         state so it still visibly looks pressable at any
-                         size. -->
-                    <button type="button" onclick="markAll('P')"
-                            class="flex-1 md:flex-none md:px-6 flex items-center justify-center gap-1.5 h-11 rounded-full bg-success text-success-content font-bold text-sm shadow-sm hover:shadow-md hover:brightness-110 touch-action-manipulation active:scale-95 transition-all whitespace-nowrap">
-                        <i class="fa-solid fa-check-double text-xs"></i>
-                        All Present
-                    </button>
-                    <!-- All Late -->
-                    <button type="button" onclick="markAll('L')"
-                            class="w-11 h-11 rounded-full bg-base-200 text-base-content/50 font-bold text-sm shadow-sm hover:shadow-md hover:bg-warning hover:text-warning-content touch-action-manipulation active:scale-95 transition-all">
-                        L
-                    </button>
-                    <!-- All Absent -->
-                    <button type="button" onclick="markAll('A')"
-                            class="w-11 h-11 rounded-full bg-base-200 text-base-content/50 font-bold text-sm shadow-sm hover:shadow-md hover:bg-error hover:text-error-content touch-action-manipulation active:scale-95 transition-all">
-                        A
-                    </button>
-                    <!-- All Excused -->
-                    <button type="button" onclick="markAll('E')"
-                            class="w-11 h-11 rounded-full bg-base-200 text-base-content/50 font-bold text-sm shadow-sm hover:shadow-md hover:bg-info hover:text-info-content touch-action-manipulation active:scale-95 transition-all">
-                        E
-                    </button>
-                </div>
+                {% include "academics/includes/attendance_bulk_bar.html" %}
 
                 <!-- Row 2: Search -->
                 <div class="relative">
@@ -173,30 +131,7 @@
                         </div>
                     </div>
 
-                    <!-- Status buttons — compact circles, single radio group per student.
-                         w-11 h-11 (44px) meets the ~44px minimum touch-target
-                         guideline (Apple HIG / Material Design) - this is the
-                         single most-repeated tap in the whole app for a
-                         teacher marking a full roster on a phone, so a few
-                         extra px here matters more than almost anywhere else. -->
-                    <div class="flex items-center gap-2 ml-9">
-                        <label class="touch-action-manipulation">
-                            <input type="radio" name="status_{{ item.obj.pk }}" value="P" class="peer hidden" required {% if item.status == 'P' %}checked{% endif %} />
-                            <span class="w-11 h-11 rounded-full flex items-center justify-center font-bold text-sm cursor-pointer bg-base-200 text-base-content/40 peer-checked:bg-success peer-checked:text-success-content peer-checked:ring-2 peer-checked:ring-success peer-checked:ring-offset-1 transition-all active:scale-90 select-none" title="Present">P</span>
-                        </label>
-                        <label class="touch-action-manipulation">
-                            <input type="radio" name="status_{{ item.obj.pk }}" value="L" class="peer hidden" {% if item.status == 'L' %}checked{% endif %} />
-                            <span class="w-11 h-11 rounded-full flex items-center justify-center font-bold text-sm cursor-pointer bg-base-200 text-base-content/40 peer-checked:bg-warning peer-checked:text-warning-content peer-checked:ring-2 peer-checked:ring-warning peer-checked:ring-offset-1 transition-all active:scale-90 select-none" title="Late">L</span>
-                        </label>
-                        <label class="touch-action-manipulation">
-                            <input type="radio" name="status_{{ item.obj.pk }}" value="A" class="peer hidden" {% if item.status == 'A' %}checked{% endif %} />
-                            <span class="w-11 h-11 rounded-full flex items-center justify-center font-bold text-sm cursor-pointer bg-base-200 text-base-content/40 peer-checked:bg-error peer-checked:text-error-content peer-checked:ring-2 peer-checked:ring-error peer-checked:ring-offset-1 transition-all active:scale-90 select-none" title="Absent">A</span>
-                        </label>
-                        <label class="touch-action-manipulation">
-                            <input type="radio" name="status_{{ item.obj.pk }}" value="E" class="peer hidden" {% if item.status == 'E' %}checked{% endif %} />
-                            <span class="w-11 h-11 rounded-full flex items-center justify-center font-bold text-sm cursor-pointer bg-base-200 text-base-content/40 peer-checked:bg-info peer-checked:text-info-content peer-checked:ring-2 peer-checked:ring-info peer-checked:ring-offset-1 transition-all active:scale-90 select-none" title="Excused">E</span>
-                        </label>
-                    </div>
+                    {% include "academics/includes/attendance_status_buttons.html" %}
                 </div>
                 {% endfor %}
             </div>
@@ -233,38 +168,6 @@
             </div>
             {% endif %}
         </form>
-    </div>
-</div>
-
-<!-- Legend & Help - Hidden on mobile to save space -->
-<div class="mt-4 card bg-base-200/50 border border-base-300 hidden md:block">
-    <div class="card-body p-4">
-        <h3 class="font-semibold text-sm mb-2">
-            <i class="fa-solid fa-circle-info text-info mr-1"></i>
-            How to mark attendance:
-        </h3>
-        <div class="flex flex-wrap items-center gap-4 text-sm">
-            <div class="flex items-center gap-2">
-                <span class="w-7 h-7 rounded-full bg-success text-success-content flex items-center justify-center font-bold text-xs">P</span>
-                <span><strong>Present</strong> - Student is in class</span>
-            </div>
-            <div class="flex items-center gap-2">
-                <span class="w-7 h-7 rounded-full bg-warning text-warning-content flex items-center justify-center font-bold text-xs">L</span>
-                <span><strong>Late</strong> - Student arrived late</span>
-            </div>
-            <div class="flex items-center gap-2">
-                <span class="w-7 h-7 rounded-full bg-error text-error-content flex items-center justify-center font-bold text-xs">A</span>
-                <span><strong>Absent</strong> - Student not in class</span>
-            </div>
-            <div class="flex items-center gap-2">
-                <span class="w-7 h-7 rounded-full bg-info text-info-content flex items-center justify-center font-bold text-xs">E</span>
-                <span><strong>Excused</strong> - Approved absence</span>
-            </div>
-        </div>
-        <p class="text-xs text-base-content/60 mt-2">
-            <i class="fa-solid fa-lightbulb text-warning mr-1"></i>
-            Tip: Use "All Present" to quickly mark everyone present, then adjust individual students.
-        </p>
     </div>
 </div>
 

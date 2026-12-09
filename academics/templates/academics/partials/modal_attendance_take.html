@@ -38,7 +38,7 @@
             <div class="text-xs text-base-content/50">
                 {% if not is_lesson and not is_edit %}
                 <div class="dropdown">
-                    <button type="button" tabindex="0" class="btn btn-xs btn-outline gap-1">
+                    <button type="button" tabindex="0" class="btn btn-xs btn-outline gap-1 whitespace-nowrap">
                         {{ date|date:"D, d M" }}
                         <i class="fa-solid fa-chevron-down text-[0.6rem]"></i>
                     </button>
@@ -63,7 +63,7 @@
                      that; staying pinned to this entry could land on a date its
                      schedule doesn't even run on. -->
                 <div class="dropdown">
-                    <button type="button" tabindex="0" class="btn btn-xs btn-outline gap-1">
+                    <button type="button" tabindex="0" class="btn btn-xs btn-outline gap-1 whitespace-nowrap">
                         {{ date|date:"D, d M" }}
                         <i class="fa-solid fa-chevron-down text-[0.6rem]"></i>
                     </button>
@@ -84,49 +84,15 @@
                 {{ date|date:"l, j M Y" }}{% if is_edit %} &bull; Editing{% endif %}
                 {% endif %}
                 {% if attendance_taken %}
-                <span class="badge badge-success badge-xs align-middle ml-1"><i class="fa-solid fa-check text-[0.55rem]"></i> Marked</span>
+                <span class="badge badge-success badge-xs align-middle ml-1"><i class="fa-solid fa-check text-[0.55rem]"></i> Taken</span>
                 {% else %}
-                <span class="badge badge-ghost badge-xs align-middle ml-1">Not yet marked</span>
+                <span class="badge badge-ghost badge-xs align-middle ml-1">Not taken yet</span>
                 {% endif %}
             </div>
         </div>
-        <!-- Live counter inline -->
-        <div class="flex items-center gap-1 text-xs font-bold bg-base-200 rounded-full px-2.5 h-8 shrink-0">
-            <span class="text-success" id="present-count">0</span>
-            <span class="text-base-content/25">·</span>
-            <span class="text-warning" id="late-count">0</span>
-            <span class="text-base-content/25">·</span>
-            <span class="text-error" id="absent-count">0</span>
-            <span class="text-base-content/25">·</span>
-            <span class="text-info" id="excused-count">0</span>
-        </div>
     </div>
 
-    <!-- Bulk actions row -->
-    <div class="flex items-center gap-2">
-        <!-- flex-1 fills the row on mobile (deliberate, next to the
-             fixed-width L/A/E buttons); on md+ that same flex-1 let it
-             stretch into a long thin bar that read as a colored banner
-             rather than a button, so it's capped back to content width
-             with comfortable padding instead, plus a shadow/hover state
-             so it still visibly looks pressable at any size. -->
-        <button type="button" onclick="markAll('P')"
-                class="flex-1 md:flex-none md:px-6 flex items-center justify-center gap-1.5 h-11 rounded-full bg-success text-success-content font-bold text-sm shadow-sm hover:shadow-md hover:brightness-110 touch-action-manipulation active:scale-95 transition-all">
-            <i class="fa-solid fa-check-double text-xs"></i> All Present
-        </button>
-        <button type="button" onclick="markAll('L')"
-                class="w-11 h-11 rounded-full bg-base-200 text-base-content/50 font-bold text-sm shadow-sm hover:shadow-md hover:bg-warning hover:text-warning-content touch-action-manipulation active:scale-95 transition-all">
-            All L
-        </button>
-        <button type="button" onclick="markAll('A')"
-                class="w-11 h-11 rounded-full bg-base-200 text-base-content/50 font-bold text-sm shadow-sm hover:shadow-md hover:bg-error hover:text-error-content touch-action-manipulation active:scale-95 transition-all">
-            All A
-        </button>
-        <button type="button" onclick="markAll('E')"
-                class="w-11 h-11 rounded-full bg-base-200 text-base-content/50 font-bold text-sm shadow-sm hover:shadow-md hover:bg-info hover:text-info-content touch-action-manipulation active:scale-95 transition-all">
-            All E
-        </button>
-    </div>
+    {% include "academics/includes/attendance_bulk_bar.html" %}
 
     <!-- Search -->
     <div class="relative">
@@ -151,7 +117,7 @@
 {% if not attendance_taken %}
 <div class="alert alert-info py-2 {% if not in_tab %}-mx-6{% endif %} px-4 mb-2 text-xs flex items-center gap-2">
     <i class="fa-solid fa-circle-info shrink-0"></i>
-    Nothing saved yet for this day — rows below are pre-filled to Present for fast marking. Review before saving.
+    Not taken yet for this day. Everyone starts as Present: tap the students who are late or absent, then Save.
 </div>
 {% endif %}
 
@@ -205,25 +171,7 @@
                 </div>
             </div>
 
-            <!-- Status buttons — compact circles -->
-            <div class="flex items-center gap-2 ml-9">
-                <label class="touch-action-manipulation">
-                    <input type="radio" name="status_{{ item.obj.id }}" value="P" class="peer hidden" required {% if item.status == 'P' %}checked{% endif %} />
-                    <span class="w-11 h-11 rounded-full flex items-center justify-center font-bold text-sm cursor-pointer bg-base-200 text-base-content/40 peer-checked:bg-success peer-checked:text-success-content peer-checked:ring-2 peer-checked:ring-success peer-checked:ring-offset-1 transition-all active:scale-90 select-none" title="Present">P</span>
-                </label>
-                <label class="touch-action-manipulation">
-                    <input type="radio" name="status_{{ item.obj.id }}" value="L" class="peer hidden" {% if item.status == 'L' %}checked{% endif %} />
-                    <span class="w-11 h-11 rounded-full flex items-center justify-center font-bold text-sm cursor-pointer bg-base-200 text-base-content/40 peer-checked:bg-warning peer-checked:text-warning-content peer-checked:ring-2 peer-checked:ring-warning peer-checked:ring-offset-1 transition-all active:scale-90 select-none" title="Late">L</span>
-                </label>
-                <label class="touch-action-manipulation">
-                    <input type="radio" name="status_{{ item.obj.id }}" value="A" class="peer hidden" {% if item.status == 'A' %}checked{% endif %} />
-                    <span class="w-11 h-11 rounded-full flex items-center justify-center font-bold text-sm cursor-pointer bg-base-200 text-base-content/40 peer-checked:bg-error peer-checked:text-error-content peer-checked:ring-2 peer-checked:ring-error peer-checked:ring-offset-1 transition-all active:scale-90 select-none" title="Absent">A</span>
-                </label>
-                <label class="touch-action-manipulation">
-                    <input type="radio" name="status_{{ item.obj.id }}" value="E" class="peer hidden" {% if item.status == 'E' %}checked{% endif %} />
-                    <span class="w-11 h-11 rounded-full flex items-center justify-center font-bold text-sm cursor-pointer bg-base-200 text-base-content/40 peer-checked:bg-info peer-checked:text-info-content peer-checked:ring-2 peer-checked:ring-info peer-checked:ring-offset-1 transition-all active:scale-90 select-none" title="Excused">E</span>
-                </label>
-            </div>
+            {% include "academics/includes/attendance_status_buttons.html" %}
         </div>
         {% endfor %}
     </div>

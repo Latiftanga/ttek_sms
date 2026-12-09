@@ -30,7 +30,7 @@
          matching every other attendance date picker in the app, rather
          than a native calendar widget. -->
     <div class="dropdown dropdown-end shrink-0">
-        <button type="button" tabindex="0" class="btn btn-xs btn-outline gap-1">
+        <button type="button" tabindex="0" class="btn btn-xs btn-outline gap-1 whitespace-nowrap">
             {{ selected_date|date:"D, d M" }}
             <i class="fa-solid fa-chevron-down text-[0.6rem]"></i>
         </button>
@@ -57,30 +57,36 @@
 {% endif %}
 
 <!-- Tab Navigation -->
-<div class="tabs tabs-boxed bg-base-200/50 p-1 mb-6" role="tablist">
+<div class="tabs tabs-box flex-nowrap p-1 mb-6" role="tablist">
     <button class="tab flex-1 gap-2"
+            role="tab" :aria-selected="activeTab === 'today'"
             :class="activeTab === 'today' ? 'tab-active' : ''"
             @click="setTab('today')">
         <i class="fa-solid fa-calendar-day"></i>
-        <span class="hidden sm:inline">{% if is_today %}Today{% else %}{{ selected_date|date:"M j" }}{% endif %}</span>
+        <span>{% if is_today %}Today{% else %}{{ selected_date|date:"j M" }}{% endif %}</span>
     </button>
     <button class="tab flex-1 gap-2"
+            role="tab" :aria-selected="activeTab === 'stats'"
             :class="activeTab === 'stats' ? 'tab-active' : ''"
             @click="setTab('stats')">
         <i class="fa-solid fa-chart-simple"></i>
-        <span class="hidden sm:inline">Stats</span>
+        <span>Summary</span>
     </button>
     <button class="tab flex-1 gap-2"
+            role="tab" :aria-selected="activeTab === 'history'"
             :class="activeTab === 'history' ? 'tab-active' : ''"
             @click="setTab('history')">
         <i class="fa-solid fa-clock-rotate-left"></i>
-        <span class="hidden sm:inline">History</span>
+        <span>History</span>
     </button>
 </div>
 
 <!-- TODAY TAB -->
 <div x-show="activeTab === 'today'" x-cloak>
-    <!-- Today's Summary Stats -->
+    <!-- Today's Summary Stats: the registers this teacher takes (a
+         class's daily register is its class teacher's), not every class
+         they teach - "11 Classes" over "No classes" read as a fault. -->
+    {% if today_items or form_class %}
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
         {% if today_lessons %}
         <!-- Per-Lesson Stats -->
@@ -94,13 +100,13 @@
         </div>
         <div class="bg-base-100 rounded-xl border border-base-200 p-3 text-center">
             <div class="text-2xl font-bold text-warning">{{ lessons_pending_today|default:0 }}</div>
-            <div class="text-xs text-base-content/60">Pending</div>
+            <div class="text-xs text-base-content/60">Not done</div>
         </div>
         {% else %}
         <!-- Daily Class Stats -->
         <div class="bg-base-100 rounded-xl border border-base-200 p-3 text-center">
-            <div class="text-2xl font-bold text-primary">{{ class_summary|length }}</div>
-            <div class="text-xs text-base-content/60">Classes</div>
+            <div class="text-2xl font-bold text-primary">{{ classes_done_today|add:classes_pending_today }}</div>
+            <div class="text-xs text-base-content/60">Register{{ classes_done_today|add:classes_pending_today|pluralize }} to take</div>
         </div>
         <div class="bg-base-100 rounded-xl border border-base-200 p-3 text-center">
             <div class="text-2xl font-bold text-success">{{ classes_done_today|default:0 }}</div>
@@ -108,15 +114,20 @@
         </div>
         <div class="bg-base-100 rounded-xl border border-base-200 p-3 text-center">
             <div class="text-2xl font-bold text-warning">{{ classes_pending_today|default:0 }}</div>
-            <div class="text-xs text-base-content/60">Pending</div>
+            <div class="text-xs text-base-content/60">Not done</div>
         </div>
         {% endif %}
         <div class="bg-base-100 rounded-xl border border-base-200 p-3 text-center tooltip tooltip-bottom"
              data-tip="{{ stats.present }} present, {{ stats.absent }} absent ({{ date_from }} to {{ date_to }})">
-            <div class="text-2xl font-bold {% if stats.rate >= 80 %}text-success{% elif stats.rate >= 60 %}text-warning{% else %}text-error{% endif %}">{{ stats.rate|default:0 }}%</div>
-            <div class="text-xs text-base-content/60">Rate (30d)</div>
+            {% if stats.total_records %}
+            <div class="text-2xl font-bold {% if stats.rate >= 80 %}text-success{% elif stats.rate >= 60 %}text-warning{% else %}text-error{% endif %}">{{ stats.rate }}%</div>
+            {% else %}
+            <div class="text-2xl font-bold text-base-content/30">–</div>
+            {% endif %}
+            <div class="text-xs text-base-content/60">Present, last 30 days</div>
         </div>
     </div>
+    {% endif %}
 
     <!-- Today's classes and lessons - one unified list rather than up to
          three separately-headed cards (lessons / form-class overview /
@@ -173,7 +184,7 @@
                                 {% if lesson.has_attendance %}
                                 <i class="fa-solid fa-circle-check mr-1"></i>Done
                                 {% else %}
-                                <i class="fa-solid fa-clock mr-1"></i>Pending
+                                <i class="fa-solid fa-clock mr-1"></i>Not done
                                 {% endif %}
                             </span>
                         </div>
@@ -205,7 +216,7 @@
                             <h3 class="font-semibold truncate group-hover:text-primary transition-colors">
                                 {{ item.class.name }}
                             </h3>
-                            <span class="badge badge-primary badge-xs shrink-0">Homeroom</span>
+                            <span class="badge badge-primary badge-xs shrink-0">Class teacher</span>
                         </div>
                         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-base-content/60">
                             <span class="flex items-center gap-1">
@@ -260,7 +271,7 @@
 
                         <div class="flex items-center gap-2 shrink-0">
                             <div class="tooltip tooltip-left"
-                                 data-tip="{{ form_class.present }}P / {{ form_class.absent }}A across {{ form_class.sessions }} sessions (last 30 days)">
+                                 data-tip="{{ form_class.present }} present, {{ form_class.absent }} absent over {{ form_class.sessions }} register{{ form_class.sessions|pluralize }} (last 30 days)">
                                 <div class="radial-progress text-xs {% if form_class.rate >= 80 %}text-success{% elif form_class.rate >= 60 %}text-warning{% else %}text-error{% endif %}"
                                      style="--value:{{ form_class.rate }}; --size:2.5rem; --thickness:3px;"
                                      role="progressbar">
@@ -299,8 +310,13 @@
                 <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-base-200 flex items-center justify-center">
                     <i class="fa-solid fa-chalkboard text-base-content/30 text-2xl"></i>
                 </div>
-                <h3 class="font-semibold text-base-content/70">No Classes Assigned</h3>
-                <p class="text-sm text-base-content/50">You don't have any classes assigned yet.</p>
+                {% if class_summary %}
+                <h3 class="font-semibold text-base-content/70">No register for you to take</h3>
+                <p class="text-sm text-base-content/50 max-w-sm mx-auto">Each class's daily register is taken by its class teacher, and you aren't class teacher of a class. If you should be, ask the school office.</p>
+                {% else %}
+                <h3 class="font-semibold text-base-content/70">No classes yet</h3>
+                <p class="text-sm text-base-content/50 max-w-sm mx-auto">You aren't teaching any classes yet. Ask the school office to add you to your classes.</p>
+                {% endif %}
             </div>
         </div>
     </div>
@@ -355,7 +371,7 @@
                     </div>
                     <div>
                         <div class="text-2xl font-bold text-primary">{{ stats.total_sessions }}</div>
-                        <div class="text-xs text-base-content/60">Sessions</div>
+                        <div class="text-xs text-base-content/60">Registers taken</div>
                     </div>
                 </div>
             </div>
@@ -393,8 +409,12 @@
                         <i class="fa-solid fa-chart-pie text-info text-xl"></i>
                     </div>
                     <div>
+                        {% if stats.total_records %}
                         <div class="text-2xl font-bold {% if stats.rate >= 80 %}text-success{% elif stats.rate >= 60 %}text-warning{% else %}text-error{% endif %}">{{ stats.rate }}%</div>
-                        <div class="text-xs text-base-content/60">Rate</div>
+                        {% else %}
+                        <div class="text-2xl font-bold text-base-content/30">–</div>
+                        {% endif %}
+                        <div class="text-xs text-base-content/60">Present on average</div>
                     </div>
                 </div>
             </div>
@@ -407,7 +427,7 @@
             <div class="flex items-center justify-between p-4 border-b border-base-200">
                 <h2 class="font-bold flex items-center gap-2">
                     <i class="fa-solid fa-chart-bar text-primary"></i>
-                    Class Statistics
+                    By class
                 </h2>
                 <span class="text-xs text-base-content/60">Last 30 days</span>
             </div>
@@ -425,17 +445,17 @@
                         <div class="font-medium truncate">
                             {{ item.class.name }}
                             {% if item.is_homeroom %}
-                            <span class="badge badge-primary badge-xs ml-1">HR</span>
+                            <span class="badge badge-primary badge-xs ml-1">Class teacher</span>
                             {% endif %}
                         </div>
                         <div class="flex items-center gap-3 text-xs text-base-content/60">
-                            <span>{{ item.sessions|default:0 }} sessions</span>
-                            <span class="text-success">{{ item.present|default:0 }}P</span>
-                            <span class="text-error">{{ item.absent|default:0 }}A</span>
+                            <span>{{ item.sessions|default:0 }} register{{ item.sessions|default:0|pluralize }}</span>
+                            <span class="text-success">{{ item.present|default:0 }} present</span>
+                            <span class="text-error">{{ item.absent|default:0 }} absent</span>
                         </div>
                     </div>
                     <div class="tooltip tooltip-left"
-                         data-tip="{{ item.present }}P / {{ item.absent }}A across {{ item.sessions }} sessions">
+                         data-tip="Present on average">
                         <div class="badge {% if item.rate >= 80 %}badge-success{% elif item.rate >= 60 %}badge-warning{% else %}badge-error{% endif %}">
                             {{ item.rate }}%
                         </div>
@@ -448,8 +468,8 @@
                 <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-base-200 flex items-center justify-center">
                     <i class="fa-solid fa-chart-bar text-base-content/30 text-2xl"></i>
                 </div>
-                <h3 class="font-semibold text-base-content/70">No Data Yet</h3>
-                <p class="text-sm text-base-content/50">Statistics will appear after you take attendance.</p>
+                <h3 class="font-semibold text-base-content/70">Nothing yet</h3>
+                <p class="text-sm text-base-content/50">This fills in once registers are taken.</p>
             </div>
             {% endif %}
         </div>
@@ -516,7 +536,7 @@
                     <i class="fa-solid fa-history text-info"></i>
                     Attendance History
                 </h2>
-                <span class="badge badge-ghost">{{ recent_data|length }} sessions</span>
+                <span class="badge badge-ghost">{{ recent_data|length }} register{{ recent_data|length|pluralize }}</span>
             </div>
 
             {% if recent_data %}
@@ -533,8 +553,8 @@
                         <div class="font-medium">{{ item.session.class_assigned.name }}</div>
                         <div class="flex items-center gap-3 text-xs text-base-content/60">
                             <span>{{ item.session.date|date:"l" }}</span>
-                            <span class="text-success">{{ item.present }}P</span>
-                            <span class="text-error">{{ item.absent }}A</span>
+                            <span class="text-success">{{ item.present }} present</span>
+                            <span class="text-error">{{ item.absent }} absent</span>
                         </div>
                     </div>
                     <div class="badge {% if item.rate >= 80 %}badge-success{% elif item.rate >= 60 %}badge-warning{% else %}badge-error{% endif %}">
@@ -548,8 +568,8 @@
                 <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-base-200 flex items-center justify-center">
                     <i class="fa-solid fa-calendar-xmark text-base-content/30 text-2xl"></i>
                 </div>
-                <h3 class="font-semibold text-base-content/70">No Records Found</h3>
-                <p class="text-sm text-base-content/50">No attendance records for the selected period.</p>
+                <h3 class="font-semibold text-base-content/70">No registers</h3>
+                <p class="text-sm text-base-content/50">No registers were taken in these dates.</p>
             </div>
             {% endif %}
         </div>

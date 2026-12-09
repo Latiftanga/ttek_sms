@@ -442,6 +442,17 @@ def resolve_reload_target(request):
 ATTENDANCE_SAVED_HEADER = 'X-Attendance-Saved'
 
 
+def register_summary(statuses):
+    """
+    A saved register in words for the "saved" message: "19 present,
+    1 absent". (It used to give the number of rows written, which after
+    changing one student read "(1 records)".)
+    """
+    words = [('P', 'present'), ('L', 'late'), ('A', 'absent'), ('E', 'excused')]
+    parts = [f'{statuses.count(code)} {word}' for code, word in words if statuses.count(code)]
+    return ', '.join(parts) or 'no students'
+
+
 def blocked_redirect(request, message, redirect_url, toast_type='warning'):
     """
     Redirect after blocking an action, showing `message` via a toast for
@@ -469,7 +480,7 @@ def save_attendance_records(request, session, students, redirect_url,
 
     By default, a successful HTMX save closes the enclosing modal and
     redirects to redirect_url (the class-detail/reports-list flows this
-    started out serving). Pass on_success(total) to override that for
+    started out serving). Pass on_success(summary) to override that for
     HTMX requests instead - e.g. re-rendering the same attendance-taking
     screen in place with a success toast, so the teacher isn't navigated
     away from the date they were just working on.
@@ -488,10 +499,12 @@ def save_attendance_records(request, session, students, redirect_url,
     records_to_create = []
     records_to_update = []
 
+    chosen = []
     for student in students:
         status_key = f"status_{student.id}"
         raw = request.POST.get(status_key, 'P')
         new_status = validate_status(raw)
+        chosen.append(new_status)
 
         if student.id in existing_records:
             record = existing_records[student.id]
@@ -527,7 +540,6 @@ def save_attendance_records(request, session, students, redirect_url,
         # to save" for a save that actually mostly succeeded. Bounded to a
         # few attempts rather than a single retry - a second concurrent
         # submission can just as easily collide again on the retry itself.
-        already_synced = 0
         max_attempts = 3
         for attempt in range(1, max_attempts + 1):
             try:
@@ -551,16 +563,12 @@ def save_attendance_records(request, session, students, redirect_url,
                         existing.status = rec.status
                         existing.marked_by = rec.marked_by
                         records_to_update.append(existing)
-                    else:
-                        # The concurrent request already wrote the same
-                        # status this submission wanted - nothing left to
-                        # save, but it still counts toward what this
-                        # submission asked for.
-                        already_synced += 1
+                    # else: the concurrent request already wrote the same
+                    # status - nothing left to save for this student
                 records_to_create = retry_create
 
-        total = len(records_to_create) + len(records_to_update) + already_synced
-        messages.success(request, f'{success_msg} ({total} records).')
+        summary = register_summary(chosen)
+        messages.success(request, f'{success_msg}: {summary}.')
     except Exception as e:
         logger.error("Failed to save attendance: %s", e)
         messages.error(request, 'Failed to save attendance.')
@@ -609,7 +617,7 @@ def save_attendance_records(request, session, students, redirect_url,
 
     if request.htmx:
         if on_success:
-            response = on_success(total)
+            response = on_success(summary)
         else:
             response = HttpResponse(status=204)
             response['HX-Trigger'] = 'closeModal'

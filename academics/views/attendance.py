@@ -202,14 +202,14 @@ def class_attendance_take(request, pk):
         students = list(students_in_class(class_obj, target_date).filter(status='active'))
         url = reverse('academics:class_detail', args=[pk]) + '?tab=attendance'
 
-        def stay_on_page(total):
+        def stay_on_page(summary):
             # Re-render the same date's attendance sheet in place instead
             # of navigating away to the class detail page - the save
             # already went through, so there's nothing left to confirm by
             # leaving.
             response = render(request, 'academics/partials/modal_attendance_take.html', build_context())
             response['HX-Trigger'] = json.dumps({
-                'showToast': {'message': f'Attendance saved ({total} records).', 'type': 'success'}
+                'showToast': {'message': f'Attendance saved: {summary}.', 'type': 'success'}
             })
             return response
 
@@ -308,10 +308,10 @@ def class_attendance_edit(request, pk, session_pk):
         students = list(students_in_class(class_obj, session.date).filter(status='active'))
         url = reverse('academics:class_detail', args=[pk]) + '?tab=attendance'
 
-        def stay_on_page(total):
+        def stay_on_page(summary):
             response = render(request, 'academics/partials/modal_attendance_take.html', build_context())
             response['HX-Trigger'] = json.dumps({
-                'showToast': {'message': f'Attendance updated ({total} records).', 'type': 'success'}
+                'showToast': {'message': f'Attendance updated: {summary}.', 'type': 'success'}
             })
             return response
 
@@ -691,10 +691,10 @@ def take_lesson_attendance(request, timetable_entry_id):
         students = list(students)
         url = reverse('academics:lesson_attendance_list', args=[class_obj.pk])
 
-        def stay_on_page(total):
+        def stay_on_page(summary):
             response = render(request, 'academics/partials/modal_attendance_take.html', build_context())
             response['HX-Trigger'] = json.dumps({
-                'showToast': {'message': f'Lesson attendance saved ({total} records).', 'type': 'success'}
+                'showToast': {'message': f'Lesson attendance saved: {summary}.', 'type': 'success'}
             })
             return response
 
