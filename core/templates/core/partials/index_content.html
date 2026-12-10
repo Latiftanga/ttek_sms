@@ -263,7 +263,7 @@
                        hx-get="{% url 'students:student_detail' student.pk %}"
                        hx-target="#main-content" hx-push-url="true"
                        class="flex items-center gap-3 p-2 -mx-2 rounded-lg hover:bg-base-200/50 transition-colors">
-                        <div class="avatar placeholder shrink-0">
+                        <div class="avatar avatar-placeholder shrink-0">
                             <div class="w-10 h-10 rounded-full bg-base-300 text-base-content flex items-center justify-center">
                                 {% if student.photo %}
                                 <img src="{{ student.photo.url }}" alt="" class="rounded-full object-cover" loading="lazy" />
@@ -311,7 +311,7 @@
                             <tr class="hover">
                                 <td>
                                     <div class="flex items-center gap-2">
-                                        <div class="avatar placeholder">
+                                        <div class="avatar avatar-placeholder">
                                             <div class="w-8 h-8 rounded-full bg-base-300 text-base-content flex items-center justify-center">
                                                 {% if student.photo %}
                                                 <img src="{{ student.photo.url }}" alt="" class="rounded-full" loading="lazy" />

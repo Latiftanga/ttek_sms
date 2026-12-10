@@ -198,7 +198,7 @@
                hx-swap="innerHTML"
                hx-push-url="true"
                class="flex items-center gap-3 p-3 hover:bg-base-200/50 transition-colors cursor-pointer group">
-                <div class="avatar placeholder shrink-0">
+                <div class="avatar avatar-placeholder shrink-0">
                     <div class="w-11 h-11 rounded-full {% if student.gender == 'F' %}gender-female{% else %}gender-male{% endif %} flex items-center justify-center relative">
                         {% if student.photo %}
                         <img src="{{ student.photo.url }}" alt="{{ student.full_name }}" class="w-full h-full object-cover rounded-full" loading="lazy" />
@@ -251,7 +251,7 @@
                    hx-swap="innerHTML"
                    hx-push-url="true"
                    class="flex items-center gap-3 p-3 hover:bg-base-200/50 transition-colors cursor-pointer group">
-                    <div class="avatar placeholder shrink-0">
+                    <div class="avatar avatar-placeholder shrink-0">
                         <div class="w-11 h-11 rounded-full {% if student.gender == 'F' %}gender-female{% else %}gender-male{% endif %} flex items-center justify-center relative">
                             {% if student.photo %}
                             <img src="{{ student.photo.url }}" alt="{{ student.full_name }}" class="w-full h-full object-cover rounded-full" loading="lazy" />
@@ -325,7 +325,7 @@
                             hx-push-url="true">
                             <td>
                                 <div class="flex items-center gap-2">
-                                    <div class="avatar placeholder">
+                                    <div class="avatar avatar-placeholder">
                                         <div class="w-8 h-8 rounded-full {% if student.gender == 'F' %}gender-female{% else %}gender-male{% endif %} flex items-center justify-center">
                                             {% if student.photo %}
                                             <img src="{{ student.photo.url }}" alt="{{ student.full_name }}" class="w-full h-full object-cover rounded-full" loading="lazy" />

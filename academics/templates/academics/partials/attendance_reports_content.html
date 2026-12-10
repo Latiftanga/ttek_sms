@@ -433,7 +433,7 @@
                             hx-swap="innerHTML"
                             onclick="openStudentModal()"
                             class="w-full flex items-center gap-3 p-3 hover:bg-base-200/30 text-left transition-colors">
-                        <div class="avatar placeholder shrink-0">
+                        <div class="avatar avatar-placeholder shrink-0">
                             <div class="w-9 h-9 rounded-full bg-error/10 text-error flex items-center justify-center">
                                 <span class="text-xs font-bold">{{ item.student.first_name|slice:":1" }}{{ item.student.last_name|slice:":1" }}</span>
                             </div>
@@ -806,7 +806,7 @@
                         onclick="openStudentModal()">
                         <td>
                             <div class="flex items-center gap-2">
-                                <div class="avatar placeholder">
+                                <div class="avatar avatar-placeholder">
                                     <div class="w-8 h-8 rounded-full bg-error/10 text-error flex items-center justify-center">
                                         <span class="text-xs font-bold">{{ item.student.first_name|slice:":1" }}{{ item.student.last_name|slice:":1" }}</span>
                                     </div>
@@ -877,7 +877,7 @@
                     <tr class="hover">
                         <td>
                             <div class="flex items-center gap-2">
-                                <div class="avatar placeholder">
+                                <div class="avatar avatar-placeholder">
                                     <div class="w-8 h-8 rounded-full bg-warning/10 text-warning flex items-center justify-center">
                                         <span class="text-xs font-bold">{{ item.student.first_name|slice:":1" }}{{ item.student.last_name|slice:":1" }}</span>
                                     </div>

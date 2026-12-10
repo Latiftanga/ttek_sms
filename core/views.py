@@ -4128,46 +4128,18 @@ def enroll_student(request, class_id):
 
 @login_required
 def remove_student(request, class_id, student_id):
-    """Remove a student from a class (form teacher only)."""
-    from academics.models import Class, StudentSubjectEnrollment
-    from students.models import Student
-
-    user = request.user
-
-    # Must be a teacher
-    if not getattr(user, 'is_teacher', False) or not hasattr(user, 'teacher_profile'):
-        return HttpResponse('<div class="alert alert-error">Permission denied.</div>', status=403)
-
-    teacher = user.teacher_profile
-    class_obj = get_object_or_404(Class, pk=class_id)
-
-    # Must be the form teacher
-    if class_obj.class_teacher != teacher:
-        return HttpResponse('<div class="alert alert-error">You are not the form teacher for this class.</div>', status=403)
-
-    if request.method != 'POST':
-        return HttpResponse(status=405)
-
-    student = get_object_or_404(Student, pk=student_id)
-
-    # Check if student is in this class
-    if student.current_class != class_obj:
-        return HttpResponse('<div class="alert alert-error">Student is not in this class.</div>', status=400)
-
-    # Remove subject enrollments
-    StudentSubjectEnrollment.objects.filter(
-        student=student,
-        class_subject__class_assigned=class_obj
-    ).update(is_active=False)
-
-    # Remove from class
-    student.current_class = None
-    student.save(update_fields=['current_class', 'updated_at'])
-
-    # Return success response with refresh trigger
-    response = HttpResponse(status=204)
-    response['HX-Trigger'] = 'studentRemoved'
-    return response
+    """
+    No longer allowed: a class teacher used to be able to take a student out
+    of their class, which left the child in no class, off every register
+    and mark sheet, with no record of who did it. Leaving or moving class is
+    the office's (the student's page keeps the year's records straight).
+    Kept so an old page's button gets a clear answer.
+    """
+    return HttpResponse(
+        '<div class="alert alert-warning">Only the school office can take a student out of a class. '
+        'Tell them if a student has left or is in the wrong class.</div>',
+        status=403,
+    )
 
 
 @login_required

@@ -170,7 +170,7 @@
                         <th class="text-center">Gender</th>
                         <th class="text-center">Subjects</th>
                         {% if school.has_programmes %}<th class="min-w-[150px]">Electives</th>{% endif %}
-                        <th class="text-center">Actions</th>
+                        {% if school.has_programmes and elective_subjects %}<th><span class="sr-only">Choose electives</span></th>{% endif %}
                     </tr>
                 </thead>
                 <tbody>
@@ -178,7 +178,7 @@
                     <tr class="hover">
                         <td>
                             <div class="flex items-center gap-3">
-                                <div class="avatar placeholder">
+                                <div class="avatar avatar-placeholder">
                                     <div class="w-10 h-10 rounded-full bg-base-300 text-base-content">
                                         {% if item.student.photo %}
                                         <img src="{{ item.student.photo.url }}" alt="{{ item.student.full_name }}" loading="lazy" />
@@ -241,23 +241,15 @@
                             {% endif %}
                         </td>
                         {% endif %}
+                        {% if school.has_programmes and elective_subjects %}
                         <td class="text-center">
-                            <div class="flex items-center justify-center gap-1">
-                                {% if school.has_programmes and elective_subjects %}
-                                <button class="btn btn-ghost btn-xs"
-                                        onclick="openElectivesModal({{ item.student.pk }}, '{{ item.student.full_name }}')"
-                                        title="Manage Electives">
-                                    <i class="fa-solid fa-book-bookmark text-secondary"></i>
-                                </button>
-                                {% endif %}
-                                <button class="btn btn-ghost btn-xs text-error"
-                                        hx-post="{% url 'core:remove_student' class_obj.pk item.student.pk %}"
-                                        hx-confirm="Are you sure you want to remove {{ item.student.full_name }} from this class?"
-                                        title="Remove from class">
-                                    <i class="fa-solid fa-user-minus"></i>
-                                </button>
-                            </div>
+                            <button class="btn btn-ghost btn-xs"
+                                    onclick="openElectivesModal({{ item.student.pk }}, '{{ item.student.full_name }}')"
+                                    title="Choose electives">
+                                <i class="fa-solid fa-book-bookmark text-secondary"></i>
+                            </button>
                         </td>
+                        {% endif %}
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -265,6 +257,11 @@
         </div>
     </div>
 </div>
+{# Who is in a class is the office's to change (leaving, moving class): it keeps the records straight #}
+<p class="text-xs text-base-content/60 mt-2 px-1">
+    <i class="fa-solid fa-circle-info mr-1"></i>
+    Has a student left, or are they in the wrong class? Tell the school office.
+</p>
 
 {% endif %}
 </div><!-- end students-list-container -->

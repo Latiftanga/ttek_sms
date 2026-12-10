@@ -2843,7 +2843,13 @@ class PromotionIntegrityTests(PromotionTestCase):
         teacher = TenantClient(self.tenant)
         teacher.login(email='form@school.com', password='testpass123')
 
-        teacher.post(reverse('core:remove_student', args=[self.class_b1.pk, student.pk]), HTTP_HX_REQUEST='true')
+        # A class teacher can't take a student out of a class; that's the office's
+        refused = teacher.post(reverse('core:remove_student', args=[self.class_b1.pk, student.pk]), HTTP_HX_REQUEST='true')
+        self.assertEqual(refused.status_code, 403)
+        student.refresh_from_db()
+        self.assertEqual(student.current_class, self.class_b1)
+
+        self.client.post(reverse('academics:class_student_remove', args=[self.class_b1.pk, student.pk]), HTTP_HX_REQUEST='true')
         teacher.post(reverse('core:enroll_student', args=[b1_b.pk]), {'student_id': student.pk}, HTTP_HX_REQUEST='true')
 
         student.refresh_from_db()

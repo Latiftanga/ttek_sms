@@ -6,7 +6,7 @@
     <div class="flex items-center gap-3 p-3 hover:bg-base-200/50 transition-colors group">
 
         <!-- Avatar with gender indicator -->
-        <div class="avatar placeholder shrink-0">
+        <div class="avatar avatar-placeholder shrink-0">
             <div class="w-11 h-11 rounded-full {% if student.gender == 'M' %}gender-male{% else %}gender-female{% endif %} flex items-center justify-center relative">
                 {% if student.photo %}
                 <img src="{{ student.photo.url }}" alt="{{ student.full_name }}" class="w-full h-full object-cover rounded-full" loading="lazy" />
