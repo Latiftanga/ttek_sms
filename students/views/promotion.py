@@ -43,6 +43,14 @@ NEXT_STAGE = {
     'kg': 'basic',
 }
 
+# The early years in order, into Basic 1. Schools have only some of these
+# (one creche class, then KG), so a class here moves up to the next one the
+# school actually has. Basic and SHS keep strict steps: a missing B3 must not
+# send B2 to B4.
+EARLY_YEARS_LADDER = [
+    (stage, number) for stage in ('creche', 'nursery', 'kg') for number in range(1, MAX_LEVEL[stage] + 1)
+] + [('basic', 1)]
+
 # Basic 6 ends primary: a primary-only school (no Basic 7-9) graduates it.
 PRIMARY_END = 6
 
@@ -58,14 +66,18 @@ def _next_level(class_obj, levels=None):
     None when they leave the school (graduate). Pass ``levels`` from
     _active_levels() when checking many classes.
 
-    The top of a stage moves on to the next stage only if the school has
-    that stage (a kindergarten-only school graduates KG 2), and Basic 6
-    graduates in a school without Basic 7-9.
+    Creche, Nursery and KG move up to the next of those classes the school
+    has (Creche 1 -> KG 1 where there's no Creche 2 or Nursery), or Basic 1;
+    with none of them, they graduate (a kindergarten-only school's KG 2).
+    Basic 6 graduates in a school without Basic 7-9.
     """
     if levels is None:
         levels = _active_levels()
     level_type, number = class_obj.level_type, class_obj.level_number
 
+    if (level_type, number) in EARLY_YEARS_LADDER[:-1]:
+        later = EARLY_YEARS_LADDER[EARLY_YEARS_LADDER.index((level_type, number)) + 1:]
+        return next((level for level in later if level in levels), None)
     if level_type == 'basic' and number == PRIMARY_END:
         has_jhs = any(t == 'basic' and n > PRIMARY_END for t, n in levels)
         return ('basic', number + 1) if has_jhs else None

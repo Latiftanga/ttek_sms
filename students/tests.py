@@ -2703,6 +2703,24 @@ class PromotionStageTests(PromotionTestCase):
         self.assertEqual(next_of('kg', 2), ('basic', 1))
         self.assertEqual(next_of('basic', 1), ('basic', 2))
 
+    def test_early_years_skip_classes_the_school_does_not_have(self):
+        """One creche class, then KG: Creche 1 moves up to KG 1."""
+        from students.views.promotion import _next_level
+
+        def next_of(level_type, number, school):
+            return _next_level(Class(level_type=level_type, level_number=number), school)
+
+        creche_then_kg = {('creche', 1), ('kg', 1), ('kg', 2), ('basic', 1)}
+        self.assertEqual(next_of('creche', 1, creche_then_kg), ('kg', 1))
+        self.assertEqual(next_of('nursery', 2, {('nursery', 2), ('basic', 1)}), ('basic', 1))
+        # Basic keeps strict steps, even with a class missing
+        self.assertEqual(next_of('basic', 2, {('basic', 2), ('basic', 4)}), ('basic', 3))
+
+        creche1 = self._cls(Class.LevelType.CRECHE, 1)
+        kg1 = self._cls(Class.LevelType.KG, 1)
+        detail = self.client.get(reverse('students:promotion_detail', args=[creche1.pk]))
+        self.assertEqual(detail.context['natural_target_pk'], str(kg1.pk))
+
     def test_kg2_graduates_in_a_kindergarten_only_school(self):
         from students.views.promotion import _is_final_level
 
