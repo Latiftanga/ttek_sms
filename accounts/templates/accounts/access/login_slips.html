@@ -42,7 +42,7 @@
         <h1>
             {{ batch.slips|length }} login slip{{ batch.slips|length|pluralize }} · {{ kind.label }}
             {% if batch.created or batch.reset %}
-            <small style="font-weight:400;color:#6b7280">({{ batch.created }} new account{{ batch.created|pluralize }}, {{ batch.reset }} password{{ batch.reset|pluralize }} reset)</small>
+            <small style="font-weight:400;color:#6b7280">({% if batch.created %}{{ batch.created }} new login{{ batch.created|pluralize }}{% endif %}{% if batch.created and batch.reset %}, {% endif %}{% if batch.reset %}{{ batch.reset }} reprinted: old slip{{ batch.reset|pluralize }} no longer work{{ batch.reset|pluralize:"s," }}{% endif %})</small>
             {% endif %}
         </h1>
         {% if batch.slips %}<button type="button" onclick="window.print()"><i class="fa-solid fa-print"></i> Print / Save as PDF</button>{% endif %}

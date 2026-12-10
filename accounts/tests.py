@@ -1087,7 +1087,12 @@ class UsersAccessTests(SchoolTestCase):
         for kind in ('students', 'teachers', 'guardians'):
             response = self.client.get(reverse('accounts:users_access'), {'kind': kind})
             self.assertEqual(response.status_code, 200, kind)
-        self.assertContains(self.client.get(reverse('accounts:users_access'), {'kind': 'students'}), 'Kwame1 Boateng')
+        # Teachers first; students are taken a class at a time
+        self.assertEqual(self.client.get(reverse('accounts:users_access')).context['kind'].key, 'teachers')
+        self.assertNotContains(self.client.get(reverse('accounts:users_access'), {'kind': 'students'}), 'Kwame1 Boateng')
+        in_class = self.client.get(reverse('accounts:users_access'), {'kind': 'students', 'class': self.form1.pk})
+        self.assertContains(in_class, 'Kwame1 Boateng')
+        self.assertContains(in_class, 'Give login')
         self.assertEqual(self.client.get(reverse('accounts:users_access'), {'kind': 'nope'}).status_code, 404)
 
     def test_only_admins_can_use_it(self):
@@ -1451,8 +1456,8 @@ class SignInLockoutTests(SchoolTestCase):
         self._lock('ama@school.com')
 
         page = admin_client.get(reverse('accounts:users_access') + '?kind=teachers')
-        self.assertContains(page, 'locked out of signing in')
-        self.assertContains(page, '>Locked<')
+        self.assertContains(page, 'locked out after too many wrong passwords')
+        self.assertContains(page, 'Unlock now')
 
         response = admin_client.post(
             reverse('accounts:users_access_unlock', args=['teachers']), {'ids': [teacher.pk]},
@@ -1529,3 +1534,43 @@ class FirstSignInTests(SchoolTestCase):
         self.assertRedirects(self.client.get('/'), reverse('accounts:password_change'), fetch_redirect_response=False)
         response = self.client.get('/sw.js')
         self.assertNotEqual(response.get('Location'), reverse('accounts:password_change'))
+
+
+class GiveWholeClassLoginsTests(SchoolTestCase):
+    """Users & Access: "Give them all logins" for one class of students."""
+
+    def setUp(self):
+        from datetime import date
+        from django_tenants.test.client import TenantClient
+        from academics.models import Class
+        from students.models import Student
+
+        self.client = TenantClient(self.tenant)
+        User.objects.create_user(email='admin@school.com', password='adminpass123', is_school_admin=True)
+        self.client.login(email='admin@school.com', password='adminpass123')
+        self.b1 = Class.objects.create(level_type='basic', level_number=1, section='A', is_active=True)
+        self.b2 = Class.objects.create(level_type='basic', level_number=2, section='A', is_active=True)
+        def student(n, cls):
+            return Student.objects.create(first_name=f'Kid{n}', last_name='Mensah', gender='M', date_of_birth=date(2015, 1, 1),
+                                          admission_number=f'ADM-{n}', admission_date=date(2024, 1, 1), current_class=cls)
+        self.in_b1 = [student(1, self.b1), student(2, self.b1)]
+        self.in_b2 = student(3, self.b2)
+
+    def test_gives_logins_to_the_chosen_class_only(self):
+        from django.urls import reverse
+
+        page = self.client.get(reverse('accounts:users_access'), {'kind': 'students', 'class': self.b1.pk})
+        self.assertContains(page, '2 students in B1')
+        self.assertContains(page, 'Give them all logins')
+        slips = self.client.post(reverse('accounts:users_access_slips', args=['students']),
+                                 {'without_login': '1', 'class': self.b1.pk})
+        self.assertEqual(len(slips.context['batch'].slips), 2)
+        for s in self.in_b1:
+            s.refresh_from_db()
+            self.assertIsNotNone(s.user_id)
+        self.in_b2.refresh_from_db()
+        self.assertIsNone(self.in_b2.user_id)
+        # Now they have logins not used yet: a reprint button each, no "give them all"
+        page = self.client.get(reverse('accounts:users_access'), {'kind': 'students', 'class': self.b1.pk})
+        self.assertNotContains(page, 'Give them all logins')
+        self.assertContains(page, 'Reprint slip', count=2)

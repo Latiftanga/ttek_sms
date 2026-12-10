@@ -1,13 +1,25 @@
 {% load core_tags %}
 {% comment %}
-Users & Access page body. Re-rendered by tab/filter changes and after
-activate/deactivate, so everything the page needs lives inside #access-page.
+Users & Access, for school owners with little IT: each person has one plain
+status and the one button that fixes it (Give login, Reprint slip, Unlock
+now, Switch on). Students are taken a class at a time. Ticking several is
+tucked behind "Choose several". Re-rendered after every change, so
+everything the page needs lives inside #access-page; the filters ride along
+on every request (hx-vals) so the list comes back as it was.
 {% endcomment %}
-<div id="access-page" class="space-y-4"
+{% with noun=kind.label|lower %}
+<div id="access-page" class="space-y-4 max-w-4xl"
      hx-get="{% url 'accounts:users_access' %}?{{ query }}&page={{ page_obj.number }}"
      hx-trigger="accessChanged from:body"
      hx-target="this"
-     hx-swap="outerHTML">
+     hx-swap="outerHTML"
+     x-data="{
+         choosing: false, selected: 0,
+         count() { this.selected = this.$root.querySelectorAll('input[type=checkbox][name=ids]:checked').length },
+         toggleAll(on) { this.$root.querySelectorAll('input[type=checkbox][name=ids]').forEach(c => c.checked = on); this.count() },
+         refreshSoon() { setTimeout(() => htmx.trigger(document.body, 'accessChanged'), 1500) }
+     }"
+     @change="count()">
 
     <!-- Header -->
     <div class="flex items-center gap-2 sm:gap-3">
@@ -16,205 +28,275 @@ activate/deactivate, so everything the page needs lives inside #access-page.
         </div>
         <div class="flex-1 min-w-0">
             <h1 class="text-base sm:text-xl font-bold">Users &amp; Access</h1>
-            <p class="text-[10px] sm:text-xs text-base-content/60">Who can sign in, and how to get the rest in</p>
+            <p class="text-xs text-base-content/60">Who can sign in, and a button for anyone who can't</p>
         </div>
+        {% if kind.key == 'teachers' %}
+        <a href="{% url 'teachers:teacher_create' %}" hx-get="{% url 'teachers:teacher_create' %}" hx-target="#main-content" hx-push-url="true"
+           class="btn btn-primary btn-sm">
+            <i class="fa-solid fa-user-plus"></i><span class="hidden sm:inline">Add a teacher</span>
+        </a>
+        {% endif %}
     </div>
 
-    <!-- Kind tabs -->
-    <div role="tablist" class="tabs tabs-box tabs-sm w-fit">
+    <!-- Who: teachers, students, parents -->
+    <div role="tablist" class="tabs tabs-box w-full sm:w-auto">
         {% for k in kinds %}
-        <a role="tab" class="tab {% if k.key == kind.key %}tab-active{% endif %}"
+        <a role="tab" class="tab flex-1 sm:flex-none {% if k.key == kind.key %}tab-active{% endif %}"
            href="{% url 'accounts:users_access' %}?kind={{ k.key }}"
            hx-get="{% url 'accounts:users_access' %}?kind={{ k.key }}"
            hx-target="#access-page" hx-swap="outerHTML" hx-push-url="true">{{ k.label }}</a>
         {% endfor %}
     </div>
 
-    <!-- Status summary (click to filter) -->
-    <div class="flex flex-wrap gap-2">
-        <a href="{% url 'accounts:users_access' %}?kind={{ kind.key }}{% if search %}&search={{ search|urlencode }}{% endif %}{% if class_filter %}&class={{ class_filter }}{% endif %}"
-           hx-get="{% url 'accounts:users_access' %}?kind={{ kind.key }}{% if search %}&search={{ search|urlencode }}{% endif %}{% if class_filter %}&class={{ class_filter }}{% endif %}"
-           hx-target="#access-page" hx-swap="outerHTML" hx-push-url="true"
-           class="badge badge-lg gap-1 {% if not status_filter %}badge-primary{% else %}badge-ghost{% endif %}">
-            All <span class="font-bold">{{ total }}</span>
-        </a>
-        {% for value, label, count in status_summary %}
-        <a href="{% url 'accounts:users_access' %}?kind={{ kind.key }}&status={{ value }}{% if search %}&search={{ search|urlencode }}{% endif %}{% if class_filter %}&class={{ class_filter }}{% endif %}"
-           hx-get="{% url 'accounts:users_access' %}?kind={{ kind.key }}&status={{ value }}{% if search %}&search={{ search|urlencode }}{% endif %}{% if class_filter %}&class={{ class_filter }}{% endif %}"
-           hx-target="#access-page" hx-swap="outerHTML" hx-push-url="true"
-           class="badge badge-lg gap-1 {% if status_filter == value %}badge-primary{% else %}badge-ghost{% endif %}">
-            {{ label }} <span class="font-bold">{{ count }}</span>
-        </a>
-        {% endfor %}
+    {% if kind.key == 'students' %}
+    <!-- Students: one class at a time -->
+    <form class="card bg-base-100 shadow-sm border border-base-200"
+          hx-get="{% url 'accounts:users_access' %}" hx-target="#access-page" hx-swap="outerHTML" hx-push-url="true"
+          hx-trigger="change">
+        <input type="hidden" name="kind" value="students">
+        <label class="card-body p-4 gap-2">
+            <span class="text-sm font-medium">Class</span>
+            <select name="class" class="select select-bordered w-full sm:w-72">
+                <option value="">Choose a class…</option>
+                {% for cls in classes %}
+                <option value="{{ cls.pk }}" {% if chosen_class.pk == cls.pk %}selected{% endif %}>{{ cls.name }}</option>
+                {% endfor %}
+            </select>
+            {% if not chosen_class %}
+            <span class="text-xs text-base-content/60">Choose a class to see its students and give them all logins together. Students sign in with their admission number.</span>
+            {% endif %}
+        </label>
+    </form>
+    {% endif %}
+
+    {% if can_give_all %}
+    <!-- The main job: everyone without a login gets a slip -->
+    <form method="post" target="_blank" action="{% url 'accounts:users_access_slips' kind.key %}"
+          class="card bg-primary/10 border border-primary/30"
+          @submit="if (!confirm('Give {{ without_login }} {% if without_login == 1 %}{{ noun|slice:':-1' }}{% else %}{{ noun }}{% endif %} a login?\n\nA page of login slips opens: print it and hand each person their slip.')) { $event.preventDefault() } else { refreshSoon() }">
+        {% csrf_token %}
+        <input type="hidden" name="without_login" value="1">
+        <input type="hidden" name="search" value="{{ search }}">
+        <input type="hidden" name="class" value="{{ class_filter }}">
+        <div class="card-body p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+            <div class="flex-1">
+                <p class="font-semibold">
+                    {{ without_login }} {% if kind.key == 'students' %}student{{ without_login|pluralize }} in {{ chosen_class.name }}{% elif kind.key == 'teachers' %}teacher{{ without_login|pluralize }}{% else %}parent{{ without_login|pluralize }}{% endif %}
+                    {{ without_login|pluralize:"has,have" }} no login yet
+                </p>
+                <p class="text-xs text-base-content/70">You get a page of slips to print, each with how to sign in and a first password.{% if without_login > max_batch %} The first {{ max_batch }} are done at a time.{% endif %}</p>
+            </div>
+            <button type="submit" class="btn btn-primary">
+                <i class="fa-solid fa-print"></i> Give them all logins
+            </button>
+        </div>
+    </form>
+    {% endif %}
+
+    {% if locked_count %}
+    <div class="alert alert-warning text-sm">
+        <i class="fa-solid fa-lock"></i>
+        <span>
+            {{ locked_count }} {{ locked_count|pluralize:"person is,people are" }} locked out after too many wrong passwords.
+            Press <strong>Unlock now</strong> next to their name, or it lifts by itself after {{ cooloff_minutes }} minutes.
+        </span>
+        {% if status_filter != 'locked' %}
+        <a href="{% url 'accounts:users_access' %}?kind={{ kind.key }}&status=locked" hx-get="{% url 'accounts:users_access' %}?kind={{ kind.key }}&status=locked"
+           hx-target="#access-page" hx-swap="outerHTML" hx-push-url="true" class="btn btn-sm">Show them</a>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    {% if kind.key != 'students' or chosen_class or status_filter or search %}
+    <!-- Filter by status, and search -->
+    <div class="space-y-2">
+        <div class="flex flex-wrap gap-2">
+            <a href="{% url 'accounts:users_access' %}?kind={{ kind.key }}{% if class_filter %}&class={{ class_filter }}{% endif %}"
+               hx-get="{% url 'accounts:users_access' %}?kind={{ kind.key }}{% if class_filter %}&class={{ class_filter }}{% endif %}"
+               hx-target="#access-page" hx-swap="outerHTML" hx-push-url="true"
+               class="btn btn-sm shrink-0 {% if not status_filter %}btn-primary{% else %}btn-ghost bg-base-100{% endif %}">
+                All <span class="opacity-70">{{ total }}</span>
+            </a>
+            {% for value, label, count in chips %}
+            <a href="{% url 'accounts:users_access' %}?kind={{ kind.key }}&status={{ value }}{% if class_filter %}&class={{ class_filter }}{% endif %}"
+               hx-get="{% url 'accounts:users_access' %}?kind={{ kind.key }}&status={{ value }}{% if class_filter %}&class={{ class_filter }}{% endif %}"
+               hx-target="#access-page" hx-swap="outerHTML" hx-push-url="true"
+               class="btn btn-sm shrink-0 {% if status_filter == value %}btn-primary{% else %}btn-ghost bg-base-100{% endif %}">
+                {{ label }} <span class="opacity-70">{{ count }}</span>
+            </a>
+            {% endfor %}
+        </div>
+        {% if total > 10 or search %}
+        <form hx-get="{% url 'accounts:users_access' %}" hx-target="#access-page" hx-swap="outerHTML" hx-push-url="true"
+              hx-trigger="submit, keyup changed delay:400ms from:find input[name=search]">
+            <input type="hidden" name="kind" value="{{ kind.key }}">
+            <input type="hidden" name="status" value="{{ status_filter }}">
+            <input type="hidden" name="class" value="{{ class_filter }}">
+            <label class="input input-bordered input-sm w-full sm:w-72 flex items-center gap-2">
+                <i class="fa-solid fa-magnifying-glass text-base-content/40"></i>
+                <input type="search" name="search" value="{{ search }}" class="grow" placeholder="Search by name" aria-label="Search {{ noun }} by name">
+            </label>
+        </form>
+        {% endif %}
     </div>
 
-    <!-- Filters -->
-    <form class="flex flex-col sm:flex-row gap-2"
-          hx-get="{% url 'accounts:users_access' %}"
-          hx-target="#access-page" hx-swap="outerHTML" hx-push-url="true"
-          hx-trigger="submit, change from:find select, keyup changed delay:400ms from:find input[name=search]">
-        <input type="hidden" name="kind" value="{{ kind.key }}">
-        <input type="hidden" name="status" value="{{ status_filter }}">
-        <input type="text" name="search" value="{{ search }}" class="input input-sm input-bordered flex-1"
-               placeholder="Search {{ kind.label|lower }} by name{% if kind.key == 'students' %} or admission number{% else %}, email or phone{% endif %}">
-        {% if kind.key == 'students' %}
-        <select name="class" class="select select-sm select-bordered">
-            <option value="">All classes</option>
-            {% for cls in classes %}
-            <option value="{{ cls.pk }}" {% if class_filter == cls.pk|stringformat:"s" %}selected{% endif %}>{{ cls.name }}</option>
-            {% endfor %}
-        </select>
-        {% endif %}
-        <select name="per_page" class="select select-sm select-bordered">
-            {% for n in per_page_choices %}
-            <option value="{{ n }}" {% if n == per_page %}selected{% endif %}>{{ n }} per page</option>
-            {% endfor %}
-        </select>
-    </form>
-
-    <!-- Selection form: slips open in a new tab; (de)activate swap this page -->
-    <form id="access-form" method="post" target="_blank"
-          action="{% url 'accounts:users_access_slips' kind.key %}"
-          x-data="{
-              selected: 0,
-              count() { this.selected = this.$el.querySelectorAll('input[name=ids]:checked').length },
-              toggleAll(on) { this.$el.querySelectorAll('input[name=ids]').forEach(c => c.checked = on); this.count() }
-          }"
-          @change="count()"
-          @submit="if (!confirm('Print login slips for ' + selected + ' selected?\n\nPeople who have already chosen their own password are skipped. Anyone still on a temporary password gets a new one, and their old slip stops working.')) { $event.preventDefault() } else { setTimeout(() => htmx.trigger(document.body, 'accessChanged'), 1500) }">
-        {% csrf_token %}
-        <input type="hidden" name="search" value="{{ search }}">
-        <input type="hidden" name="status" value="{{ status_filter }}">
-        <input type="hidden" name="class" value="{{ class_filter }}">
-        <input type="hidden" name="per_page" value="{{ per_page }}">
-        <input type="hidden" name="page" value="{{ page_obj.number }}">
-
-        {% if locked_on_page %}
-        <div class="alert alert-warning shadow-sm mb-2 text-sm">
-            <i class="fa-solid fa-lock"></i>
-            <span>
-                {{ locked_on_page }} {{ locked_on_page|pluralize:"person is,people are" }} locked out of signing in after too many wrong passwords
-                (marked <span class="badge badge-error badge-xs">Locked</span> below). It lifts by itself after {{ cooloff_minutes }} minutes,
-                or select them and choose Unlock sign-in.
+    <!-- The list -->
+    <div class="card bg-base-100 shadow-sm border border-base-200"
+         hx-vals='{"search": "{{ search|escapejs }}", "status": "{{ status_filter }}", "class": "{{ class_filter }}", "page": "{{ page_obj.number }}"}'>
+        <div class="flex items-center gap-2 px-4 py-3 border-b border-base-200">
+            <span class="text-sm font-medium flex-1">
+                {{ page_obj.paginator.count }} {% if page_obj.paginator.count == 1 %}{{ noun|slice:':-1' }}{% else %}{{ noun }}{% endif %}{% if status_filter %} · {{ status_labels|get_item:status_filter }}{% endif %}
             </span>
+            {% if page_obj.object_list %}
+            <button type="button" class="btn btn-ghost btn-xs" x-show="!choosing" @click="choosing = true">
+                <i class="fa-regular fa-square-check"></i> Choose several
+            </button>
+            {% endif %}
         </div>
-        {% endif %}
 
-        <!-- Bulk action bar -->
-        <div class="card bg-base-100 shadow-sm border border-base-200 mb-2">
-            <div class="card-body p-3 flex flex-col sm:flex-row sm:items-center gap-2">
-                <span class="text-sm flex-1">
-                    <span x-text="selected"></span> selected
-                    <span class="text-base-content/50 text-xs">(up to {{ max_batch }} at a time)</span>
-                </span>
+        <!-- Choosing several: print slips, unlock, switch off or on together -->
+        {# show/hide on a wrapper without an id: htmx carries an id'd element's old style over on refresh #}
+        <div x-show="choosing" x-cloak>
+        <form id="access-form" method="post" target="_blank" action="{% url 'accounts:users_access_slips' kind.key %}"
+              class="px-4 py-3 border-b border-base-200 bg-base-200/50 space-y-2"
+              @submit="if (!confirm('Print login slips for ' + selected + ' chosen?\n\nAnyone who has chosen their own password is skipped. Anyone whose login is not used yet gets a new slip, and their old one stops working.')) { $event.preventDefault() } else { refreshSoon() }">
+            {% csrf_token %}
+            <input type="hidden" name="search" value="{{ search }}">
+            <input type="hidden" name="class" value="{{ class_filter }}">
+            <div class="flex items-center gap-3 text-sm">
+                <label class="flex items-center gap-2">
+                    <input type="checkbox" class="checkbox checkbox-sm" @change="toggleAll($event.target.checked)" aria-label="Choose everyone on this page">
+                    Everyone on this page
+                </label>
+                <span class="flex-1 text-right text-base-content/60"><span x-text="selected"></span> chosen</span>
+                <button type="button" class="btn btn-ghost btn-xs" @click="toggleAll(false); choosing = false">Done</button>
+            </div>
+            <div class="flex flex-wrap gap-2">
                 <button type="submit" class="btn btn-primary btn-sm" :disabled="selected === 0">
                     <i class="fa-solid fa-print"></i> Print login slips
                 </button>
-                <button type="button" class="btn btn-ghost btn-sm" :disabled="selected === 0"
+                <button type="button" class="btn btn-sm" :disabled="selected === 0"
+                        hx-post="{% url 'accounts:users_access_unlock' kind.key %}"
+                        hx-target="#access-page" hx-swap="outerHTML">
+                    <i class="fa-solid fa-lock-open"></i> Unlock
+                </button>
+                <button type="button" class="btn btn-sm" :disabled="selected === 0"
                         hx-post="{% url 'accounts:users_access_set_active' kind.key %}"
                         hx-vals='{"action": "deactivate"}'
                         hx-target="#access-page" hx-swap="outerHTML"
-                        hx-confirm="Deactivate the selected accounts? They won't be able to sign in until reactivated.">
-                    <i class="fa-solid fa-user-slash"></i> Deactivate
+                        hx-confirm="Switch off the chosen logins? They won't be able to sign in until you switch them on again.">
+                    <i class="fa-solid fa-user-slash"></i> Switch off
                 </button>
-                <button type="button" class="btn btn-ghost btn-sm" :disabled="selected === 0"
+                <button type="button" class="btn btn-sm" :disabled="selected === 0"
                         hx-post="{% url 'accounts:users_access_set_active' kind.key %}"
                         hx-vals='{"action": "activate"}'
                         hx-target="#access-page" hx-swap="outerHTML">
-                    <i class="fa-solid fa-user-check"></i> Activate
-                </button>
-                <button type="button" class="btn btn-ghost btn-sm" :disabled="selected === 0"
-                        hx-post="{% url 'accounts:users_access_unlock' kind.key %}"
-                        hx-target="#access-page" hx-swap="outerHTML">
-                    <i class="fa-solid fa-lock-open"></i> Unlock sign-in
+                    <i class="fa-solid fa-user-check"></i> Switch on
                 </button>
             </div>
-            <p class="px-3 pb-3 -mt-1 text-xs text-base-content/60">
-                Login slips create accounts for anyone without one and give a new temporary password to anyone still on one
-                {% if kind.key == 'students' %}(students sign in with their admission number){% else %}(they sign in with their email or phone){% endif %}.
-                People who have already chosen their own password are skipped, so their password is never changed.
-            </p>
+            <p class="text-xs text-base-content/60">Up to {{ max_batch }} at a time.</p>
+        </form>
         </div>
 
         {% if page_obj.object_list %}
-        <div class="card bg-base-100 shadow-sm border border-base-200 overflow-x-auto">
-            <table class="table table-sm">
-                <thead>
-                    <tr>
-                        <th class="w-8">
-                            <input type="checkbox" class="checkbox checkbox-sm" aria-label="Select all on this page"
-                                   @change="toggleAll($event.target.checked)">
-                        </th>
-                        <th>Name</th>
-                        <th class="hidden sm:table-cell">{% if kind.key == 'students' %}Class{% elif kind.key == 'teachers' %}Staff ID{% else %}Phone{% endif %}</th>
-                        <th>Signs in with</th>
-                        <th>Status</th>
-                        <th class="hidden md:table-cell">Last sign-in</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for person in page_obj %}
-                    <tr class="hover">
-                        <td><input type="checkbox" name="ids" value="{{ person.pk }}" class="checkbox checkbox-sm" aria-label="Select {{ person.full_name }}"></td>
-                        <td>
-                            {% if kind.key == 'students' %}
-                            <a class="link link-hover font-medium" href="{% url 'students:student_detail' person.pk %}">{{ person.full_name }}</a>
-                            {% elif kind.key == 'teachers' %}
-                            <a class="link link-hover font-medium" href="{% url 'teachers:teacher_detail' person.pk %}">{{ person.full_name }}</a>
-                            {% else %}
-                            <a class="link link-hover font-medium" href="{% url 'students:guardian_detail' person.pk %}">{{ person.full_name }}</a>
-                            {% endif %}
-                        </td>
-                        <td class="hidden sm:table-cell text-base-content/70">
-                            {% if kind.key == 'students' %}{{ person.current_class.name|default:"—" }}{% elif kind.key == 'teachers' %}{{ person.staff_id }}{% else %}{{ person.phone_number }}{% endif %}
-                        </td>
-                        <td class="text-base-content/70">
-                            {% if kind.key == 'students' %}{{ person.admission_number }}{% elif person.user %}{{ person.user.login_id }}{% else %}—{% endif %}
-                        </td>
-                        <td>
-                            {% with status=person.access_status %}
-                            <span class="badge badge-sm whitespace-nowrap
-                                {% if status == 'active' %}badge-success{% elif status == 'never' %}badge-warning{% elif status == 'invited' %}badge-info{% elif status == 'deactivated' %}badge-error{% else %}badge-ghost{% endif %}">
-                                {{ status_labels|get_item:status }}
-                            </span>
-                            {% endwith %}
-                            {% if person.user_id and person.user_id in locked_user_ids %}
-                            <span class="badge badge-error badge-sm whitespace-nowrap">Locked</span>
-                            {% endif %}
-                        </td>
-                        <td class="hidden md:table-cell text-xs text-base-content/60">
-                            {% if person.user.last_login %}{{ person.user.last_login|timesince }} ago{% else %}—{% endif %}
-                        </td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
+        <ul class="divide-y divide-base-200">
+            {% for person in page_obj %}
+            {% with status=person.access_status %}
+            {% if person.user_id and person.user_id in locked_user_ids %}{% firstof 'locked' as shown %}{% else %}{% firstof status as shown %}{% endif %}
+            <li class="flex items-start gap-3 px-4 py-3">
+                <input type="checkbox" name="ids" value="{{ person.pk }}" form="access-form" x-show="choosing" x-cloak
+                       class="checkbox checkbox-sm mt-2" aria-label="Choose {{ person.full_name }}">
+                <div class="avatar avatar-placeholder shrink-0">
+                    <div class="w-9 h-9 rounded-full {% if person.gender == 'F' %}gender-female{% else %}gender-male{% endif %}">
+                        <span class="text-xs font-semibold">{% if kind.key == 'guardians' %}{{ person.full_name|slice:":1" }}{% else %}{{ person.first_name|slice:":1" }}{{ person.last_name|slice:":1" }}{% endif %}</span>
+                    </div>
+                </div>
+                <div class="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center gap-2">
+                    <div class="flex-1 min-w-0">
+                        {% if kind.key == 'students' %}
+                        <a class="link link-hover font-medium" href="{% url 'students:student_detail' person.pk %}">{{ person.full_name }}</a>
+                        {% elif kind.key == 'teachers' %}
+                        <a class="link link-hover font-medium" href="{% url 'teachers:teacher_detail' person.pk %}">{{ person.get_title_display }} {{ person.full_name }}</a>
+                        {% else %}
+                        <a class="link link-hover font-medium" href="{% url 'students:guardian_detail' person.pk %}">{{ person.full_name }}</a>
+                        {% endif %}
+                        <p class="text-xs text-base-content/60">
+                            {% if kind.key == 'students' %}Signs in with {{ person.admission_number }}
+                            {% elif person.user %}Signs in with {{ person.user.login_id }}
+                            {% elif kind.key == 'teachers' %}{{ person.phone_number|default:"No phone number" }}
+                            {% else %}{{ person.phone_number|default:"No phone number" }}{% endif %}
+                            {% if shown == 'active' and person.user.last_login %}<span class="hidden sm:inline"> · last in {{ person.user.last_login|timesince }} ago</span>{% endif %}
+                        </p>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span class="badge badge-sm whitespace-nowrap
+                            {% if shown == 'active' %}badge-success{% elif shown == 'never' %}badge-warning{% elif shown == 'locked' %}badge-error{% elif shown == 'invited' %}badge-info{% else %}badge-ghost{% endif %}">
+                            {% if shown == 'active' %}<i class="fa-solid fa-check"></i>{% endif %}
+                            {{ status_labels|get_item:shown }}
+                        </span>
+                        {% if shown == 'none' or shown == 'invited' %}
+                        <form method="post" target="_blank" action="{% url 'accounts:users_access_slips' kind.key %}" @submit="refreshSoon()">
+                            {% csrf_token %}<input type="hidden" name="ids" value="{{ person.pk }}">
+                            <button type="submit" class="btn btn-primary btn-sm"><i class="fa-solid fa-key"></i> Give login</button>
+                        </form>
+                        {% elif shown == 'never' %}
+                        <form method="post" target="_blank" action="{% url 'accounts:users_access_slips' kind.key %}"
+                              @submit="if (!confirm('Print a new slip for {{ person.full_name|escapejs }}? Their old slip will stop working.')) { $event.preventDefault() } else { refreshSoon() }">
+                            {% csrf_token %}<input type="hidden" name="ids" value="{{ person.pk }}">
+                            <button type="submit" class="btn btn-outline btn-sm"><i class="fa-solid fa-print"></i> Reprint slip</button>
+                        </form>
+                        {% elif shown == 'locked' %}
+                        <button type="button" class="btn btn-warning btn-sm"
+                                hx-post="{% url 'accounts:users_access_unlock' kind.key %}" hx-vals='{"ids": "{{ person.pk }}"}'
+                                hx-target="#access-page" hx-swap="outerHTML">
+                            <i class="fa-solid fa-lock-open"></i> Unlock now
+                        </button>
+                        {% elif shown == 'deactivated' %}
+                        <button type="button" class="btn btn-outline btn-sm"
+                                hx-post="{% url 'accounts:users_access_set_active' kind.key %}" hx-vals='{"ids": "{{ person.pk }}", "action": "activate"}'
+                                hx-target="#access-page" hx-swap="outerHTML"
+                                hx-confirm="Switch {{ person.full_name }}'s login back on?">
+                            <i class="fa-solid fa-user-check"></i> Switch on
+                        </button>
+                        {% endif %}
+                    </div>
+                </div>
+            </li>
+            {% endwith %}
+            {% endfor %}
+        </ul>
 
         {% if page_obj.has_other_pages %}
-        <div class="flex items-center justify-between mt-2 text-sm">
-            <span class="text-base-content/60">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }} · {{ page_obj.paginator.count }} total</span>
+        <div class="flex items-center justify-between px-4 py-3 border-t border-base-200 text-sm">
+            <span class="text-base-content/60">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
             <div class="join">
                 {% if page_obj.has_previous %}
                 <a class="join-item btn btn-sm" href="?{{ query }}&page={{ page_obj.previous_page_number }}"
                    hx-get="{% url 'accounts:users_access' %}?{{ query }}&page={{ page_obj.previous_page_number }}"
-                   hx-target="#access-page" hx-swap="outerHTML" hx-push-url="true">«</a>
+                   hx-target="#access-page" hx-swap="outerHTML" hx-push-url="true">Back</a>
                 {% endif %}
                 {% if page_obj.has_next %}
                 <a class="join-item btn btn-sm" href="?{{ query }}&page={{ page_obj.next_page_number }}"
                    hx-get="{% url 'accounts:users_access' %}?{{ query }}&page={{ page_obj.next_page_number }}"
-                   hx-target="#access-page" hx-swap="outerHTML" hx-push-url="true">»</a>
+                   hx-target="#access-page" hx-swap="outerHTML" hx-push-url="true">Next</a>
                 {% endif %}
             </div>
         </div>
         {% endif %}
         {% else %}
-        <div class="card bg-base-100 border border-base-200">
-            <div class="card-body items-center text-center text-base-content/60 py-10">
-                <i class="fa-solid fa-users-slash text-2xl"></i>
-                <p class="text-sm">No {{ kind.label|lower }} match these filters.</p>
-            </div>
+        <div class="px-4 py-10 text-center text-sm text-base-content/60">
+            <i class="fa-solid fa-users-slash text-2xl mb-2"></i>
+            <p>{% if search or status_filter %}Nobody matches. Try "All".{% elif kind.key == 'students' %}No students in {{ chosen_class.name }}.{% else %}No {{ noun }} yet.{% endif %}</p>
         </div>
         {% endif %}
-    </form>
+    </div>
+
+    {% if left_count %}
+    <p class="text-xs text-base-content/60 px-1">
+        {{ left_count }} teacher{{ left_count|pluralize }} who {{ left_count|pluralize:"has,have" }} left {{ left_count|pluralize:"isn't,aren't" }} shown: their login is switched off.
+        <a href="{% url 'teachers:index' %}?status=inactive" hx-get="{% url 'teachers:index' %}?status=inactive" hx-target="#main-content" hx-push-url="true" class="link">See them</a>
+    </p>
+    {% endif %}
+    {% endif %}
 </div>
+{% endwith %}

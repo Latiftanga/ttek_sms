@@ -36,14 +36,21 @@ class Status:
     ACTIVE = 'active'
     DEACTIVATED = 'deactivated'
 
+    # Not stored: someone with too many wrong passwords (django-axes), shown
+    # in place of their status because it's what needs fixing first.
+    LOCKED = 'locked'
+
+    # Plain words for school owners: what the person's login is like now
     CHOICES = (
-        (NO_ACCOUNT, 'No account'),
-        (INVITED, 'Invited'),
-        (NEVER_SIGNED_IN, 'Not signed in yet'),
-        (ACTIVE, 'Active'),
-        (DEACTIVATED, 'Deactivated'),
+        (NO_ACCOUNT, 'No login yet'),
+        (INVITED, 'Invite sent'),
+        (NEVER_SIGNED_IN, 'Not used yet'),
+        (ACTIVE, 'Signing in'),
+        (DEACTIVATED, 'Switched off'),
     )
-    LABELS = MappingProxyType(dict(CHOICES))
+    LABELS = MappingProxyType({**dict(CHOICES), LOCKED: 'Locked out'})
+    # People who can't sign in yet because they have no login of their own
+    WITHOUT_LOGIN = (NO_ACCOUNT, INVITED)
 
 
 @dataclass(frozen=True)
@@ -88,13 +95,7 @@ class PersonKind:
         return qs
 
 
-KINDS = {
-    'students': PersonKind(
-        key='students', label='Students', model_path='students.Student',
-        search_fields=('first_name', 'last_name', 'middle_name', 'admission_number'),
-        order_by=('current_class__name', 'last_name', 'first_name'),
-        user_flag='is_student',
-    ),
+KINDS = {  # in tab order: teachers first, they change most often
     'teachers': PersonKind(
         key='teachers', label='Teachers', model_path='teachers.Teacher',
         search_fields=('first_name', 'last_name', 'staff_id', 'email', 'phone_number'),
@@ -102,8 +103,14 @@ KINDS = {
         user_flag='is_teacher',
         invitation_path='teachers.TeacherInvitation',
     ),
+    'students': PersonKind(
+        key='students', label='Students', model_path='students.Student',
+        search_fields=('first_name', 'last_name', 'middle_name', 'admission_number'),
+        order_by=('current_class__name', 'last_name', 'first_name'),
+        user_flag='is_student',
+    ),
     'guardians': PersonKind(
-        key='guardians', label='Guardians', model_path='students.Guardian',
+        key='guardians', label='Parents', model_path='students.Guardian',
         search_fields=('full_name', 'email', 'phone_number'),
         order_by=('full_name',),
         user_flag='is_parent',
@@ -141,6 +148,9 @@ def people(kind, *, search='', status='', class_id=''):
         qs = qs.filter(status=kind.model.Status.ACTIVE)
         if class_id:
             qs = qs.filter(current_class_id=class_id)
+    elif kind.key == 'teachers':
+        # Teachers who have left are on the Teachers page, not here
+        qs = qs.exclude(status=kind.model.Status.INACTIVE)
     if search:
         query = Q()
         for name in kind.search_fields:

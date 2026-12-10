@@ -50,13 +50,34 @@ def _list_context(request, kind, params):
     if per_page not in PER_PAGE_CHOICES:
         per_page = 50
 
-    page = Paginator(people(kind, **filters), per_page).get_page(params.get('page'))
+    locked = locked_user_ids()
+    status = filters.pop('status')
+    everyone = people(kind, **filters)
+    if status == Status.LOCKED:
+        shown = everyone.filter(user_id__in=locked)
+    elif status == Status.NO_ACCOUNT:
+        shown = everyone.filter(access_status__in=Status.WITHOUT_LOGIN)
+    else:
+        shown = people(kind, status=status, **filters)
+    page = Paginator(shown, per_page).get_page(params.get('page'))
+    filters['status'] = status
     # Current view minus the page number, for pagination and tab links.
     query = urlencode({k: v for k, v in {
         'kind': kind.key, 'search': filters['search'], 'status': filters['status'],
         'class': filters['class_id'], 'per_page': per_page,
     }.items() if v})
     counts = status_counts(kind, search=filters['search'], class_id=filters['class_id'])
+    locked_count = everyone.filter(user_id__in=locked).count() if locked else 0
+    without_login = sum(counts[s] for s in Status.WITHOUT_LOGIN)
+    # Filter chips in plain words; the rarer ones only when someone is in them
+    chips = [
+        (Status.NO_ACCOUNT, 'No login yet', without_login),
+        (Status.NEVER_SIGNED_IN, Status.LABELS[Status.NEVER_SIGNED_IN], counts[Status.NEVER_SIGNED_IN]),
+        (Status.LOCKED, Status.LABELS[Status.LOCKED], locked_count),
+        (Status.ACTIVE, Status.LABELS[Status.ACTIVE], counts[Status.ACTIVE]),
+        (Status.DEACTIVATED, Status.LABELS[Status.DEACTIVATED], counts[Status.DEACTIVATED]),
+    ]
+    chips = [c for c in chips if c[2] or c[0] in (Status.NO_ACCOUNT, Status.NEVER_SIGNED_IN, Status.ACTIVE)]
     context = {
         'kind': kind,
         'kinds': KINDS.values(),
@@ -64,9 +85,9 @@ def _list_context(request, kind, params):
         'query': query,
         'per_page': per_page,
         'per_page_choices': PER_PAGE_CHOICES,
-        'status_summary': [
-            (value, label, counts[value]) for value, label in Status.CHOICES
-        ],
+        'chips': chips,
+        'without_login': without_login,
+        'locked_count': locked_count,
         'total': sum(counts.values()),
         'status_labels': Status.LABELS,
         'max_batch': MAX_BATCH,
@@ -80,10 +101,15 @@ def _list_context(request, kind, params):
     }
     if kind.key == 'students':
         from academics.models import Class
-        context['classes'] = Class.objects.filter(is_active=True).order_by('name')
-    locked = locked_user_ids()
+        classes = list(Class.objects.filter(is_active=True).order_by('level_type', 'level_number', 'name'))
+        context['classes'] = classes
+        context['chosen_class'] = next((c for c in classes if str(c.pk) == filters['class_id']), None)
+    elif kind.key == 'teachers':
+        from teachers.models import Teacher
+        context['left_count'] = Teacher.objects.filter(status=Teacher.Status.INACTIVE).count()
+    # "Give them all logins" covers one class of students at a time, or all teachers/parents
+    context['can_give_all'] = without_login and (kind.key != 'students' or context['chosen_class'])
     context['locked_user_ids'] = locked
-    context['locked_on_page'] = sum(1 for person in page if person.user_id in locked)
     context['cooloff_minutes'] = int(settings.AXES_COOLOFF_TIME * 60)
     return context
 
@@ -91,7 +117,7 @@ def _list_context(request, kind, params):
 @admin_required
 def users_access(request):
     """List students, teachers or guardians with their account status."""
-    kind = _kind(request.GET.get('kind', 'students'))
+    kind = _kind(request.GET.get('kind', 'teachers'))
     return htmx_render(
         request,
         'accounts/access/index.html',
@@ -120,7 +146,16 @@ def users_access_slips(request, kind):
     login slips. Opens in its own tab; the passwords are shown only here.
     """
     kind = _kind(kind)
-    pks = _selected_ids(request, kind)
+    if request.POST.get('without_login'):
+        # "Give them all logins": everyone shown (one class, for students) who has none
+        filters = _filters(request.POST)
+        filters['status'] = ''
+        pks = list(
+            people(kind, **filters).filter(access_status__in=Status.WITHOUT_LOGIN)
+            .values_list('pk', flat=True)[:MAX_BATCH]
+        )
+    else:
+        pks = _selected_ids(request, kind)
     batch = prepare_login_slips(request, kind, pks)
     login_url = request.build_absolute_uri(reverse('accounts:login'))
     response = render(request, 'accounts/access/login_slips.html', {
@@ -164,9 +199,12 @@ def users_access_unlock(request, kind):
     ]
     unlocked = unlock(users)
 
+    params = request.POST.copy()
+    if params.get('status') == Status.LOCKED:
+        params['status'] = ''  # nobody left to show under "Locked out"
     response = render(
         request, 'accounts/access/partials/index_content.html',
-        _list_context(request, kind, request.POST),
+        _list_context(request, kind, params),
     )
     message = (
         f"{unlocked} {'person' if unlocked == 1 else 'people'} can sign in again."
