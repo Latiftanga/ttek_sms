@@ -59,7 +59,10 @@ def index(request):
 
     # Filter by class
     class_filter = request.GET.get('class', '')
-    if class_filter:
+    if class_filter == 'none':
+        # Taken out of a class (e.g. put in the wrong one) and not placed yet
+        students = students.filter(current_class__isnull=True)
+    elif class_filter:
         students = students.filter(current_class_id=class_filter)
 
     # Filter by status

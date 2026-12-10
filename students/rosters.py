@@ -26,6 +26,18 @@ def _covering(start, end):
     )
 
 
+def _placed(records):
+    """
+    ``records`` without those of students taken out of a class and not put
+    in another yet: their record stays open (promotion flags them as needing
+    a class), but they shouldn't be on that class's registers, mark sheets
+    or report cards. Like a change of class, which moves the whole year's
+    record, being taken out counts as never having been in it. Leavers'
+    records are closed, so they stay on the lists for the days they were there.
+    """
+    return records.exclude(Q(exit_date__isnull=True) & Q(student__current_class__isnull=True))
+
+
 def _without_records():
     """Students with no class records at all (data from before records)."""
     return Student.objects.filter(enrollments__isnull=True)
@@ -41,7 +53,7 @@ def students_in_class(class_obj, on=None, *, until=None, classes=None):
     end = until or start
     if classes is None:
         classes = [class_obj]
-    records = _covering(start, end).filter(class_assigned__in=classes)
+    records = _placed(_covering(start, end).filter(class_assigned__in=classes))
     legacy = _without_records().filter(current_class__in=classes)
     return Student.objects.filter(Q(pk__in=records.values('student_id')) | Q(pk__in=legacy.values('pk')))
 
@@ -52,7 +64,7 @@ def class_counts(classes, on=None, *, status='active'):
 
     start = on or timezone.localdate()
     counts = Counter(
-        _covering(start, start)
+        _placed(_covering(start, start))
         .filter(class_assigned__in=classes, student__status=status)
         .values_list('class_assigned_id', flat=True)
     )
@@ -81,7 +93,7 @@ def members_during(class_ids, start, end):
     """{class id: set of student ids} in each class at any point from ``start`` to ``end``."""
     members = {class_id: set() for class_id in class_ids}
     for class_id, student_id in (
-        _covering(start, end).filter(class_assigned_id__in=class_ids)
+        _placed(_covering(start, end)).filter(class_assigned_id__in=class_ids)
         .values_list('class_assigned_id', 'student_id')
     ):
         members[class_id].add(student_id)

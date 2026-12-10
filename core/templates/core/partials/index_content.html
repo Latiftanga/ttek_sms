@@ -229,10 +229,13 @@
                     </div>
                     {% endif %}
                     {% endfor %}
-                    <div class="text-center p-3 rounded-lg bg-base-200/50 border border-base-300">
+                    <a href="{% url 'students:index' %}?class=none&status=active" hx-get="{% url 'students:index' %}?class=none&status=active"
+                       hx-target="#main-content" hx-push-url="true"
+                       class="text-center p-3 rounded-lg bg-base-200/50 border border-base-300 hover:border-primary/50"
+                       title="Students with no class yet">
                         <div class="text-xl font-bold text-base-content/50">{{ students_by_level.Unassigned }}</div>
-                        <div class="text-xs font-medium text-base-content/50">Unassigned</div>
-                    </div>
+                        <div class="text-xs font-medium text-base-content/50">No class yet</div>
+                    </a>
                 </div>
             </div>
         </div>
@@ -278,7 +281,7 @@
                                 {% if student.current_class %}
                                 <span>{{ student.current_class.name }}</span>
                                 {% else %}
-                                <span class="italic">Unassigned</span>
+                                <span class="italic">No class yet</span>
                                 {% endif %}
                                 <span class="text-base-content/30">&bull;</span>
                                 <span class="font-mono">{{ student.admission_number }}</span>
@@ -333,7 +336,7 @@
                                     {% if student.current_class %}
                                     <span class="badge badge-sm badge-ghost">{{ student.current_class.name }}</span>
                                     {% else %}
-                                    <span class="text-base-content/40 text-xs">Unassigned</span>
+                                    <span class="text-base-content/40 text-xs">No class yet</span>
                                     {% endif %}
                                 </td>
                                 <td>

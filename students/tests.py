@@ -2875,6 +2875,32 @@ class PromotionIntegrityTests(PromotionTestCase):
         self.assertEqual(student.current_class, b1_b)
         self.assertEqual(enrollment.class_assigned, b1_b)
 
+    def test_student_taken_out_of_a_class_leaves_its_register(self):
+        """Put in the wrong class and taken out: off that class's lists, on the right one's."""
+        from students.rosters import class_counts, students_in_class
+
+        student, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        other, _ = self.create_student_with_enrollment('Kofi', 'STU-002', self.class_b1)
+        self.assertIn(student, students_in_class(self.class_b1))
+
+        self.client.post(reverse('academics:class_student_remove', args=[self.class_b1.pk, student.pk]),
+                         HTTP_HX_REQUEST='true')
+        self.assertEqual(list(students_in_class(self.class_b1)), [other])
+        self.assertEqual(class_counts([self.class_b1]).get(self.class_b1.pk), 1)
+        register = self.client.get(reverse('academics:class_attendance_take', args=[self.class_b1.pk]))
+        self.assertContains(register, 'Kofi')
+        self.assertNotContains(register, 'Ama')
+
+        # The office can find them again on the Students page
+        no_class = self.client.get(reverse('students:index'), {'class': 'none'})
+        self.assertEqual([s.pk for s in no_class.context['students']], [student.pk])
+
+        b1_b = Class.objects.create(level_type=Class.LevelType.BASIC, level_number=1, section='B', is_active=True)
+        student.current_class = b1_b
+        student.save()
+        Enrollment.sync_with_current_class(student)
+        self.assertIn(student, students_in_class(b1_b))
+
     def test_student_removed_from_class_is_flagged_and_left_in_place(self):
         student, enrollment = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
         other, _ = self.create_student_with_enrollment('Kofi', 'STU-002', self.class_b1)

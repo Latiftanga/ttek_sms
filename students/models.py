@@ -757,7 +757,8 @@ class Enrollment(models.Model):
         The live enrollment is the student's active one for the current
         year, or for next year once they've been promoted or repeated.
         Removing a student from a class (no current_class) leaves their
-        enrollment as it is: promotion then flags them as having no class.
+        enrollment as it is: promotion then flags them as having no class,
+        and class lists (students.rosters) leave them out.
         A student with no record yet gets one for the year the class is on
         (see ``joining_year``).
 

@@ -153,6 +153,7 @@
                 <div class="flex gap-2">
                     <select name="class" class="select select-sm select-bordered flex-1">
                         <option value="">All Classes</option>
+                        <option value="none" {% if class_filter == 'none' %}selected{% endif %}>No class yet</option>
                         {% for cls in classes %}
                         <option value="{{ cls.pk }}" {% if class_filter == cls.pk|stringformat:"s" %}selected{% endif %}>
                             {{ cls.name }}
