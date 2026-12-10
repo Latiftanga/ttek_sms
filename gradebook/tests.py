@@ -2911,6 +2911,16 @@ class TestsBelongToAClassTests(PastTermTestCase):
         exam = next(c for c in item['categories'] if c['category'] == self.exam)
         self.assertEqual(exam['count'], 1)
 
+    def test_teacher_going_back_to_gradebook_lands_on_their_grading_page(self):
+        """Report cards' back arrow leads to the Gradebook page, which is the admin's."""
+        self._login(self.teacher_user)
+        response = self.client.get(reverse('gradebook:index'))
+        self.assertRedirects(response, reverse('core:my_grading'), fetch_redirect_response=False)
+        followed = self.client.get(reverse('gradebook:index'), follow=True)
+        self.assertNotContains(followed, 'You do not have permission')
+        htmx = self.client.get(reverse('gradebook:index'), HTTP_HX_REQUEST='true')
+        self.assertIn(reverse('core:my_grading'), htmx['HX-Location'])
+
     def test_gradebook_page_says_what_is_still_to_do(self):
         from gradebook.utils import marks_overview
 

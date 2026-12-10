@@ -3,11 +3,41 @@ from django.contrib.auth.decorators import login_required
 
 from ..models import GradingSystem, AssessmentCategory
 from core.models import Term
-from .base import admin_required, htmx_render
+import json
+
+from django.http import HttpResponse
+from django.shortcuts import redirect
+from django.urls import reverse
+
+from .base import admin_required, htmx_render, is_school_admin
 from ..utils import marks_overview
 
 
+def _teachers_to_my_grading(view_func):
+    """
+    Teachers can open report cards, remarks and score sheets, whose back
+    arrows and breadcrumbs lead here. This page is the admin's, so a teacher
+    goes to their own Grading page instead of a permission error.
+    """
+    from functools import wraps
+
+    @wraps(view_func)
+    def wrapper(request, *args, **kwargs):
+        user = request.user
+        if (user.is_authenticated and not is_school_admin(user)
+                and getattr(user, 'is_teacher', False)):
+            url = reverse('core:my_grading')
+            if getattr(request, 'htmx', False):
+                response = HttpResponse(status=204)
+                response['HX-Location'] = json.dumps({'path': url, 'target': '#main-content'})
+                return response
+            return redirect(url)
+        return view_func(request, *args, **kwargs)
+    return wrapper
+
+
 @login_required
+@_teachers_to_my_grading
 @admin_required
 def index(request):
     """
