@@ -1,0 +1,78 @@
+{% load core_tags %}
+{# "This teacher has left": last day, who takes over each class and subject, then their login is switched off #}
+<div class="max-w-xl mx-auto space-y-4"
+     x-data="{ all: '', setAll() { this.$root.querySelectorAll('select[data-duty]').forEach(s => s.value = this.all) } }">
+    <div class="flex items-center gap-2 sm:gap-3">
+        <a href="{% url 'teachers:teacher_detail' teacher.pk %}" hx-get="{% url 'teachers:teacher_detail' teacher.pk %}" hx-target="#main-content" hx-push-url="true"
+           class="w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-gradient-to-br from-primary to-secondary flex items-center justify-center shrink-0"
+           title="Back to {{ teacher.full_name }}">
+            <i class="fa-solid fa-arrow-left text-white text-sm sm:text-base"></i>
+        </a>
+        <div class="flex-1 min-w-0">
+            <h1 class="text-base sm:text-xl font-bold">{{ teacher.full_name }} has left</h1>
+            <p class="text-xs text-base-content/60">Hand over their classes and switch off their login</p>
+        </div>
+    </div>
+
+    <form method="post" action="{% url 'teachers:teacher_left' teacher.pk %}"
+          hx-post="{% url 'teachers:teacher_left' teacher.pk %}" hx-target="#main-content"
+          hx-confirm="Record {{ teacher.full_name }} as having left? Their login will stop working."
+          class="card bg-base-100 shadow-sm border border-base-200">
+        {% csrf_token %}
+        <div class="card-body p-4 sm:p-5 gap-4">
+            {% if error %}
+            <div class="alert alert-error text-sm"><i class="fa-solid fa-circle-exclamation"></i><span>{{ error }}</span></div>
+            {% endif %}
+
+            <label class="form-control">
+                <span class="text-sm font-medium mb-1">Their last day</span>
+                <input type="date" name="last_day" value="{% if posted.last_day %}{{ posted.last_day }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}"
+                       max="{{ today|date:'Y-m-d' }}" class="input input-bordered w-full">
+            </label>
+
+            {% if duties %}
+            <div class="space-y-3">
+                <p class="text-sm font-medium">Who takes over?</p>
+                {% if duties|length > 1 and others %}
+                <label class="flex flex-col sm:flex-row sm:items-center gap-2 rounded-box bg-base-200/60 p-3">
+                    <span class="text-sm flex-1">Give everything to one teacher</span>
+                    <select x-model="all" @change="setAll()" class="select select-bordered select-sm w-full sm:w-56" aria-label="Give everything to one teacher">
+                        <option value="">Choose…</option>
+                        {% for t in others %}<option value="{{ t.pk }}">{{ t.get_title_display }} {{ t.full_name }}</option>{% endfor %}
+                    </select>
+                </label>
+                {% endif %}
+                <ul class="divide-y divide-base-200 border border-base-200 rounded-box">
+                    {% for d in duties %}
+                    <li class="flex flex-col sm:flex-row sm:items-center gap-2 p-3">
+                        <span class="flex-1 text-sm font-medium">{{ d.label }}</span>
+                        <select name="{{ d.key }}" data-duty class="select select-bordered select-sm w-full sm:w-56" aria-label="Who takes over {{ d.label }}">
+                            <option value="">Nobody yet</option>
+                            {% for t in others %}<option value="{{ t.pk }}" {% if posted|get_item:d.key == t.pk|stringformat:"s" %}selected{% endif %}>{{ t.get_title_display }} {{ t.full_name }}</option>{% endfor %}
+                        </select>
+                    </li>
+                    {% endfor %}
+                </ul>
+                <p class="text-xs text-base-content/60">"Nobody yet" is fine: the class or subject shows as having no teacher on the Gradebook page until you choose one.</p>
+            </div>
+            {% else %}
+            <p class="text-sm text-base-content/70">{{ teacher.first_name }} isn't teaching any class now, so there's nothing to hand over.</p>
+            {% endif %}
+
+            <div class="rounded-box bg-base-200/60 p-3 text-sm space-y-1">
+                <p class="font-medium">What happens</p>
+                <p><i class="fa-solid fa-lock mr-1 text-base-content/60"></i> Their login stops working straight away.</p>
+                <p><i class="fa-solid fa-box-archive mr-1 text-base-content/60"></i> Nothing is deleted: their marks, remarks and past report cards stay as they are.</p>
+                <p><i class="fa-solid fa-rotate-left mr-1 text-base-content/60"></i> If they come back, press "Came back" on their page.</p>
+            </div>
+
+            <div class="flex flex-col sm:flex-row gap-2 pt-1">
+                <button type="submit" class="btn btn-error">
+                    <i class="fa-solid fa-user-minus"></i> {{ teacher.first_name }} has left
+                </button>
+                <a href="{% url 'teachers:teacher_detail' teacher.pk %}" hx-get="{% url 'teachers:teacher_detail' teacher.pk %}" hx-target="#main-content" hx-push-url="true"
+                   class="btn btn-ghost">Cancel</a>
+            </div>
+        </div>
+    </form>
+</div>

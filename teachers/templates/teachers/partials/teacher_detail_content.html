@@ -53,6 +53,16 @@
                         <i class="fa-solid fa-file-pdf"></i> Download PDF
                     </a>
                 </li>
+                {% if teacher.status != 'inactive' %}
+                <li>
+                    <a href="{% url 'teachers:teacher_left' teacher.pk %}"
+                       hx-get="{% url 'teachers:teacher_left' teacher.pk %}"
+                       hx-target="#main-content"
+                       hx-push-url="true" class="text-error">
+                        <i class="fa-solid fa-user-minus"></i> Has left the school
+                    </a>
+                </li>
+                {% endif %}
             </ul>
         </div>
     </div>
@@ -65,6 +75,22 @@
             <p class="text-sm">{{ teacher.staff_id }}</p>
         </div>
     </div>
+
+    {% if teacher.status == 'inactive' %}
+    <!-- Left the school -->
+    <div class="alert alert-warning mb-4 flex flex-col items-start sm:flex-row sm:items-center print:!hidden">
+        <i class="fa-solid fa-user-minus hidden sm:inline"></i>
+        <div class="flex-1">
+            <p class="font-semibold">Left the school{% if teacher.left_on %} on {{ teacher.left_on|date:"j F Y" }}{% endif %}</p>
+            <p class="text-sm">Their login doesn't work. Their marks, remarks and past report cards are kept.</p>
+        </div>
+        <button type="button" class="btn btn-sm"
+                hx-post="{% url 'teachers:teacher_came_back' teacher.pk %}"
+                hx-confirm="{{ teacher.full_name }} has come back? Their login will work again with their old password.">
+            <i class="fa-solid fa-rotate-left"></i> Came back
+        </button>
+    </div>
+    {% endif %}
 
     <!-- Profile Card -->
     <div class="card bg-base-100 shadow-sm border border-base-200 mb-4 print:shadow-none print:border-base-300">
@@ -89,7 +115,7 @@
                         {% if teacher.status == 'active' %}
                         <span class="badge badge-success badge-sm">Active</span>
                         {% elif teacher.status == 'inactive' %}
-                        <span class="badge badge-error badge-sm">Inactive</span>
+                        <span class="badge badge-ghost badge-sm">Left the school</span>
                         {% elif teacher.status == 'pending' %}
                         <span class="badge badge-warning badge-sm">Pending</span>
                         {% else %}

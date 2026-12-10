@@ -33,10 +33,13 @@ def index(request):
             Q(staff_id__icontains=search)
         )
 
-    # Filter by status
+    # Filter by status. By default only teachers at the school: those who
+    # have left are under "Left the school".
     status_filter = request.GET.get('status', '')
     if status_filter:
         teachers = teachers.filter(status=status_filter)
+    else:
+        teachers = teachers.exclude(status=Teacher.Status.INACTIVE)
 
     # Pagination
     per_page = request.GET.get('per_page', '25')
@@ -57,6 +60,7 @@ def index(request):
         'paginator': paginator,
         'per_page': per_page,
         'status_choices': Teacher.Status.choices,
+        'left_count': Teacher.objects.filter(status=Teacher.Status.INACTIVE).count(),
         'search': search,
         'status_filter': status_filter,
         # Navigation
@@ -134,6 +138,86 @@ def teacher_create(request):
     # The temporary password is on this page: never cache it
     response['Cache-Control'] = 'no-store'
     return response
+
+
+@admin_required
+def teacher_left(request, pk):
+    """
+    "This teacher has left": their last day and who takes over each class
+    and subject, then their login is switched off (teachers/leaving.py).
+    """
+    from datetime import date
+    from django.utils import timezone
+    from teachers.leaving import current_duties, other_teachers, record_leaving
+
+    teacher = get_object_or_404(Teacher, pk=pk)
+    detail_url = reverse('teachers:teacher_detail', args=[teacher.pk])
+    if teacher.status == Teacher.Status.INACTIVE:
+        return redirect(detail_url)
+    duties = current_duties(teacher)
+    others = list(other_teachers(teacher))
+    today = timezone.localdate()
+    error = ''
+
+    if request.method == 'POST':
+        if teacher.user_id and teacher.user_id == request.user.pk:
+            error = "You can't record yourself as having left: you'd lose your own login."
+        else:
+            try:
+                last_day = date.fromisoformat(request.POST.get('last_day', '')) if request.POST.get('last_day') else today
+            except ValueError:
+                last_day = None
+            by_pk = {str(t.pk): t for t in others}
+            takers = {d.key: by_pk.get(request.POST.get(d.key, '')) for d in duties}
+            if last_day is None:
+                error = 'Enter their last day, or leave it blank for today.'
+            elif last_day > today:
+                error = "Their last day can't be in the future. Come back on the day they leave."
+            else:
+                handed = record_leaving(teacher, last_day, takers, by=request.user)
+                nobody = len(duties) - handed
+                message = f'{teacher.full_name} has left. Their login no longer works.'
+                if nobody:
+                    message += f' {nobody} class{"es" if nobody != 1 else ""} or subject{"s" if nobody != 1 else ""} still need a teacher.'
+                messages.success(request, message)
+                if request.htmx:
+                    response = HttpResponse(status=204)
+                    response['HX-Redirect'] = detail_url
+                    return response
+                return redirect(detail_url)
+
+    return htmx_render(
+        request, 'teachers/teacher_left.html', 'teachers/partials/teacher_left_content.html',
+        {
+            'teacher': teacher, 'duties': duties, 'others': others, 'today': today, 'error': error,
+            'posted': request.POST if request.method == 'POST' else {},
+            'breadcrumbs': [
+                {'label': 'Home', 'url': '/', 'icon': 'fa-solid fa-home'},
+                {'label': 'Teachers', 'url': '/teachers/'},
+                {'label': teacher.full_name, 'url': detail_url},
+                {'label': 'Has left'},
+            ],
+        },
+    )
+
+
+@admin_required
+def teacher_came_back(request, pk):
+    """Undo "has left": active again, login working again. Their old classes aren't given back."""
+    from teachers.leaving import record_return
+
+    if request.method != 'POST':
+        return HttpResponse(status=405)
+    teacher = get_object_or_404(Teacher, pk=pk)
+    if teacher.status == Teacher.Status.INACTIVE:
+        record_return(teacher, by=request.user)
+        messages.success(request, f'Welcome back, {teacher.full_name}. Their login works again; give them their classes.')
+    detail_url = reverse('teachers:teacher_detail', args=[teacher.pk]) + '?tab=classes'
+    if request.htmx:
+        response = HttpResponse(status=204)
+        response['HX-Redirect'] = detail_url
+        return response
+    return redirect(detail_url)
 
 
 @admin_required
@@ -364,7 +448,7 @@ def teacher_delete(request, pk):
         # Who taught which class and subject is school history (report cards name class teachers).
         message = (
             f'Cannot delete "{teacher_name}" - they have a record as a class or subject teacher. '
-            f'Mark them inactive instead.'
+            f'Use "This teacher has left" on their page instead: it keeps their history.'
         )
         if request.htmx:
             response = HttpResponse(status=204)

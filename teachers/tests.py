@@ -507,3 +507,90 @@ class AddATeacherTests(SchoolTestCase):
         self.assertContains(self._add(staff_id='T001'), 'has been added')
         self.assertContains(self._add(first_name='Esi', phone_number='0201112222', staff_id='t001'),
                             'Another teacher already has this staff number')
+
+
+class TeacherHasLeftTests(SchoolTestCase):
+    """A teacher leaving: classes handed over, login off, history kept; and coming back."""
+
+    def setUp(self):
+        from django.utils import timezone
+        from django_tenants.test.client import TenantClient
+        from academics.models import Class, ClassSubject, Subject
+        from core.models import AcademicYear
+
+        self.client = TenantClient(self.tenant)
+        self.admin = User.objects.create_user(email='admin@school.com', password='adminpass123', is_school_admin=True)
+        self.client.login(email='admin@school.com', password='adminpass123')
+        today = timezone.localdate()
+        AcademicYear.objects.create(name='This year', start_date=today - timedelta(days=60),
+                                    end_date=today + timedelta(days=200), is_current=True)
+        self.kojo = Teacher.objects.create(first_name='Kojo', last_name='Mensah', gender='M', staff_id='T1',
+                                           phone_number='0559001234')
+        self.kojo.user = User.objects.create_user(email=None, phone='+233559001234', password='x', is_teacher=True)
+        self.kojo.save()
+        self.ama = Teacher.objects.create(first_name='Ama', last_name='Owusu', gender='F', staff_id='T2')
+        self.b1 = Class.objects.create(level_type='basic', level_number=1, section='A', is_active=True)
+        self.b2 = Class.objects.create(level_type='basic', level_number=2, section='A', is_active=True)
+        from academics.teacher_history import set_class_teacher
+        set_class_teacher(self.b1, self.kojo)
+        self.maths = ClassSubject.objects.create(class_assigned=self.b1, subject=Subject.objects.create(name='Mathematics', short_name='MTH'), teacher=self.kojo)
+        self.eng = ClassSubject.objects.create(class_assigned=self.b2, subject=Subject.objects.create(name='English', short_name='ENG'), teacher=self.kojo)
+        # Kojo has been teaching since the year began (a change the same day would be a correction)
+        from academics.models import ClassTeacherAssignment, SubjectTeacherAssignment
+        for model in (ClassTeacherAssignment, SubjectTeacherAssignment):
+            model.objects.filter(teacher=self.kojo).update(start_date=today - timedelta(days=60))
+
+    def _url(self, name, teacher=None):
+        from django.urls import reverse
+        return reverse(f'teachers:{name}', args=[(teacher or self.kojo).pk])
+
+    def test_page_lists_what_they_do_and_who_could_take_over(self):
+        page = self.client.get(self._url('teacher_left'))
+        self.assertEqual([d.label for d in page.context['duties']],
+                         [f'Class teacher of {self.b1.name}', f'{self.b1.name} Mathematics', f'{self.b2.name} English'])
+        self.assertContains(page, 'Ama Owusu')
+        self.assertContains(page, 'Nobody yet')
+        self.assertContains(self.client.get(self._url('teacher_detail')), 'Has left the school')
+
+    def test_leaving_hands_over_switches_off_login_and_keeps_history(self):
+        from academics.models import ClassTeacherAssignment, SubjectTeacherAssignment
+        from django.utils import timezone
+
+        response = self.client.post(self._url('teacher_left'), {
+            'last_day': timezone.localdate().isoformat(),
+            f'class_{self.b1.pk}': str(self.ama.pk),
+            f'subject_{self.maths.pk}': str(self.ama.pk),
+            f'subject_{self.eng.pk}': '',  # nobody yet
+        })
+        self.assertEqual(response.status_code, 302)
+        self.kojo.refresh_from_db(); self.b1.refresh_from_db(); self.maths.refresh_from_db(); self.eng.refresh_from_db()
+        self.assertEqual(self.kojo.status, Teacher.Status.INACTIVE)
+        self.assertEqual(self.kojo.left_on, timezone.localdate())
+        self.assertFalse(self.kojo.user.is_active)
+        self.assertEqual((self.b1.class_teacher, self.maths.teacher, self.eng.teacher), (self.ama, self.ama, None))
+        # Kojo's time as class teacher is still on record, for report cards
+        self.assertTrue(ClassTeacherAssignment.objects.filter(teacher=self.kojo, class_assigned=self.b1).exists())
+        self.assertTrue(SubjectTeacherAssignment.objects.filter(teacher=self.kojo).exists())
+        # Gone from the teacher list and pickers, not from "left"
+        from django.urls import reverse
+        listing = self.client.get(reverse('teachers:index'))
+        self.assertContains(listing, 'Kojo Mensah has left')  # the message after leaving
+        self.assertNotIn(self.kojo, list(listing.context['teachers']))
+        self.assertContains(listing, 'Show teachers who have left (1)')
+        self.assertIn(self.kojo, list(self.client.get(reverse('teachers:index') + '?status=inactive').context['teachers']))
+        detail = self.client.get(self._url('teacher_detail'))
+        self.assertContains(detail, 'Left the school on')
+        self.assertContains(detail, 'Came back')
+
+        self.client.post(self._url('teacher_came_back'))
+        self.kojo.refresh_from_db()
+        self.assertEqual((self.kojo.status, self.kojo.left_on, self.kojo.user.is_active), (Teacher.Status.ACTIVE, None, True))
+
+    def test_future_day_and_own_account_are_refused(self):
+        from django.utils import timezone
+        future = (timezone.localdate() + timedelta(days=3)).isoformat()
+        self.assertContains(self.client.post(self._url('teacher_left'), {'last_day': future}), "be in the future")
+        me = Teacher.objects.create(first_name='Owner', last_name='Admin', gender='M', staff_id='T9', user=self.admin)
+        self.assertContains(self.client.post(self._url('teacher_left', me), {}), "record yourself as having left")
+        self.kojo.refresh_from_db(); me.refresh_from_db()
+        self.assertEqual((self.kojo.status, me.status), (Teacher.Status.ACTIVE, Teacher.Status.ACTIVE))

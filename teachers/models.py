@@ -16,7 +16,9 @@ class Teacher(Person):
 
     class Status(models.TextChoices):
         ACTIVE = 'active', _('Active')
-        INACTIVE = 'inactive', _('Inactive')
+        # A teacher who has left the school (left_on): login off, classes
+        # handed over, history kept (teachers/leaving.py)
+        INACTIVE = 'inactive', _('Left the school')
         PENDING = 'pending', _('Pending')
 
     class StaffCategory(models.TextChoices):
@@ -72,6 +74,7 @@ class Teacher(Person):
     date_posted_to_current_school = models.DateField(
         null=True, blank=True,
     )
+    left_on = models.DateField(null=True, blank=True, help_text='Last day at the school')
 
     # Timestamps
     created_at = models.DateTimeField(auto_now_add=True)

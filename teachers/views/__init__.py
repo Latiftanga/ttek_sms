@@ -6,6 +6,8 @@ from .teachers import (
     teacher_detail,
     teacher_detail_pdf,
     teacher_delete,
+    teacher_left,
+    teacher_came_back,
     assign_lesson,
     unassign_lesson,
 )
@@ -66,6 +68,8 @@ __all__ = [
     'teacher_detail',
     'teacher_detail_pdf',
     'teacher_delete',
+    'teacher_left',
+    'teacher_came_back',
     'assign_lesson',
     'unassign_lesson',
     # Dashboard

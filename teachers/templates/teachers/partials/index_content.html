@@ -98,7 +98,7 @@
                 <!-- Filters -->
                 <div class="flex gap-2">
                     <select name="status" class="select select-sm select-bordered flex-1 sm:w-auto sm:flex-none">
-                        <option value="">All Status</option>
+                        <option value="">At the school</option>
                         {% for value, label in status_choices %}
                         <option value="{{ value }}" {% if status_filter == value %}selected{% endif %}>
                             {{ label }}
@@ -125,6 +125,12 @@
 
     <!-- Teacher Results (targeted by search) -->
     <div id="teacher-results">
+    {% if left_count and not status_filter %}
+    <p class="text-xs text-base-content/60 mb-2">
+        <a href="{% url 'teachers:index' %}?status=inactive" hx-get="{% url 'teachers:index' %}?status=inactive"
+           hx-target="#main-content" hx-push-url="true" class="link">Show teachers who have left ({{ left_count }})</a>
+    </p>
+    {% endif %}
     {% if teachers %}
     <!-- Mobile List View (always visible on mobile) -->
     <div class="md:hidden card bg-base-100 shadow-sm border border-base-200 overflow-hidden">
@@ -136,7 +142,7 @@
                hx-swap="innerHTML"
                hx-push-url="true"
                class="flex items-center gap-3 p-3 hover:bg-base-200/50 transition-colors cursor-pointer group">
-                <div class="avatar placeholder shrink-0">
+                <div class="avatar avatar-placeholder shrink-0">
                     <div class="w-11 h-11 rounded-full {% if teacher.gender == 'F' %}gender-female{% else %}gender-male{% endif %} flex items-center justify-center relative">
                         {% if teacher.photo %}
                         <img src="{{ teacher.photo.url }}" alt="{{ teacher.full_name }}" class="w-full h-full object-cover rounded-full" loading="lazy" />
@@ -156,7 +162,7 @@
                         {% if teacher.status == 'active' %}
                         <span class="w-2 h-2 rounded-full bg-success shrink-0" title="Active"></span>
                         {% elif teacher.status == 'inactive' %}
-                        <span class="badge badge-error badge-xs shrink-0">Inactive</span>
+                        <span class="badge badge-ghost badge-xs shrink-0">Left</span>
                         {% elif teacher.status == 'pending' %}
                         <span class="badge badge-warning badge-xs shrink-0">Pending</span>
                         {% else %}
@@ -185,7 +191,7 @@
                    hx-swap="innerHTML"
                    hx-push-url="true"
                    class="flex items-center gap-3 p-3 hover:bg-base-200/50 transition-colors cursor-pointer group">
-                    <div class="avatar placeholder shrink-0">
+                    <div class="avatar avatar-placeholder shrink-0">
                         <div class="w-11 h-11 rounded-full {% if teacher.gender == 'F' %}gender-female{% else %}gender-male{% endif %} flex items-center justify-center relative">
                             {% if teacher.photo %}
                             <img src="{{ teacher.photo.url }}" alt="{{ teacher.full_name }}" class="w-full h-full object-cover rounded-full" loading="lazy" />
@@ -205,7 +211,7 @@
                             {% if teacher.status == 'active' %}
                             <span class="w-2 h-2 rounded-full bg-success shrink-0" title="Active"></span>
                             {% elif teacher.status == 'inactive' %}
-                            <span class="badge badge-error badge-xs shrink-0">Inactive</span>
+                            <span class="badge badge-ghost badge-xs shrink-0">Left</span>
                             {% elif teacher.status == 'pending' %}
                             <span class="badge badge-warning badge-xs shrink-0">Pending</span>
                             {% else %}
@@ -254,7 +260,7 @@
                             hx-push-url="true">
                             <td>
                                 <div class="flex items-center gap-2">
-                                    <div class="avatar placeholder">
+                                    <div class="avatar avatar-placeholder">
                                         <div class="w-8 h-8 rounded-full {% if teacher.gender == 'F' %}gender-female{% else %}gender-male{% endif %} flex items-center justify-center">
                                             {% if teacher.photo %}
                                             <img src="{{ teacher.photo.url }}" alt="{{ teacher.full_name }}" class="w-full h-full object-cover rounded-full" loading="lazy" />
