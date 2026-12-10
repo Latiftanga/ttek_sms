@@ -233,3 +233,13 @@ backups/*.gz
 
 # Private documentation (contains server details)
 docs/CUSTOM_DOMAIN_SETUP.md
+
+# Production server files: secrets, certificates and backups never go in git
+.env.prod
+.env.prod.save*
+certbot/
+backups/*
+!backups/.gitkeep
+*.dump
+*.sql
+*.sql.gz

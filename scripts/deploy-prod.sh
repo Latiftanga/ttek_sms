@@ -176,6 +176,11 @@ deploy_update() {
 
     sleep 15
 
+    # nginx looks up the web container's address once, when it starts; the
+    # rebuild gives web a new one, so without this the site shows 502
+    log_info "Restarting nginx so it finds the new web container..."
+    docker compose -f $COMPOSE_FILE restart nginx
+
     if docker compose -f $COMPOSE_FILE ps | grep -q "web.*Up"; then
         log_success "Update complete!"
         docker compose -f $COMPOSE_FILE ps
