@@ -44,11 +44,13 @@ def validate_phone_number(phone):
 class TeacherForm(forms.ModelForm):
     class Meta:
         model = Teacher
-        # We can list fields explicitly to control order
+        # No status: leaving and coming back are their own buttons on the
+        # teacher's page (teachers/leaving.py), which hand over classes and
+        # switch the login off and on
         fields = [
             'title', 'first_name', 'middle_name', 'last_name', 'gender',
             'date_of_birth', 'ghana_card_number', 'ssnit_number',
-            'staff_id', 'staff_category', 'status',
+            'staff_id', 'staff_category',
             'licence_number',
             'employment_date', 'date_posted_to_current_school',
             'phone_number', 'email', 'address', 'photo', 'nationality'
