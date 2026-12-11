@@ -63,10 +63,11 @@ log "Code pulled"
 # ---- Restore SSL nginx config ----
 log "=== Step 4/7: Preserve SSL nginx config ==="
 
-# CRITICAL: git pull overwrites default.conf with the HTTP-only version from git.
-# The SSL version is maintained in default.conf.ssl — copy it as the active config.
-cp nginx/conf.d/default.conf.ssl nginx/conf.d/default.conf
-log "SSL config applied from default.conf.ssl"
+# The SSL config lives in git as default.conf itself (default.conf.ssl was
+# merged into it), so nothing to copy - just make sure it's the SSL one.
+grep -q "listen 443 ssl" nginx/conf.d/default.conf \
+    || fail "nginx/conf.d/default.conf is not the SSL config. Restore it: cp nginx/conf.d/default.conf.bak nginx/conf.d/default.conf"
+log "SSL nginx config in place"
 
 # ---- Build new image ----
 log "=== Step 5/7: Build new image ==="
