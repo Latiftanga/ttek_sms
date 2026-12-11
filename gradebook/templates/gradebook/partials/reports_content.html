@@ -219,7 +219,7 @@
                                 </div>
                                 <div class="min-w-0">
                                     <div class="font-medium text-sm md:text-base truncate">{{ student.last_name }}, {{ student.first_name }}</div>
-                                    <div class="text-xs text-base-content/60">{{ student.admission_number }}</div>
+                                    <div class="text-xs text-base-content/60">{{ student.admission_number }}{% if status_filter == 'active' and student.status != 'active' %} <span class="badge badge-ghost badge-xs" title="No longer at the school, but in this class during the term">{{ student.get_status_display }}</span>{% endif %}</div>
                                     <!-- Show subjects info on mobile below name -->
                                     {% if student.term_report %}
                                     <div class="text-xs sm:hidden mt-0.5">

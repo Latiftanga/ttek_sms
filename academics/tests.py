@@ -1638,6 +1638,37 @@ class AcademicsAttendanceStaysOnPageTests(AcademicsTestCase):
         )
 
 
+class AttendanceReportsDefaultRangeTests(AcademicsTestCase):
+    """
+    With no dates picked, the attendance dashboard covers the current term
+    so far - not the last 30 days, which made a class marked since the
+    start of term read as e.g. "0 of 23 days taken".
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.term = Term.objects.create(
+            academic_year=self.current_year, name='Term 1', term_number=1,
+            start_date=date(2024, 9, 2), end_date=date(2024, 12, 20),
+            is_current=True,
+        )
+
+    def _range(self, today):
+        from unittest import mock
+        with mock.patch('django.utils.timezone.localdate', return_value=today):
+            ctx = self.client.get(reverse('academics:attendance_reports')).context
+        return ctx['date_from'], ctx['date_to']
+
+    def test_defaults_to_term_start_through_today(self):
+        self.assertEqual(self._range(date(2024, 12, 11)), ('2024-09-02', '2024-12-11'))
+
+    def test_ended_term_stops_at_its_end(self):
+        self.assertEqual(self._range(date(2025, 1, 3)), ('2024-09-02', '2024-12-20'))
+
+    def test_term_not_started_falls_back_to_last_30_days(self):
+        self.assertEqual(self._range(date(2024, 8, 20)), ('2024-07-21', '2024-08-20'))
+
+
 class AttendanceDoneStatusReflectsRecordsTests(AcademicsTestCase):
     """
     Opening the "take attendance" screen (a GET request) proactively

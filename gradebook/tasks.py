@@ -543,8 +543,11 @@ def export_class_reports_zip(self, class_id, tenant_schema):
         if not current_term:
             return {'success': False, 'error': 'No current term'}
 
+        # Everyone in the class during the term (students.rosters), as on
+        # the report cards page - not by today's class.
+        from students.rosters import students_in_term
         term_reports = list(TermReport.objects.filter(
-            student__current_class=class_obj,
+            student__in=students_in_term(class_obj, current_term),
             term=current_term,
         ).select_related('student', 'term'))
 

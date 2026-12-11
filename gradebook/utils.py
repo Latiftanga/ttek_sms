@@ -703,35 +703,9 @@ def check_subject_assessment_completeness(class_obj, subject, term):
     }
 
 def _subject_takers(cs_ids, term):
-    """
-    {ClassSubject id: set of student ids} taking it during ``term``, the
-    same students the score entry form shows (gradebook.term_scope): in the
-    class during the term (students.rosters, so promotion before the year
-    switch doesn't move them out early), with an active subject enrollment -
-    or any, for those who have since moved to another class, as promotion
-    switches theirs off.
-    """
-    from students.rosters import members_during
-
-    takers = {cs_id: set() for cs_id in cs_ids}
-    if not cs_ids:
-        return takers
-    rows = list(StudentSubjectEnrollment.objects.filter(class_subject_id__in=cs_ids).values(
-        'class_subject_id', 'class_subject__class_assigned_id', 'student_id', 'is_active',
-    ))
-    members = members_during(
-        {row['class_subject__class_assigned_id'] for row in rows}, term.start_date, term.end_date,
-    )
-    class_now = dict(
-        Student.objects.filter(pk__in={row['student_id'] for row in rows}).values_list('pk', 'current_class_id')
-    )
-    for row in rows:
-        class_id, student_id = row['class_subject__class_assigned_id'], row['student_id']
-        if student_id not in members[class_id]:
-            continue
-        if row['is_active'] or class_now.get(student_id) != class_id:
-            takers[row['class_subject_id']].add(student_id)
-    return takers
+    """{ClassSubject id: set of student ids} taking it during ``term``: the score entry form's list."""
+    from students.rosters import subject_takers
+    return subject_takers(cs_ids, term.start_date, term.end_date)
 
 
 def _class_members(class_ids, term):

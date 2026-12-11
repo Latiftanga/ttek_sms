@@ -185,11 +185,11 @@ def report_cards(request):
                 )
 
         if status_filter == 'active' and scope:
-            # Active students in the class during the selected term (last
-            # year's class list for an earlier year); graduated and other
-            # leavers are under their own status filter. For classes with
-            # subject enrollments (SHS), leave out students taking no subjects.
-            qs = scope.students_taking_subjects(class_obj).filter(status=Student.Status.ACTIVE)
+            # Everyone in the class during the selected term - the same list
+            # as score entry and the attendance register - including anyone
+            # who has left since (marked as such). For classes with subject
+            # enrollments (SHS), leave out students taking no subjects.
+            qs = scope.students_taking_subjects(class_obj)
 
             students = list(qs.only(
                 'id', 'first_name', 'last_name', 'admission_number', 'status'
@@ -246,7 +246,12 @@ def report_cards(request):
         'selected_class': class_obj,
         'students': students,
         'is_admin': is_admin,
-        'status_choices': Student.Status.choices if is_admin else [],
+        # 'active' lists the class during the term, leavers included; the
+        # other statuses find past students for their transcripts.
+        'status_choices': [
+            (value, 'In the class this term' if value == Student.Status.ACTIVE else label)
+            for value, label in Student.Status.choices
+        ] if is_admin else [],
         'status_filter': status_filter,
         'grades_locked': current_term.grades_locked if current_term else False,
         'needs_recalculation': bool(

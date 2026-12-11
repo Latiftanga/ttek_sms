@@ -121,10 +121,9 @@ def get_students_for_lesson(class_obj, class_subject=None, on=None):
 
     from students.rosters import students_in_class
 
-    # Active students in the class on that day (default today)
-    base_query = students_in_class(class_obj, on).filter(
-        status='active'
-    ).order_by('first_name', 'last_name')
+    # Students in the class on that day (default today); a leaver is on it
+    # up to their last day
+    base_query = students_in_class(class_obj, on).order_by('first_name', 'last_name')
 
     # If no specific subject, return all students
     if not class_subject:

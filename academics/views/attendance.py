@@ -175,7 +175,7 @@ def class_attendance_take(request, pk):
     in_tab = request.GET.get('embed') == 'tab' or reload_target == '#tab-attendance'
 
     def build_context():
-        students = students_in_class(class_obj, target_date).filter(status='active').order_by('first_name')
+        students = students_in_class(class_obj, target_date).order_by('first_name')
         records = {r.student_id: r.status for r in session.records.all()}
         student_list = [
             {'obj': student, 'status': records.get(student.id, 'P')}  # Default to Present if new
@@ -199,7 +199,7 @@ def class_attendance_take(request, pk):
         }
 
     if request.method == 'POST':
-        students = list(students_in_class(class_obj, target_date).filter(status='active'))
+        students = list(students_in_class(class_obj, target_date))
         url = reverse('academics:class_detail', args=[pk]) + '?tab=attendance'
 
         def stay_on_page(summary):
@@ -287,7 +287,7 @@ def class_attendance_edit(request, pk, session_pk):
     in_tab = request.GET.get('embed') == 'tab' or reload_target == '#tab-attendance'
 
     def build_context():
-        students = students_in_class(class_obj, session.date).filter(status='active').order_by('first_name')
+        students = students_in_class(class_obj, session.date).order_by('first_name')
         records = {r.student_id: r.status for r in session.records.all()}
         student_list = [
             {'obj': student, 'status': records.get(student.id, 'P')}
@@ -305,7 +305,7 @@ def class_attendance_edit(request, pk, session_pk):
         }
 
     if request.method == 'POST':
-        students = list(students_in_class(class_obj, session.date).filter(status='active'))
+        students = list(students_in_class(class_obj, session.date))
         url = reverse('academics:class_detail', args=[pk]) + '?tab=attendance'
 
         def stay_on_page(summary):
@@ -788,6 +788,19 @@ def class_weekly_attendance_report(request, pk):
 
 # ============ ATTENDANCE REPORTS ============
 
+def _default_report_range(today):
+    """
+    The date range attendance reports cover when none is picked: the current
+    term so far (its start to today, or to its end once it's over). With no
+    current term, or one that hasn't started yet, the last 30 days.
+    """
+    from core.models import Term
+    term = Term.objects.filter(is_current=True).first()
+    if term and term.start_date <= today:
+        return term.start_date, min(today, term.end_date)
+    return today - timedelta(days=30), today
+
+
 @login_required
 @teacher_or_admin_required
 def attendance_reports(request):
@@ -804,12 +817,13 @@ def attendance_reports(request):
     date_to = request.GET.get('date_to', '')
     view_mode = request.GET.get('view', 'summary')  # summary, daily, students
 
-    # Default date range: last 30 days
+    # Default date range: the current term so far
     today = timezone.localdate()
+    default_from, default_to = _default_report_range(today)
     if not date_from:
-        date_from = (today - timedelta(days=30)).isoformat()
+        date_from = default_from.isoformat()
     if not date_to:
-        date_to = today.isoformat()
+        date_to = default_to.isoformat()
 
     # Valid school days in the selected range (working weekdays minus
     # holidays/closures) - the real denominator for a rate, instead of
@@ -819,8 +833,8 @@ def attendance_reports(request):
         date_from_obj = datetime.fromisoformat(date_from).date()
         date_to_obj = datetime.fromisoformat(date_to).date()
     except (ValueError, TypeError):
-        date_from_obj = today - timedelta(days=30)
-        date_to_obj = today
+        date_from_obj = default_from
+        date_to_obj = default_to
     valid_days = get_valid_school_days(date_from_obj, date_to_obj)
     valid_days_count = len(valid_days)
 
@@ -886,11 +900,11 @@ def attendance_reports(request):
     if class_filter:
         scope_student_count = students_in_class(
             None, date_to_obj, classes=[class_filter],
-        ).filter(status='active').count()
+        ).count()
     else:
         scope_student_count = students_in_class(
             None, date_to_obj, classes=classes,
-        ).filter(status='active').count()
+        ).count()
 
     attendance_rate = 0
     if valid_days_count > 0:
@@ -1024,9 +1038,9 @@ def attendance_reports(request):
     # days is the most important "low attendance" case, and the old
     # records-only query silently excluded them entirely.
     if class_filter:
-        scope_students = students_in_class(None, date_to_obj, classes=[class_filter]).filter(status='active')
+        scope_students = students_in_class(None, date_to_obj, classes=[class_filter])
     else:
-        scope_students = students_in_class(None, date_to_obj, classes=classes).filter(status='active')
+        scope_students = students_in_class(None, date_to_obj, classes=classes)
 
     present_by_student = {
         row['student_id']: row['present']
@@ -1242,12 +1256,13 @@ def attendance_export(request):
     date_from = request.GET.get('date_from', '')
     date_to = request.GET.get('date_to', '')
 
-    # Default date range
+    # Default date range: the current term so far, as on the reports page
     today = timezone.localdate()
+    default_from, default_to = _default_report_range(today)
     if not date_from:
-        date_from = (today - timedelta(days=30)).isoformat()
+        date_from = default_from.isoformat()
     if not date_to:
-        date_to = today.isoformat()
+        date_to = default_to.isoformat()
 
     school = getattr(connection, 'tenant', None)
 
@@ -1415,12 +1430,13 @@ def student_attendance_detail(request, student_id):
     date_from = request.GET.get('date_from', '')
     date_to = request.GET.get('date_to', '')
 
-    # Default date range: last 30 days
+    # Default date range: the current term so far
     today = timezone.localdate()
+    default_from, default_to = _default_report_range(today)
     if not date_from:
-        date_from = (today - timedelta(days=30)).isoformat()
+        date_from = default_from.isoformat()
     if not date_to:
-        date_to = today.isoformat()
+        date_to = default_to.isoformat()
 
     # Get attendance records
     records = AttendanceRecord.objects.filter(
@@ -1665,9 +1681,7 @@ def weekly_attendance_register_pdf(request, pk):
 
     # Get students in this class
     # Everyone in the class at any point in the range shown.
-    students = students_in_class(class_obj, date_from, until=date_to).filter(
-        status='active'
-    ).order_by('last_name', 'first_name')
+    students = students_in_class(class_obj, date_from, until=date_to).order_by('last_name', 'first_name')
 
     # Build days structure for the date range (weekdays only, max 31 days)
     # Prefetch ALL sessions and records for the date range in 2 queries

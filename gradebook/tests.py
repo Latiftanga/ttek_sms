@@ -534,10 +534,22 @@ class ReportCardsStatusFilterTestCase(GradebookTenantTestCase):
             status=Enrollment.Status.ACTIVE
         )
 
+        # In the class since the year began (records made without a date
+        # start today, which is after this test year).
+        Enrollment.objects.filter(academic_year=self.academic_year).update(
+            entry_date=self.academic_year.start_date,
+        )
+
+        # The graduated and withdrawn students were in test_class in an
+        # earlier year, so they aren't on this term's class list.
+        earlier_year = AcademicYear.objects.create(
+            name='2023/2024', start_date=date(2023, 9, 1), end_date=date(2024, 7, 31),
+        )
+
         # Create enrollment history for graduated student (was in test_class)
         Enrollment.objects.create(
             student=self.graduated_student,
-            academic_year=self.academic_year,
+            academic_year=earlier_year,
             class_assigned=self.test_class,
             status=Enrollment.Status.GRADUATED
         )
@@ -545,7 +557,7 @@ class ReportCardsStatusFilterTestCase(GradebookTenantTestCase):
         # Create enrollment history for withdrawn student (was in test_class)
         Enrollment.objects.create(
             student=self.withdrawn_student,
-            academic_year=self.academic_year,
+            academic_year=earlier_year,
             class_assigned=self.test_class,
             status=Enrollment.Status.WITHDRAWN
         )
@@ -3471,3 +3483,63 @@ class AdminScorePageTests(PastTermTestCase):
         body = self.client.get(reverse('gradebook:score_entry')).content.decode()
         self.assertNotIn('select-ghost', body)
         self.assertIn('bg-base-100 font-medium', body)
+
+
+class OneClassListTests(PastTermTestCase):
+    """
+    The attendance register and the gradebook read one class list
+    (students.rosters): anyone on the register on a day of a term is in that
+    term's gradebook and nobody else is. A student who leaves part-way stays
+    on that term's lists (the register up to their last day) and is on
+    neither from the next term.
+    """
+
+    def _term_days(self, term):
+        day = term.start_date
+        while day <= term.end_date:
+            yield day
+            day += timedelta(days=1)
+
+    def _assert_register_matches_gradebook(self, term, class_obj):
+        from gradebook.term_scope import scope_for_term
+        from students.rosters import students_in_class
+
+        on_register = set()
+        for day in self._term_days(term):
+            on_register |= set(students_in_class(class_obj, day).values_list('pk', flat=True))
+        in_gradebook = set(scope_for_term(term).students(class_obj).values_list('pk', flat=True))
+        self.assertEqual(on_register, in_gradebook, f'{class_obj} in {term}')
+
+    def _esi_leaves(self, last_day):
+        from students import enrollment as records
+        error = records.record_leaving(self.esi, Enrollment.ExitType.DROPPED_OUT, last_day)
+        self.assertIsNone(error)
+        self.esi.refresh_from_db()
+
+    def test_register_and_gradebook_agree(self):
+        self._esi_leaves(date(2025, 10, 15))
+        for term in (self.past_term, self.term, self.later_term):
+            for class_obj in (self.b4, self.b5):
+                self._assert_register_matches_gradebook(term, class_obj)
+
+    def test_leaver_stays_on_the_term_they_left_in(self):
+        from gradebook.term_scope import scope_for_term
+        from students.rosters import students_in_class
+
+        self._esi_leaves(date(2025, 10, 15))
+        scope = scope_for_term(self.term)
+        self.assertIn(self.esi, scope.students(self.b4))
+        self.assertIn(self.esi, scope.subject_students(self.cs_b4))
+        self.assertIn(self.esi, students_in_class(self.b4, date(2025, 10, 15)))
+        self.assertNotIn(self.esi, students_in_class(self.b4, date(2025, 10, 16)))
+        self.assertEqual(scope.class_of(self.esi), self.b4)
+
+        self._login(self.admin)
+        self.assertIn('Esi', self._sheet_names(self.b4))
+
+    def test_leaver_is_gone_from_the_next_term(self):
+        from gradebook.term_scope import scope_for_term
+
+        self._esi_leaves(date(2025, 12, 19))
+        self.assertIn(self.esi, scope_for_term(self.term).students(self.b4))
+        self.assertNotIn(self.esi, scope_for_term(self.later_term).students(self.b4))

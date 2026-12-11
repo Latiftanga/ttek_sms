@@ -12,13 +12,13 @@ the current one. Rules:
 - Earlier terms: admins may change them; teachers only while an admin has
   opened the term for catch-up (``Term.catch_up_until``, inclusive).
 
-Who was in a class during a term comes from enrollments for the term's
-academic year, so last year's Basic 4 still lists last year's Basic 4 after
-those students have moved up.
+Who was in a class during a term comes from the dated class records
+(students.rosters), the same ones the attendance register reads, so last
+year's Basic 4 still lists last year's Basic 4 after those students have
+moved up, and a student who left during a term stays on that term's lists.
 """
 from dataclasses import dataclass
 
-from django.db.models import Q
 from django.utils import timezone
 
 from core.models import Term
@@ -82,91 +82,43 @@ class TermScope:
 
     def students(self, class_obj):
         """
-        Everyone who was in ``class_obj`` during this term: for this year,
-        students in it now plus those already promoted, repeated or graduated
-        out of it; for an earlier year, everyone enrolled in it that year.
+        Everyone in ``class_obj`` at any point during this term, from the
+        dated class records (students.rosters) - the same records the
+        attendance register reads. Includes students promoted, graduated or
+        gone since, and anyone who left during the term.
         """
-        from students.models import Enrollment, Student
-
-        in_class_that_year = Q(
-            enrollments__academic_year_id=self.term.academic_year_id,
-            enrollments__class_assigned=class_obj,
-        )
-        if not self.in_current_year:
-            return Student.objects.filter(in_class_that_year).distinct()
-        processed = (
-            Enrollment.Status.PROMOTED, Enrollment.Status.REPEATED, Enrollment.Status.GRADUATED,
-        )
-        moved_on = in_class_that_year & Q(enrollments__status__in=processed)
-        # Promoted (or repeated) into this class from another this year:
-        # their term was spent in that class, so they count there, not here
-        # (or recalculating this class would rewrite their report cards).
-        arrived = Enrollment.objects.filter(
-            academic_year_id=self.term.academic_year_id, status__in=processed,
-        ).exclude(class_assigned=class_obj).values('student_id')
-        # Admitted for next year (placed in a class whose promotion had
-        # started): no record this year, so they weren't here this term.
-        this_year = Enrollment.objects.filter(
-            academic_year_id=self.term.academic_year_id,
-        ).values('student_id')
-        joining_later = Enrollment.objects.filter(
-            academic_year__start_date__gt=self.term.academic_year.start_date,
-        ).exclude(student_id__in=this_year).values('student_id')
-        in_class_now = (
-            Q(current_class=class_obj, status=Student.Status.ACTIVE)
-            & ~Q(pk__in=arrived) & ~Q(pk__in=joining_later)
-        )
-        return Student.objects.filter(in_class_now | moved_on).distinct()
+        from students.rosters import students_in_term
+        return students_in_term(class_obj, self.term)
 
     def subject_students(self, class_subject):
-        """
-        ``students`` taking ``class_subject``. Students still in the class
-        need an active subject enrollment; for those who have moved on,
-        promotion switched theirs off, so any enrollment counts.
-        """
-        from academics.models import StudentSubjectEnrollment
+        """``students`` of its class taking ``class_subject`` during this term."""
+        from students.models import Student
+        from students.rosters import subject_takers
 
-        taking = StudentSubjectEnrollment.objects.filter(class_subject=class_subject)
-        active = taking.filter(is_active=True).values('student_id')
-        ever = taking.values('student_id')
-        roster = self.students(class_subject.class_assigned)
-        if not self.in_current_year:
-            return roster.filter(pk__in=ever)
-        return roster.filter(
-            Q(pk__in=active) | (~Q(current_class=class_subject.class_assigned) & Q(pk__in=ever))
-        )
+        takers = subject_takers([class_subject.pk], self.term.start_date, self.term.end_date)
+        return Student.objects.filter(pk__in=takers[class_subject.pk])
 
     def students_taking_subjects(self, class_obj):
         """
         ``students`` of ``class_obj``, leaving out anyone taking none of its
         subjects when the class uses subject enrollments (SHS electives).
         """
-        from academics.models import StudentSubjectEnrollment
+        from academics.models import ClassSubject, StudentSubjectEnrollment
+        from students.rosters import subject_takers
 
-        taking = StudentSubjectEnrollment.objects.filter(class_subject__class_assigned=class_obj)
         roster = self.students(class_obj)
-        if not taking.exists():
+        if not StudentSubjectEnrollment.objects.filter(class_subject__class_assigned=class_obj).exists():
             return roster
-        active = taking.filter(is_active=True).values('student_id')
-        ever = taking.values('student_id')
-        if not self.in_current_year:
-            return roster.filter(pk__in=ever)
-        return roster.filter(Q(pk__in=active) | (~Q(current_class=class_obj) & Q(pk__in=ever)))
+        cs_ids = list(ClassSubject.objects.filter(class_assigned=class_obj).values_list('pk', flat=True))
+        taking = set().union(*subject_takers(cs_ids, self.term.start_date, self.term.end_date).values())
+        return roster.filter(pk__in=taking)
 
     def class_of(self, student):
         """The class ``student`` was in during this term, or None."""
-        from students.models import Enrollment
-
-        if self.in_current_year and student.current_class_id:
-            enrolled_elsewhere = Enrollment.objects.filter(
-                student=student, academic_year_id=self.term.academic_year_id,
-            ).exclude(status=Enrollment.Status.ACTIVE).select_related('class_assigned').first()
-            # Promoted/repeated this year: their term was spent in the old class.
-            return enrolled_elsewhere.class_assigned if enrolled_elsewhere else student.current_class
-        enrollment = Enrollment.objects.filter(
-            student=student, academic_year_id=self.term.academic_year_id,
-        ).select_related('class_assigned').first()
-        return enrollment.class_assigned if enrollment else None
+        from students.rosters import class_during
+        return class_during(
+            student, self.term.start_date, self.term.end_date, fallback=self.in_current_year,
+        )
 
 
 def report_class(student, term):

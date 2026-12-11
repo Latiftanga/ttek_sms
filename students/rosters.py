@@ -8,11 +8,19 @@ mixed the two years between promotion and the year switch: a promoted
 student vanished from the old class's attendance and was billed at the new
 class's fees. Records keep them in the old class until next year's first
 day, and newcomers admitted for next year out until it starts.
+
+This is the one place that decides who is in a class: the attendance
+register asks for a day, the gradebook for a term, and both read the same
+records, so anyone on the register during a term is in that term's gradebook
+and the other way round. Lists don't filter on ``Student.status``: a student
+who leaves keeps the record of the days they were there (it's closed on
+their last day, not removed), so they stay on that term's gradebook and on
+the register up to their last day, and are on neither from the next term.
 """
 from django.db.models import Q
 from django.utils import timezone
 
-from students.models import Enrollment, Student
+from students.models import IN_SCHOOL_STATUSES, Enrollment, Student
 
 
 def _covering(start, end):
@@ -39,15 +47,19 @@ def _placed(records):
 
 
 def _without_records():
-    """Students with no class records at all (data from before records)."""
-    return Student.objects.filter(enrollments__isnull=True)
+    """
+    Students still at the school with no class records at all (data from
+    before records): placed by ``current_class``. With no dates to go by, a
+    leaver among them can't be placed in any term, so they're left out.
+    """
+    return Student.objects.filter(enrollments__isnull=True, status__in=IN_SCHOOL_STATUSES)
 
 
 def students_in_class(class_obj, on=None, *, until=None, classes=None):
     """
     Students in ``class_obj`` (or any of ``classes``) on the date ``on``
-    (default today), or at any point from ``on`` to ``until``. Callers add
-    their own status filter, e.g. ``.filter(status='active')``.
+    (default today), or at any point from ``on`` to ``until``. Leavers are
+    in it for the days up to their last day; no status filter is needed.
     """
     start = on or timezone.localdate()
     end = until or start
@@ -58,35 +70,42 @@ def students_in_class(class_obj, on=None, *, until=None, classes=None):
     return Student.objects.filter(Q(pk__in=records.values('student_id')) | Q(pk__in=legacy.values('pk')))
 
 
-def class_counts(classes, on=None, *, status='active'):
-    """{class id: number of students (with ``status``) in it on ``on``}."""
+def students_in_term(class_obj, term):
+    """Students in ``class_obj`` at any point during ``term``: its gradebook list."""
+    return students_in_class(class_obj, term.start_date, until=term.end_date)
+
+
+def class_counts(classes, on=None):
+    """{class id: number of students in it on ``on`` (default today)}."""
     from collections import Counter
 
     start = on or timezone.localdate()
     counts = Counter(
         _placed(_covering(start, start))
-        .filter(class_assigned__in=classes, student__status=status)
+        .filter(class_assigned__in=classes)
         .values_list('class_assigned_id', flat=True)
     )
     counts.update(
         _without_records()
-        .filter(current_class__in=classes, status=status)
+        .filter(current_class__in=classes)
         .values_list('current_class_id', flat=True)
     )
     return dict(counts)
 
 
-def class_during(student, start, end=None):
+def class_during(student, start, end=None, *, fallback=True):
     """
     The class ``student`` was in during ``start``..``end`` (the latest
     record overlapping it, e.g. the term being billed), else their class
-    today.
+    today (or None with ``fallback=False``).
     """
     record = (
         _covering(start, end or start).filter(student=student)
         .select_related('class_assigned').order_by('-entry_date').first()
     )
-    return record.class_assigned if record else student.current_class
+    if record:
+        return record.class_assigned
+    return student.current_class if fallback else None
 
 
 def members_during(class_ids, start, end):
@@ -102,3 +121,32 @@ def members_during(class_ids, start, end):
     ):
         members[class_id].add(student_id)
     return members
+
+
+def subject_takers(class_subject_ids, start, end):
+    """
+    {ClassSubject id: set of student ids} taking each subject at any point
+    from ``start`` to ``end``: in its class then (``members_during``), with
+    an active subject enrollment - or any, for those whose class is no
+    longer that one, since promotion or a change of class switches theirs
+    off. Score entry, imports and the missing-marks checks all use this.
+    """
+    from academics.models import StudentSubjectEnrollment
+
+    takers = {cs_id: set() for cs_id in class_subject_ids}
+    if not class_subject_ids:
+        return takers
+    rows = list(StudentSubjectEnrollment.objects.filter(class_subject_id__in=class_subject_ids).values(
+        'class_subject_id', 'class_subject__class_assigned_id', 'student_id', 'is_active',
+    ))
+    members = members_during({row['class_subject__class_assigned_id'] for row in rows}, start, end)
+    class_now = dict(
+        Student.objects.filter(pk__in={row['student_id'] for row in rows}).values_list('pk', 'current_class_id')
+    )
+    for row in rows:
+        class_id, student_id = row['class_subject__class_assigned_id'], row['student_id']
+        if student_id not in members[class_id]:
+            continue
+        if row['is_active'] or class_now.get(student_id) != class_id:
+            takers[row['class_subject_id']].add(student_id)
+    return takers

@@ -26,6 +26,7 @@ import pandas as pd
 from .models import SMSMessage, SMSTemplate, EmailMessage, Announcement, AnnouncementRead
 from .utils import normalize_phone_number, get_sms_gateway_status, get_email_gateway_status
 from students.models import Student, StudentGuardian
+from students.rosters import students_in_class
 from academics.models import Class, AttendanceRecord
 from teachers.models import Teacher
 
@@ -471,7 +472,8 @@ def class_recipients(request):
 
     try:
         class_obj = Class.objects.get(pk=class_id)
-        students = Student.objects.filter(current_class=class_obj, status='active')
+        # The class list today (students.rosters), as on the class page
+        students = students_in_class(class_obj).filter(status='active')
         total_students = students.count()
         # Count students with a primary guardian who has a phone number
         with_phone = students.filter(
@@ -1011,7 +1013,7 @@ def _get_students_for_scope(scope, scope_detail):
         except (ValueError, AttributeError):
             students = students.none()
     elif scope == 'class' and scope_detail:
-        students = students.filter(current_class_id=scope_detail)
+        students = students.filter(pk__in=students_in_class(None, classes=[scope_detail]).values('pk'))
     elif scope == 'individual' and scope_detail:
         ids = [i.strip() for i in scope_detail.split(',') if i.strip()]
         valid_ids = []
@@ -1077,7 +1079,7 @@ def announcement_recipients(request):
         except (ValueError, AttributeError):
             students_qs = students_qs.none()
     elif scope == 'class' and scope_detail:
-        students_qs = students_qs.filter(current_class_id=scope_detail)
+        students_qs = students_qs.filter(pk__in=students_in_class(None, classes=[scope_detail]).values('pk'))
     elif scope == 'individual' and scope_detail:
         ids = [i.strip() for i in scope_detail.split(',') if i.strip()]
         students_qs = students_qs.filter(pk__in=ids)

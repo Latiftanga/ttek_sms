@@ -20,6 +20,7 @@ from django.contrib import messages
 from django.core.paginator import Paginator
 
 from students.models import Enrollment, Student
+from students.rosters import class_counts, students_in_class
 
 from ..models import (
     Class, ClassSubject, AttendanceSession, AttendanceRecord,
@@ -32,12 +33,22 @@ from .base import admin_required, teacher_or_admin_required, htmx_render
 logger = logging.getLogger(__name__)
 
 
+def _with_student_counts(classes):
+    """
+    ``classes`` as a list, each with ``student_count``: the size of its
+    class list today (students.rosters), so it matches the list itself.
+    """
+    classes = list(classes)
+    counts = class_counts(classes)
+    for cls in classes:
+        cls.student_count = counts.get(cls.pk, 0)
+    return classes
+
+
 def get_classes_list_context():
     """Get context for classes list."""
-    classes = Class.objects.select_related('programme', 'class_teacher').annotate(
-        student_count=Count('students', filter=models.Q(students__status='active'))
-    ).order_by('level_number', 'section')
-    return {'classes': classes}
+    classes = Class.objects.select_related('programme', 'class_teacher').order_by('level_number', 'section')
+    return {'classes': _with_student_counts(classes)}
 
 
 def _safe_filename(name, extension):
@@ -54,9 +65,9 @@ def classes_list(request):
     level_filter = request.GET.get('level', '')  # Combined filter: "shs_1", "basic_3", etc.
 
     # Get classes with student counts
-    classes = Class.objects.select_related('programme', 'class_teacher').annotate(
-        student_count=Count('students', filter=models.Q(students__status='active'))
-    ).order_by('level_type', 'level_number', 'section')
+    classes = Class.objects.select_related('programme', 'class_teacher').order_by(
+        'level_type', 'level_number', 'section'
+    )
 
     # Apply search filter
     if search:
@@ -84,6 +95,7 @@ def classes_list(request):
     paginator = Paginator(classes, per_page)
     page_number = request.GET.get('page', 1)
     page_obj = paginator.get_page(page_number)
+    page_obj.object_list = _with_student_counts(page_obj.object_list)
 
     # Build subtitle - cache total_students to avoid querying twice
     total_classes = paginator.count
@@ -91,11 +103,10 @@ def classes_list(request):
 
     # Calculate comprehensive stats in a single aggregate query
     stats_agg = Class.objects.aggregate(
-        total_students=Count('students', filter=models.Q(students__status='active')),
         total_capacity=Sum('capacity'),
         classes_with_teacher=Count('id', filter=models.Q(class_teacher__isnull=False))
     )
-    total_students = stats_agg['total_students'] or 0
+    total_students = sum(class_counts(Class.objects.all()).values())
     total_capacity = stats_agg['total_capacity'] or 0
     classes_with_teacher = stats_agg['classes_with_teacher'] or 0
     fill_rate = round((total_students / total_capacity * 100), 1) if total_capacity > 0 else 0
@@ -322,10 +333,9 @@ def class_delete(request, pk):
 
 def get_register_tab_context(class_obj, request=None, page=1, search='', gender='', sort='name'):
     """Context for the Students/Register tab with pagination, search, filter and sort."""
-    students = Student.objects.filter(
-        current_class=class_obj,
-        status='active'
-    )
+    # The class list today (students.rosters): the same one the attendance
+    # register and gradebook read.
+    students = students_in_class(class_obj)
 
     # Gender breakdown (before filtering) - single aggregate query
     gender_stats = students.aggregate(
@@ -1324,10 +1334,7 @@ def class_export(request, pk):
     from openpyxl.utils import get_column_letter
     from django.http import HttpResponse as DjangoHttpResponse
     class_obj = get_object_or_404(Class, pk=pk)
-    students_qs = Student.objects.filter(
-        current_class=class_obj,
-        status='active'
-    ).order_by('last_name', 'first_name')
+    students_qs = students_in_class(class_obj).order_by('last_name', 'first_name')
 
     # Get stats upfront with single aggregate query
     student_stats = students_qs.aggregate(
@@ -1450,9 +1457,7 @@ def classes_bulk_export(request):
     level_filter = request.GET.get('level', '')
 
     # Get classes with student counts
-    classes = Class.objects.select_related('programme', 'class_teacher').annotate(
-        student_count=Count('students', filter=models.Q(students__status='active'))
-    ).order_by('level_number', 'section')
+    classes = Class.objects.select_related('programme', 'class_teacher').order_by('level_number', 'section')
 
     # Apply search filter
     if search:
@@ -1470,7 +1475,7 @@ def classes_bulk_export(request):
 
     # Build export data
     export_data = []
-    for cls in classes:
+    for cls in _with_student_counts(classes):
         export_data.append({
             'Class Name': cls.name,
             'Level Type': cls.get_level_type_display(),
@@ -1524,11 +1529,8 @@ def class_detail_pdf(request, pk):
 
     class_obj = get_object_or_404(Class, pk=pk)
 
-    # Get students (ordered)
-    students = Student.objects.filter(
-        current_class=class_obj,
-        status='active'
-    ).order_by('last_name', 'first_name')
+    # The class list today (students.rosters)
+    students = students_in_class(class_obj).order_by('last_name', 'first_name')
 
     # Get subjects
     subjects = ClassSubject.objects.filter(
