@@ -971,8 +971,9 @@ def assignment_edit(request, pk):
 @teacher_or_admin_required
 def assignment_delete(request, pk):
     """
-    Delete an assessment. Its scores, and their change history, go with it,
-    so a teacher can only delete one nobody has a score on yet.
+    Delete an assessment added by mistake or for practice - only while no
+    marks are entered on it, for admins too: marks are cleared on the score
+    sheet first, so deleting never takes marks with it.
     """
     if request.method != 'POST':
         return HttpResponse(status=405)
@@ -984,18 +985,12 @@ def assignment_delete(request, pk):
         return _inline_message(refusal)
 
     score_count = Score.objects.filter(assignment=assignment).count()
-    if score_count and not is_school_admin(request.user):
-        return _inline_message(
-            f'{assignment.name} already has {score_count} score{"s" if score_count != 1 else ""}. '
-            'Clear them first, or ask an admin to delete it.'
-        )
     if score_count:
-        logger.warning(
-            "Assessment '%s' deleted by %s with %s scores.", assignment.name, request.user, score_count,
+        return _inline_message(
+            f'{assignment.name} has {score_count} mark{"s" if score_count != 1 else ""} entered. '
+            'Clear them on the score sheet first, then delete it.'
         )
 
-    name, term = assignment.name, assignment.term
+    name = assignment.name
     assignment.delete()
-    if score_count:
-        mark_changed([class_obj.pk], term)
     return _inline_message(f'Deleted {name}', 'success', (class_obj, subject))

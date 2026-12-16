@@ -2383,16 +2383,42 @@ class ChangeAssessmentFromColumnTests(PastTermTestCase):
         Score.objects.create(student=self.esi, assignment=self.ct, points=10)
         self._login(self.teacher_user)
         response = self._delete()
-        self.assertIn('already has 1 score', response['HX-Trigger'])
+        self.assertIn('has 1 mark entered', response['HX-Trigger'])
         self.assertTrue(Assignment.objects.filter(pk=self.ct.pk).exists())
 
         Score.objects.filter(assignment=self.ct).delete()
         self._delete()
         self.assertFalse(Assignment.objects.filter(pk=self.ct.pk).exists())
 
-    def test_admin_can_delete_one_with_scores(self):
+    def test_teacher_clears_marks_on_the_sheet_then_deletes(self):
+        """Created by mistake and marks already entered: clearing them on
+        the score sheet is enough to delete it."""
+        self._login(self.teacher_user)
+        save = lambda points: self.client.post(reverse('gradebook:score_save'), {
+            'student_id': self.esi.pk, 'assignment_id': self.ct.pk, 'points': points,
+        }, HTTP_HX_REQUEST='true')
+        save('12')
+        self.assertTrue(Score.objects.filter(assignment=self.ct).exists())
+        sheet = self.client.get(reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk]))
+        self.assertContains(sheet, reverse('gradebook:assignment_delete', args=[self.ct.pk]))
+
+        save('')
+        self.assertFalse(Score.objects.filter(assignment=self.ct).exists())
+        response = self._delete()
+        self.assertIn('Deleted CT (Oct 01)', response['HX-Trigger'])
+        self.assertFalse(Assignment.objects.filter(pk=self.ct.pk).exists())
+
+    def test_admin_cannot_delete_one_with_marks_either(self):
+        """Marks are never lost by deleting an assessment: an admin clears
+        them first too (e.g. after showing teachers how to enter marks)."""
         Score.objects.create(student=self.esi, assignment=self.ct, points=10)
         self._login(self.admin)
+        response = self._delete()
+        self.assertIn('Clear them on the score sheet first', response['HX-Trigger'])
+        self.assertTrue(Assignment.objects.filter(pk=self.ct.pk).exists())
+        self.assertTrue(Score.objects.filter(assignment=self.ct).exists())
+
+        Score.objects.filter(assignment=self.ct).delete()
         response = self._delete()
         self.assertIn('Deleted CT (Oct 01)', response['HX-Trigger'])
         self.assertFalse(Assignment.objects.filter(pk=self.ct.pk).exists())

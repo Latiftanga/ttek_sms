@@ -2,20 +2,33 @@
 One edit form per assessment, shown above the score table while the
 surrounding Alpine scope's `editing` holds its id (set by clicking the
 assessment's column header). Saving or deleting reloads the table through
-assignmentsChanged. Teachers can only delete an assessment with no scores
-yet: deleting takes the scores and their change history with it. Admins can
-also move it to another category.
+assignmentsChanged. An assessment can only be deleted, by anyone, while no
+marks are entered on it, so Delete shows only then. The count of marks
+follows the sheet as marks are entered or cleared (any .score-input for
+the assessment on the page), so clearing the last mark brings Delete up
+without a reload; the server checks again. Admins can also move it to
+another category.
 Needs: assignments (with score_count and category_options), is_admin.
 {% endcomment %}
 {% for a in assignments %}
 <form x-show="editing === '{{ a.pk }}'" x-cloak
+      x-data="{
+          marks: {{ a.score_count }},
+          offSheet: 0,
+          boxes() { return Array.from(document.querySelectorAll(`.score-input[data-assignment='{{ a.pk }}']`)); },
+          filled() { return this.boxes().filter(i => i.value !== '').length; },
+          init() { this.offSheet = Math.max(0, this.marks - this.filled()); },
+          recount() { this.marks = this.offSheet + this.filled(); }
+      }"
+      @input.document="recount()" @change.document="recount()" @score-sheet-changed.document="recount()"
       class="flex flex-wrap items-end gap-2 sm:gap-3 p-3 border-b border-primary/20 bg-primary/5 rounded-t-box"
       hx-post="{% url 'gradebook:assignment_edit' a.pk %}" hx-swap="none">
     <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf_token }}">
     <div class="w-full text-sm">
         <i class="fa-solid fa-pen text-primary"></i>
         <span class="font-semibold">{{ a.name }}</span>
-        <span class="text-base-content/60">· {{ a.assessment_category.name }} · {{ a.score_count }} score{{ a.score_count|pluralize }} entered</span>
+        <span class="text-base-content/60">· {{ a.assessment_category.name }} ·
+            <span x-text="marks === 1 ? '1 mark entered' : marks + ' marks entered'">{{ a.score_count }} mark{{ a.score_count|pluralize }} entered</span></span>
     </div>
     {% if is_admin %}
     <label class="flex flex-col gap-1">
@@ -42,14 +55,13 @@ Needs: assignments (with score_count and category_options), is_admin.
         <button type="button" class="btn btn-ghost btn-sm" @click="editing = null">Cancel</button>
     </div>
     <span class="flex-1"></span>
-    {% if a.score_count and not is_admin %}
-    <span class="text-xs text-base-content/60 self-center">Has scores, so it can't be deleted. Ask an admin if it shouldn't be here.</span>
-    {% else %}
-    <button type="button" class="btn btn-sm btn-outline btn-error"
+    <span x-show="marks" class="text-xs text-base-content/60 self-center"{% if not a.score_count %} x-cloak{% endif %}>
+        Has marks entered, so it can't be deleted. Clear them on the score sheet to delete it.
+    </span>
+    <button type="button" class="btn btn-sm btn-outline btn-error" x-show="!marks"{% if a.score_count %} x-cloak{% endif %}
             hx-post="{% url 'gradebook:assignment_delete' a.pk %}" hx-swap="none"
-            hx-confirm="{% if a.score_count %}Delete {{ a.name }} and its {{ a.score_count }} score{{ a.score_count|pluralize }}? The scores and their change history will be gone for good.{% else %}Delete {{ a.name }}?{% endif %}">
+            hx-confirm="Delete {{ a.name }}?">
         <i class="fa-solid fa-trash"></i> Delete
     </button>
-    {% endif %}
 </form>
 {% endfor %}
