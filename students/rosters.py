@@ -70,6 +70,22 @@ def students_in_class(class_obj, on=None, *, until=None, classes=None):
     return Student.objects.filter(Q(pk__in=records.values('student_id')) | Q(pk__in=legacy.values('pk')))
 
 
+def starting_later(class_obj, after=None):
+    """
+    Records of students placed in ``class_obj`` who aren't on its list yet:
+    their record starts after ``after`` (default today) - a future admission
+    date, or a place in next year's class. Soonest first. Students already
+    on the list (e.g. repeating the class next year) aren't repeated here.
+    """
+    day = after or timezone.localdate()
+    return list(
+        _placed(Enrollment.objects.filter(class_assigned=class_obj, entry_date__gt=day, exit_date__isnull=True))
+        .exclude(student__in=students_in_class(class_obj, day))
+        .select_related('student', 'academic_year')
+        .order_by('entry_date', 'student__first_name', 'student__last_name')
+    )
+
+
 def students_in_term(class_obj, term):
     """Students in ``class_obj`` at any point during ``term``: its gradebook list."""
     return students_in_class(class_obj, term.start_date, until=term.end_date)

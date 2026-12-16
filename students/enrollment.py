@@ -45,6 +45,68 @@ def default_entry_date(class_obj, current_year, today=None, admitted=None, year=
     return year, min(max(admitted or today, year.start_date), year.end_date)
 
 
+def latest_admission_date():
+    """
+    The latest admission date the school can give: the end of the last
+    school year set up (the current one, or next year once it exists).
+    Later than that is a slip of the year (2029 for 2026), and the student
+    would be off every class list until then. None with no current year.
+    """
+    from core.models import AcademicYear
+
+    current_year = AcademicYear.get_current()
+    if current_year is None:
+        return None
+    return (
+        AcademicYear.objects.filter(start_date__gte=current_year.start_date)
+        .order_by('-end_date').values_list('end_date', flat=True).first()
+    )
+
+
+def follow_admission_date(student):
+    """
+    Move the start of a new student's class record to their admission date,
+    after it's corrected. Only while that record is their one and only:
+    once they've moved on, it's history, and the date admitted no longer
+    says when they started in their class. Never later than a day they were
+    already marked in the class, so a register they're on keeps them.
+    Returns the record if its start moved, else None.
+    """
+    from django.db.models import Min
+    from academics.models import AttendanceRecord
+    from core.models import AcademicYear
+
+    records = list(Enrollment.objects.filter(student=student).select_related('academic_year', 'class_assigned')[:2])
+    if len(records) != 1 or not student.admission_date:
+        return None
+    record = records[0]
+    if record.entry_type != EntryType.NEW_ADMISSION or record.exit_type is not None:
+        return None
+    _, start = default_entry_date(
+        record.class_assigned, AcademicYear.get_current() or record.academic_year,
+        admitted=student.admission_date, year=record.academic_year,
+    )
+    first_marked = AttendanceRecord.objects.filter(
+        student=student, session__class_assigned=record.class_assigned,
+    ).aggregate(day=Min('session__date'))['day']
+    if first_marked and first_marked < start:
+        start = max(first_marked, record.academic_year.start_date)
+    if start == record.entry_date:
+        return None
+    record.entry_date = start
+    record.save(update_fields=['entry_date', 'updated_at'])
+    return record
+
+
+def starts_later(student, today=None):
+    """The student's open class record that hasn't started yet (so they're on no class list), or None."""
+    today = today or timezone.localdate()
+    return (
+        open_records(student).filter(entry_date__gt=today)
+        .select_related('class_assigned').order_by('entry_date').first()
+    )
+
+
 def close(enrollment, exit_type, *, on, reason='', by=None):
     """End ``enrollment`` on ``on`` (the first day they're no longer in the class)."""
     enrollment.exit_type = exit_type

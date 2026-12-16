@@ -20,7 +20,7 @@ from django.contrib import messages
 from django.core.paginator import Paginator
 
 from students.models import Enrollment, Student
-from students.rosters import class_counts, students_in_class
+from students.rosters import class_counts, starting_later, students_in_class
 
 from ..models import (
     Class, ClassSubject, AttendanceSession, AttendanceRecord,
@@ -394,6 +394,9 @@ def get_register_tab_context(class_obj, request=None, page=1, search='', gender=
             'female': female_count,
         },
         'manual_subjects': manual_subjects,
+        # Placed in the class but not on its list yet (a later admission
+        # date, or next year's class), so they don't look lost
+        'starting_later': starting_later(class_obj),
     }
 
 

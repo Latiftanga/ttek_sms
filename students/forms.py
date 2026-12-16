@@ -209,6 +209,22 @@ class StudentForm(forms.ModelForm):
                 )
         return photo
 
+    def clean_admission_date(self):
+        """
+        Not after the last school year set up: a date like 2029 is a slip of
+        the year, and the student would be on no class list until then.
+        """
+        from students.enrollment import latest_admission_date
+
+        admitted = self.cleaned_data.get('admission_date')
+        latest = latest_admission_date()
+        if admitted and latest and admitted > latest:
+            raise forms.ValidationError(
+                f"{admitted:%-d %b %Y} is after the last school year set up ends "
+                f"({latest:%-d %b %Y}). Check the year."
+            )
+        return admitted
+
     def clean_phone(self):
         """Validate and normalize student phone number (optional field)."""
         phone = self.cleaned_data.get('phone')

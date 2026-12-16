@@ -110,6 +110,17 @@ def index(request):
     )
 
 
+def _warn_if_starting_later(request, student):
+    """Say so when a student saved into a class isn't on its class list yet."""
+    later = records.starts_later(student)
+    if later:
+        messages.warning(
+            request,
+            f"{student.first_name} starts in {later.class_assigned.name} on "
+            f"{later.entry_date:%-d %b %Y}, and isn't on its class list until then.",
+        )
+
+
 @admin_required
 def student_create(request):
     """Create a new student."""
@@ -150,6 +161,7 @@ def student_create(request):
             StudentSubjectEnrollment.enroll_student_in_class_subjects(
                 student, student.current_class
             )
+        _warn_if_starting_later(request, student)
         # Redirect to edit page to add guardians
         return redirect('students:student_edit', pk=student.pk)
 
@@ -217,10 +229,15 @@ def student_edit(request, pk):
         if created:
             student.current_class = enrollment.class_assigned
             student.save()
+        # A corrected admission date moves the start of a new student's
+        # class record too, or they'd stay off the class list until the old date
+        if 'admission_date' in form.changed_data:
+            records.follow_admission_date(student)
         # Sync enrollments: deactivate old class, create/reactivate new class
         StudentSubjectEnrollment.sync_enrollments_for_student(
             student, new_class=student.current_class, old_class=old_class
         )
+        _warn_if_starting_later(request, student)
         return redirect('students:student_detail', pk=student.pk)
 
     return htmx_render(

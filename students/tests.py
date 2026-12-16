@@ -3535,3 +3535,131 @@ class CurrentTermBelongsToCurrentYearTests(PromotionTestCase):
         self.client.post(reverse('core:academic_year_set_current', args=[self.current_year.pk]), HTTP_HX_REQUEST='true')
 
         self.assertEqual(Term.objects.get(is_current=True), self.old_term3)
+
+
+class AdmissionDateStartTests(PromotionTestCase):
+    """
+    A student's class record starts on their admission date, and the class
+    list only shows records that have started. A school gave two new Creche
+    pupils admission dates in 2027 and 2029 by mistake: they were saved but
+    missing from the class page, and correcting the date didn't help.
+    """
+
+    TODAY = date(2024, 12, 16)
+
+    def setUp(self):
+        super().setUp()
+        today = patch('django.utils.timezone.localdate', return_value=self.TODAY)
+        today.start()
+        self.addCleanup(today.stop)
+
+    def _form(self, admitted, **extra):
+        data = {
+            'first_name': 'Esi', 'last_name': 'Owusu', 'date_of_birth': '2022-03-01',
+            'gender': 'F', 'admission_number': 'NEW-100', 'admission_date': admitted,
+            'current_class': self.class_b1.pk, 'status': Student.Status.ACTIVE,
+        }
+        data.update(extra)
+        return data
+
+    def _create(self, admitted):
+        response = self.client.post(reverse('students:student_create'), self._form(admitted))
+        return response, Student.objects.filter(admission_number='NEW-100').first()
+
+    def _messages(self, response):
+        """Messages this request added (not ones left from an earlier page)."""
+        return [str(m) for m in response.wsgi_request._messages._queued_messages]
+
+    def _on_class_list(self, student):
+        from students.rosters import students_in_class
+        return students_in_class(self.class_b1).filter(pk=student.pk).exists()
+
+    def test_admission_date_after_last_school_year_is_refused(self):
+        # The last year set up (2025/2026) ends 31 Jul 2026
+        response, student = self._create('2029-01-05')
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(student)
+        self.assertContains(response, 'Check the year')
+        response, student = self._create('2026-07-31')
+        self.assertIsNotNone(student)
+
+    def test_no_limit_without_a_current_year(self):
+        AcademicYear.objects.update(is_current=False)
+        cache.clear()
+        _, student = self._create('2029-01-05')
+        self.assertIsNotNone(student)
+
+    def test_later_admission_date_warns_and_is_listed_as_starting_later(self):
+        response, student = self._create('2025-01-06')
+        self.assertIsNotNone(student)
+        self.assertIn(
+            f"Esi starts in {self.class_b1.name} on 6 Jan 2025, and isn't on its class list until then.",
+            self._messages(response),
+        )
+        self.assertFalse(self._on_class_list(student))
+
+        page = self.client.get(reverse('academics:class_register', args=[self.class_b1.pk]))
+        self.assertEqual([r.student for r in page.context['starting_later']], [student])
+        self.assertContains(page, 'Starting later (1)')
+        self.assertContains(page, 'From 6 Jan 2025')
+        self.assertNotContains(page, '· 2024/2025')  # this year: no year named
+
+    def test_admitted_today_no_warning_and_not_starting_later(self):
+        response, student = self._create('2024-12-16')
+        self.assertTrue(self._on_class_list(student))
+        self.assertFalse(any('class list until' in m for m in self._messages(response)))
+        page = self.client.get(reverse('academics:class_register', args=[self.class_b1.pk]))
+        self.assertEqual(page.context['starting_later'], [])
+        self.assertNotContains(page, 'Starting later')
+
+    def test_correcting_the_admission_date_puts_them_on_the_class_list(self):
+        _, student = self._create('2025-06-02')
+        self.assertFalse(self._on_class_list(student))
+
+        response = self.client.post(
+            reverse('students:student_edit', args=[student.pk]), self._form('2024-12-02'),
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Enrollment.objects.get(student=student).entry_date, date(2024, 12, 2))
+        self.assertTrue(self._on_class_list(student))
+        self.assertFalse(any('class list until' in m for m in self._messages(response)))
+
+    def test_correction_never_starts_after_a_day_already_marked(self):
+        from academics.models import AttendanceRecord, AttendanceSession
+        _, student = self._create('2024-12-02')
+        session = AttendanceSession.objects.create(
+            class_assigned=self.class_b1, date=date(2024, 12, 3),
+            session_type=AttendanceSession.SessionType.DAILY,
+        )
+        AttendanceRecord.objects.create(session=session, student=student, status='P')
+
+        self.client.post(reverse('students:student_edit', args=[student.pk]), self._form('2025-01-10'))
+
+        self.assertEqual(Enrollment.objects.get(student=student).entry_date, date(2024, 12, 3))
+        self.assertTrue(self._on_class_list(student))
+
+    def test_record_of_a_student_who_has_moved_on_is_left_alone(self):
+        from students.enrollment import follow_admission_date
+        student, record = self.create_student_with_enrollment('Kojo', 'OLD-001', self.class_b1)
+        Enrollment.objects.filter(pk=record.pk).update(entry_date=date(2024, 9, 2), entry_type='new_admission')
+        Enrollment.objects.create(
+            student=student, academic_year=self.next_year, class_assigned=self.class_b2,
+            entry_date=self.next_year.start_date, entry_type='promoted', status=Enrollment.Status.ACTIVE,
+        )
+        student.admission_date = date(2024, 11, 1)
+        student.save()
+
+        self.assertIsNone(follow_admission_date(student))
+        self.assertEqual(Enrollment.objects.get(pk=record.pk).entry_date, date(2024, 9, 2))
+
+    def test_place_in_next_years_class_names_the_year(self):
+        student, _ = self.create_student_with_enrollment('Kojo', 'OLD-002', self.class_b2)
+        Enrollment.objects.filter(student=student).update(
+            academic_year=self.next_year, class_assigned=self.class_b1,
+            entry_date=self.next_year.start_date, entry_type='new_admission',
+        )
+        student.current_class = self.class_b1
+        student.save()
+        page = self.client.get(reverse('academics:class_register', args=[self.class_b1.pk]))
+        self.assertContains(page, 'From 1 Sep 2025 · 2025/2026')
+

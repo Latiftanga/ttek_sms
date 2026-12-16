@@ -165,3 +165,23 @@
     </div>
 </div>
 {% endif %}
+
+{# Placed in this class but not on its list yet: a later admission date, or #}
+{# next year's class. Without this they looked lost. #}
+{% if starting_later %}
+<div class="border-t border-base-200 p-3">
+    <h3 class="text-xs font-semibold uppercase tracking-wide text-base-content/60 mb-2">
+        <i class="fa-solid fa-hourglass-start mr-1"></i>Starting later ({{ starting_later|length }})
+    </h3>
+    <ul class="space-y-1">
+        {% for record in starting_later %}
+        <li class="flex items-center justify-between gap-3 text-sm">
+            <a href="{% url 'students:student_detail' record.student.pk %}" class="link link-hover truncate">{{ record.student.full_name }}</a>
+            <span class="text-xs text-base-content/60 shrink-0">
+                From {{ record.entry_date|date:"j M Y" }}{% if not record.academic_year.is_current %} · {{ record.academic_year.name }}{% endif %}
+            </span>
+        </li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
