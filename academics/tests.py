@@ -1669,6 +1669,94 @@ class AttendanceReportsDefaultRangeTests(AcademicsTestCase):
         self.assertEqual(self._range(date(2024, 8, 20)), ('2024-07-21', '2024-08-20'))
 
 
+class MyAttendanceRangeTests(AcademicsTestCase):
+    """
+    A teacher's My Attendance page counts over the same range as the
+    attendance reports (the current term so far), not the last 30 days, and
+    counts only registers that were saved - teachers saw different numbers
+    of registers on the two pages.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.term = Term.objects.create(
+            academic_year=self.current_year, name='Term 1', term_number=1,
+            start_date=date(2024, 9, 2), end_date=date(2024, 12, 20),
+            is_current=True,
+        )
+        self.klass = self.create_class('basic', 1)
+        self.klass.class_teacher = self.teacher
+        self.klass.save(update_fields=['class_teacher'])
+        self.student = self.create_student('Ama', 'STU-310', class_obj=self.klass)
+        user = User.objects.create_user(email='range@school.com', password='testpass123', is_teacher=True)
+        self.teacher.user = user
+        self.teacher.save(update_fields=['user'])
+        self.client.login(email='range@school.com', password='testpass123')
+
+    def _register(self, day, saved=True):
+        session = AttendanceSession.objects.create(
+            class_assigned=self.klass, date=day,
+            session_type=AttendanceSession.SessionType.DAILY,
+            created_by=self.teacher,
+        )
+        if saved:
+            AttendanceRecord.objects.create(session=session, student=self.student, status='P')
+        return session
+
+    def _get(self, today, url_name='core:my_attendance', query=''):
+        from unittest import mock
+        with mock.patch('django.utils.timezone.localdate', return_value=today):
+            return self.client.get(reverse(url_name) + query)
+
+    def test_defaults_to_term_so_far(self):
+        ctx = self._get(date(2024, 12, 11)).context
+        self.assertEqual((ctx['date_from'], ctx['date_to']), ('2024-09-02', '2024-12-11'))
+        self.assertEqual(ctx['range_label'], 'This term')
+
+    def test_same_range_as_attendance_reports(self):
+        today = date(2024, 12, 11)
+        mine = self._get(today).context
+        reports = self._get(today, 'academics:attendance_reports').context
+        self.assertEqual(
+            (mine['date_from'], mine['date_to']),
+            (reports['date_from'], reports['date_to']),
+        )
+
+    def test_counts_registers_from_earlier_in_the_term(self):
+        self._register(date(2024, 9, 3))    # over 30 days before "today"
+        self._register(date(2024, 12, 10))
+        ctx = self._get(date(2024, 12, 11)).context
+        self.assertEqual(ctx['stats']['total_sessions'], 2)
+        item = next(i for i in ctx['class_summary'] if i['class'].pk == self.klass.pk)
+        self.assertEqual(item['sessions'], 2)
+
+    def test_unsaved_register_is_not_counted(self):
+        self._register(date(2024, 12, 9))
+        self._register(date(2024, 12, 10), saved=False)  # opened, never saved
+        ctx = self._get(date(2024, 12, 11)).context
+        self.assertEqual(ctx['stats']['total_sessions'], 1)
+        self.assertEqual([r['session'].date for r in ctx['recent_data']], [date(2024, 12, 9)])
+        item = next(i for i in ctx['class_summary'] if i['class'].pk == self.klass.pk)
+        self.assertEqual(item['sessions'], ctx['stats']['total_sessions'])
+
+    def test_label_says_last_30_days_before_term_starts(self):
+        ctx = self._get(date(2024, 8, 20)).context
+        self.assertEqual((ctx['date_from'], ctx['date_to']), ('2024-07-21', '2024-08-20'))
+        self.assertEqual(ctx['range_label'], 'Last 30 days')
+
+    def test_chosen_dates_are_named(self):
+        response = self._get(date(2024, 12, 11), query='?date_from=2024-11-01&date_to=2024-11-30')
+        self.assertEqual(response.context['range_label'], '1 Nov – 30 Nov')
+        self.assertContains(response, '1 Nov – 30 Nov')
+        self.assertNotContains(response, 'Last 30 days')
+
+    def test_bad_dates_fall_back_to_the_term(self):
+        response = self._get(date(2024, 12, 11), query='?date_from=nonsense&date_to=2024-13-40')
+        self.assertEqual(response.status_code, 200)
+        ctx = response.context
+        self.assertEqual((ctx['date_from'], ctx['date_to']), ('2024-09-02', '2024-12-11'))
+
+
 class AttendanceDoneStatusReflectsRecordsTests(AcademicsTestCase):
     """
     Opening the "take attendance" screen (a GET request) proactively

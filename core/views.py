@@ -2735,8 +2735,7 @@ def my_qualifications(request):
 @login_required
 def my_attendance(request):
     """Teacher's attendance dashboard - view and take attendance for assigned classes."""
-    from django.db.models import Count, Q
-    from datetime import timedelta
+    from django.db.models import Count, Exists, OuterRef, Q
     from academics.models import (
         Class, ClassSubject, AttendanceSession, AttendanceRecord,
         TimetableEntry
@@ -2767,12 +2766,32 @@ def my_attendance(request):
     date_from = request.GET.get('date_from', '')
     date_to = request.GET.get('date_to', '')
 
-    # Default date range: last 30 days
+    # Default date range: the current term so far - the same range the
+    # attendance reports pages use, so a teacher sees the same counts on
+    # both (this page used the last 30 days, the reports the term).
+    from datetime import date as dt_parse_date
+    from academics.utils import default_report_range
     today = timezone.localdate()
-    if not date_from:
-        date_from = (today - timedelta(days=30)).isoformat()
-    if not date_to:
-        date_to = today.isoformat()
+    default_from, default_to = default_report_range(today)
+
+    def _picked(raw, default):
+        try:
+            return dt_parse_date.fromisoformat(raw) if raw else default
+        except ValueError:
+            return default
+
+    range_from = _picked(date_from, default_from)
+    range_to = _picked(date_to, default_to)
+    date_from, date_to = range_from.isoformat(), range_to.isoformat()
+
+    # What the figures cover, in words, for the page's labels
+    current_term = Term.objects.filter(is_current=True).first()
+    if (range_from, range_to) != (default_from, default_to):
+        range_label = f"{range_from.strftime('%-d %b')} – {range_to.strftime('%-d %b')}"
+    elif current_term and current_term.start_date == default_from:
+        range_label = 'This term'
+    else:
+        range_label = 'Last 30 days'
 
     # Selected date for the "Today" tab — supports backdating within the current term
     from datetime import datetime as dt_parse
@@ -2786,7 +2805,6 @@ def my_attendance(request):
         except ValueError:
             selected_date = today
 
-    current_term = Term.objects.filter(is_current=True).first()
     if current_term and selected_date < current_term.start_date:
         past_term_ok = (
             SchoolSettings.load().allow_past_term_attendance
@@ -2954,9 +2972,13 @@ def my_attendance(request):
             'is_per_lesson': is_per_lesson,
         })
 
-    # Base sessions queryset with filters
+    # Base sessions queryset with filters. Only registers that were saved:
+    # opening the take-attendance screen creates a session with no records,
+    # and counting those made "Registers taken" larger than the per-class
+    # counts and the class page's history.
     sessions_qs = AttendanceSession.objects.filter(
-        class_assigned_id__in=all_class_ids
+        Exists(AttendanceRecord.objects.filter(session=OuterRef('pk'))),
+        class_assigned_id__in=all_class_ids,
     ).select_related('class_assigned')
 
     if date_from:
@@ -3039,6 +3061,7 @@ def my_attendance(request):
         'class_filter': class_filter,
         'date_from': date_from,
         'date_to': date_to,
+        'range_label': range_label,
         'today': today,
         'selected_date': selected_date,
         'current_term': current_term,

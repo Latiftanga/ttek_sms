@@ -27,7 +27,7 @@ from ..utils import (
     should_use_lesson_attendance, get_students_for_lesson, get_lesson_attendance_stats,
     validate_status, term_date_error, nearest_valid_attendance_date,
     nearest_valid_lesson_date, pickable_attendance_dates, blocked_redirect,
-    save_attendance_records, resolve_reload_target,
+    save_attendance_records, resolve_reload_target, default_report_range,
 )
 from .base import admin_required, is_school_admin, teacher_or_admin_required, htmx_render
 
@@ -788,19 +788,6 @@ def class_weekly_attendance_report(request, pk):
 
 # ============ ATTENDANCE REPORTS ============
 
-def _default_report_range(today):
-    """
-    The date range attendance reports cover when none is picked: the current
-    term so far (its start to today, or to its end once it's over). With no
-    current term, or one that hasn't started yet, the last 30 days.
-    """
-    from core.models import Term
-    term = Term.objects.filter(is_current=True).first()
-    if term and term.start_date <= today:
-        return term.start_date, min(today, term.end_date)
-    return today - timedelta(days=30), today
-
-
 @login_required
 @teacher_or_admin_required
 def attendance_reports(request):
@@ -819,7 +806,7 @@ def attendance_reports(request):
 
     # Default date range: the current term so far
     today = timezone.localdate()
-    default_from, default_to = _default_report_range(today)
+    default_from, default_to = default_report_range(today)
     if not date_from:
         date_from = default_from.isoformat()
     if not date_to:
@@ -1258,7 +1245,7 @@ def attendance_export(request):
 
     # Default date range: the current term so far, as on the reports page
     today = timezone.localdate()
-    default_from, default_to = _default_report_range(today)
+    default_from, default_to = default_report_range(today)
     if not date_from:
         date_from = default_from.isoformat()
     if not date_to:
@@ -1432,7 +1419,7 @@ def student_attendance_detail(request, student_id):
 
     # Default date range: the current term so far
     today = timezone.localdate()
-    default_from, default_to = _default_report_range(today)
+    default_from, default_to = default_report_range(today)
     if not date_from:
         date_from = default_from.isoformat()
     if not date_to:

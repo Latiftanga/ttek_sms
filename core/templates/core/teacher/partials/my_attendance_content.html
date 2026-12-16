@@ -134,7 +134,7 @@
             {% else %}
             <div class="text-2xl font-bold text-base-content/30">–</div>
             {% endif %}
-            <div class="text-xs text-base-content/60">Present, last 30 days</div>
+            <div class="text-xs text-base-content/60">Present · {{ range_label }}</div>
         </div>
     </div>
     {% endif %}
@@ -281,7 +281,7 @@
 
                         <div class="flex items-center gap-2 shrink-0">
                             <div class="tooltip tooltip-left"
-                                 data-tip="{{ form_class.present }} present, {{ form_class.absent }} absent over {{ form_class.sessions }} register{{ form_class.sessions|pluralize }} (last 30 days)">
+                                 data-tip="{{ form_class.present }} present, {{ form_class.absent }} absent over {{ form_class.sessions }} register{{ form_class.sessions|pluralize }} ({{ range_label }})">
                                 <div class="radial-progress text-xs {% if form_class.rate >= 80 %}text-success{% elif form_class.rate >= 60 %}text-warning{% else %}text-error{% endif %}"
                                      style="--value:{{ form_class.rate }}; --size:2.5rem; --thickness:3px;"
                                      role="progressbar">
@@ -445,7 +445,7 @@
                     <i class="fa-solid fa-chart-bar text-primary"></i>
                     By class
                 </h2>
-                <span class="text-xs text-base-content/60">Last 30 days</span>
+                <span class="text-xs text-base-content/60">{{ range_label }}</span>
             </div>
 
             {% if class_summary %}

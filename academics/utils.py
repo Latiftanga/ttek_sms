@@ -441,6 +441,21 @@ def resolve_reload_target(request):
 ATTENDANCE_SAVED_HEADER = 'X-Attendance-Saved'
 
 
+def default_report_range(today):
+    """
+    The date range attendance figures cover when none is picked: the current
+    term so far (its start to today, or to its end once it's over). With no
+    current term, or one that hasn't started yet, the last 30 days. The
+    reports pages and a teacher's My Attendance use this one range, so they
+    count the same registers.
+    """
+    from core.models import Term
+    term = Term.objects.filter(is_current=True).first()
+    if term and term.start_date <= today:
+        return term.start_date, min(today, term.end_date)
+    return today - timedelta(days=30), today
+
+
 def teacher_takes_registers(teacher):
     """
     Does this teacher take any attendance register, on any day? A class's
