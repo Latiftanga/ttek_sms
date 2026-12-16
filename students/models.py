@@ -88,6 +88,10 @@ class Guardian(models.Model):
         GRANDFATHER = 'grandfather', _('Grandfather')
         GRANDMOTHER = 'grandmother', _('Grandmother')
         GUARDIAN = 'guardian', _('Guardian')
+        # Besides family: who recommended the child, and who answers for
+        # them (often the fees)
+        REFEREE = 'referee', _('Referee')
+        GUARANTOR = 'guarantor', _('Guarantor')
         OTHER = 'other', _('Other')
 
     # Link to User account for portal access
@@ -109,6 +113,9 @@ class Guardian(models.Model):
     # Personal Information
     full_name = models.CharField(_("full name"), max_length=255)
     phone_number = models.CharField(_("phone number"), max_length=20, unique=True)
+    # More ways to reach them, as written. Never used for SMS or for
+    # recognising a guardian: phone_number is their one main number.
+    other_phones = models.CharField(_("other phone numbers"), max_length=100, blank=True)
     email = models.EmailField(_("email address"), blank=True, null=True)
     occupation = models.CharField(_("occupation"), max_length=100, blank=True)
     religion = models.CharField(_("religion"), max_length=50, blank=True)
@@ -264,7 +271,8 @@ class Student(models.Model):
     first_name = models.CharField(max_length=100)
     middle_name = models.CharField(max_length=100, blank=True)
     last_name = models.CharField(max_length=100)
-    date_of_birth = models.DateField()
+    # Optional: schools moving in often don't have it; the office adds it later
+    date_of_birth = models.DateField(null=True, blank=True)
     gender = models.CharField(max_length=1, choices=Gender.choices)
     photo = models.ImageField(upload_to='students/photos/', blank=True, null=True)
 
@@ -390,8 +398,10 @@ class Student(models.Model):
 
     @property
     def age(self):
-        """Calculate student's age in whole years."""
+        """Student's age in whole years, or None when their date of birth isn't known."""
         from datetime import date
+        if not self.date_of_birth:
+            return None
         today = date.today()
         return today.year - self.date_of_birth.year - (
             (today.month, today.day) < (self.date_of_birth.month, self.date_of_birth.day)

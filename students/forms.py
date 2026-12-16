@@ -70,11 +70,12 @@ class GuardianForm(forms.ModelForm):
     class Meta:
         model = Guardian
         fields = [
-            'full_name', 'phone_number', 'email', 'occupation', 'religion', 'address'
+            'full_name', 'phone_number', 'other_phones', 'email', 'occupation', 'religion', 'address'
         ]
         widgets = {
             'full_name': forms.TextInput(attrs={'placeholder': 'Full name'}),
             'email': forms.EmailInput(attrs={'placeholder': 'Email (optional)'}),
+            'other_phones': forms.TextInput(attrs={'placeholder': 'Other numbers (optional)'}),
             'occupation': forms.TextInput(attrs={'placeholder': 'Occupation (optional)'}),
             'religion': forms.TextInput(attrs={'placeholder': 'Religion (optional)'}),
             'address': forms.Textarea(attrs={'rows': 2, 'placeholder': 'Address (optional)'}),

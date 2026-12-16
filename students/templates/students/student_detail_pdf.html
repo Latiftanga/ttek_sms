@@ -468,7 +468,7 @@
                 <div class="info-row">
                     <div class="info-cell" style="width: 33%; border: none;">
                         <span class="label">Date of Birth</span>
-                        <span class="value">{{ student.date_of_birth|date:"M j, Y" }}</span>
+                        <span class="value">{{ student.date_of_birth|date:"M j, Y"|default:"Not set" }}</span>
                     </div>
                     <div class="info-cell" style="width: 33%; border: none;">
                         <span class="label">Age</span>

@@ -1,4 +1,6 @@
-<h3 class="text-lg font-bold mb-4">Bulk Import Students</h3>
+{# Bringing students in: download the student form, fill it in, upload it (students.import_template) #}
+<h3 class="text-lg font-bold mb-1">Import students</h3>
+<p class="text-sm text-base-content/60 mb-4">Add many students and their guardians at once from an Excel file.</p>
 
 <form method="post"
       action="{% url 'students:bulk_import' %}"
@@ -9,68 +11,45 @@
       enctype="multipart/form-data">
     {% csrf_token %}
 
-    <div class="space-y-4">
-        <!-- Download Template -->
-        <div class="alert alert-info py-3">
-            <i class="fa-solid fa-circle-info"></i>
-            <div>
-                <p class="text-sm">Download the template and fill in student data.</p>
-                <a href="{% url 'students:bulk_import_template' %}"
-                   class="link link-primary text-sm font-medium">
-                    <i class="fa-solid fa-download"></i> Download Template (.xlsx)
+    <ol class="space-y-4">
+        <li class="flex gap-3">
+            <span class="w-7 h-7 rounded-full bg-primary text-primary-content flex items-center justify-center text-sm font-bold shrink-0">1</span>
+            <div class="flex-1">
+                <p class="font-medium">Download the student form</p>
+                <p class="text-xs text-base-content/60 mb-2">It already lists your classes. One sheet is for students, one for their guardians.</p>
+                <a href="{% url 'students:bulk_import_template' %}" class="btn btn-outline btn-sm">
+                    <i class="fa-solid fa-download"></i> Student form (Excel)
                 </a>
             </div>
-        </div>
-
-        <!-- File Upload -->
-        <div>
-            <label class="text-sm font-medium mb-2 block">Upload File</label>
-            <input type="file"
-                   name="file"
-                   accept=".xlsx,.csv"
-                   class="file-input file-input-bordered w-full"
-                   required />
-            <p class="text-xs text-base-content/60 mt-1">Accepts .xlsx or .csv files</p>
-        </div>
-
-        <!-- Expected Columns -->
-        <div class="collapse collapse-arrow bg-base-200">
-            <input type="checkbox" />
-            <div class="collapse-title text-sm font-medium">
-                <i class="fa-solid fa-table-columns mr-2"></i>
-                Expected Columns
+        </li>
+        <li class="flex gap-3">
+            <span class="w-7 h-7 rounded-full bg-primary text-primary-content flex items-center justify-center text-sm font-bold shrink-0">2</span>
+            <div class="flex-1">
+                <p class="font-medium">Fill it in</p>
+                <p class="text-xs text-base-content/60">One row per child on "Students". One row per guardian on "Guardians": father, mother, aunt... as many as you like. The first sheet explains how.</p>
             </div>
-            <div class="collapse-content">
-                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
-                    {% for col in expected_columns %}
-                    <div class="flex items-center gap-1">
-                        <i class="fa-solid fa-check text-success"></i>
-                        <span>{{ col }}</span>
-                    </div>
-                    {% endfor %}
-                </div>
-                <p class="text-xs text-base-content/60 mt-2">
-                    <strong>Required:</strong> first_name, last_name, date_of_birth, gender, guardian_name, guardian_phone, admission_number, admission_date
-                </p>
-                <p class="text-xs text-base-content/60 mt-1">
-                    <strong>Optional:</strong> student_email (creates portal login if provided)
-                </p>
+        </li>
+        <li class="flex gap-3">
+            <span class="w-7 h-7 rounded-full bg-primary text-primary-content flex items-center justify-center text-sm font-bold shrink-0">3</span>
+            <div class="flex-1">
+                <p class="font-medium mb-2">Upload it</p>
+                <input type="file" name="file" accept=".xlsx,.csv" class="file-input file-input-bordered w-full" required />
+                <p class="text-xs text-base-content/60 mt-1">Nothing is saved yet: you'll see what will be added first.</p>
             </div>
-        </div>
+        </li>
+    </ol>
 
-        {% if error %}
-        <div class="alert alert-error py-2 text-sm">
-            <i class="fa-solid fa-exclamation-circle"></i>
-            <span>{{ error }}</span>
-        </div>
-        {% endif %}
+    {% if error %}
+    <div class="alert alert-error py-2 text-sm mt-4">
+        <i class="fa-solid fa-exclamation-circle"></i>
+        <span>{{ error }}</span>
     </div>
+    {% endif %}
 
     <div class="modal-action">
-        <button type="button" class="btn" onclick="document.getElementById('modal_bulk').close()">Cancel</button>
+        <button type="button" class="btn btn-ghost" onclick="document.getElementById('modal_bulk').close()">Cancel</button>
         <button type="submit" class="btn btn-primary">
-            <i class="fa-solid fa-upload"></i>
-            Upload & Preview
+            <i class="fa-solid fa-upload"></i> Upload and check
         </button>
     </div>
 </form>

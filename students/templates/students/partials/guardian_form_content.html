@@ -59,6 +59,18 @@
                 </div>
             </div>
 
+            <div class="form-control">
+                <label class="label">
+                    <span class="label-text font-medium">Other phone numbers</span>
+                    <span class="label-text-alt text-base-content/50">Optional · no SMS goes here</span>
+                </label>
+                <input type="text"
+                       name="other_phones"
+                       value="{{ form.other_phones.value|default:'' }}"
+                       placeholder="e.g., 0201234567, 0554321098"
+                       class="input input-sm input-bordered w-full" />
+            </div>
+
             <!-- Occupation & Religion Row -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div class="form-control">

@@ -1,5 +1,6 @@
 import json
 import io
+from collections import defaultdict
 from datetime import datetime
 
 from django.core.cache import cache
@@ -21,30 +22,20 @@ from .utils import (
 )
 
 
-BASE_COLUMNS = [
-    'first_name', 'middle_name', 'last_name', 'date_of_birth', 'gender',
-    'guardian_name', 'guardian_phone', 'guardian_email', 'guardian_relationship',
-    'admission_number', 'admission_date', 'class_name',
-    # Optional health/ID/language fields
-    'blood_group', 'health_conditions', 'ghana_card_number', 'nhis_number',
-    'mother_tongue', 'other_languages',
-    'student_email'  # Optional - if provided, creates a user account
-]
+# Files made with the old one-sheet template (snake_case headings such as
+# first_name, guardian_phone, class_name) still import through the pandas
+# path in bulk_import; new files use the two-sheet student form.
 
-# Additional columns for SHS schools
-SHS_COLUMNS = ['house_name', 'residence_type']
+# Classes in the order a school goes through them, for the form's dropdown
+LEVEL_ORDER = {'creche': 0, 'nursery': 1, 'kg': 2, 'basic': 3, 'shs': 4}
 
 # Cap on rows returned by bulk_export in a single download, to bound memory use.
 MAX_EXPORT_ROWS = 10_000
 
 
-def get_expected_columns(school=None):
-    """Return expected columns based on school type."""
-    columns = BASE_COLUMNS.copy()
-    if school and school.education_system in ('shs', 'both'):
-        # Insert SHS columns before student_email
-        columns = columns[:-1] + SHS_COLUMNS + [columns[-1]]
-    return columns
+def _upload_screen(request, error=''):
+    """The import window: download the form, fill it in, upload it; with a message if something went wrong."""
+    return render(request, 'students/partials/modal_bulk_import.html', {'error': error})
 
 
 def is_shs_school(school=None):
@@ -55,37 +46,91 @@ def is_shs_school(school=None):
     return school and school.education_system in ('shs', 'both')
 
 
+def _is_student_form(file):
+    """True for our two-sheet student form (Students + Guardians), else the old one-sheet template."""
+    from openpyxl import load_workbook
+    from students.import_reading import is_student_form
+
+    try:
+        names = load_workbook(file, read_only=True).sheetnames
+    except Exception:
+        return False
+    finally:
+        file.seek(0)
+    return is_student_form(names)
+
+
+def _check_student_form(request, file, shs_school):
+    """Read and check the student form; keep the ready rows for the confirm step and show the preview."""
+    from students.import_reading import FormError, Lookups, StudentChecks, label_key, check_form, read_form
+    from students.import_template import student_label
+
+    try:
+        student_rows, guardian_rows = read_form(file)
+    except FormError as exc:
+        return _upload_screen(request, str(exc))
+    if not student_rows:
+        return _upload_screen(request, 'The Students sheet is empty: write one row for each child, then upload again.')
+    relationships = {}
+    for value, label in Guardian.Relationship.choices:
+        relationships[value] = value
+        relationships[str(label).lower()] = value
+    checked = check_form(student_rows, guardian_rows, Lookups(
+        classes={c.name: {'pk': c.pk, 'level_type': c.level_type} for c in Class.objects.filter(is_active=True)},
+        relationships=relationships,
+        blood_groups=set(Student.BloodGroup.values),
+        existing_admissions=set(Student.objects.values_list('admission_number', flat=True)),
+        existing_guardians={phone: (pk, name) for pk, phone, name in
+                            Guardian.objects.values_list('pk', 'phone_number', 'full_name')},
+        houses={h.name.lower(): h.pk for h in House.objects.all()} if shs_school else {},
+        shs=shs_school,
+        existing_students={
+            label_key(student_label(first, middle, last, class_name))
+            for first, middle, last, class_name in Student.objects.filter(current_class__isnull=False)
+            .values_list('first_name', 'middle_name', 'last_name', 'current_class__name')
+        },
+        student_checks=StudentChecks.load(),
+    ))
+    cache_key = f'bulk_import_data:{request.user.pk}'
+    cache.set(cache_key, json.dumps(checked.ready, default=str), 1800)  # 30 min TTL
+    request.session['bulk_import_cache_key'] = cache_key
+    request.session['bulk_import_is_shs'] = shs_school
+    return render(request, 'students/partials/modal_bulk_preview.html', {
+        'valid_rows': checked.ready,
+        'all_errors': checked.problems,
+        'warnings': checked.warnings,
+        'notes': checked.notes,
+        'guardian_count': checked.guardian_count,
+        'student_form': True,
+        'total_rows': len(student_rows),
+        'valid_count': len(checked.ready),
+        'error_count': len(checked.problems),
+        'is_shs_school': shs_school,
+    })
+
+
 @admin_required
 def bulk_import(request):
     """Handle bulk import of students from Excel/CSV."""
     school_ctx = get_school_context()
     school = school_ctx.get('school')
-    expected_columns = get_expected_columns(school)
     shs_school = is_shs_school(school)
 
     if request.method == 'GET':
-        return render(request, 'students/partials/modal_bulk_import.html', {
-            'expected_columns': expected_columns,
-            'is_shs_school': shs_school,
-        })
+        return _upload_screen(request)
 
     # POST - process file
     if 'file' not in request.FILES:
-        return render(request, 'students/partials/modal_bulk_import.html', {
-            'expected_columns': expected_columns,
-            'is_shs_school': shs_school,
-            'error': 'Please select a file to upload.',
-        })
+        return _upload_screen(request, 'Please select a file to upload.')
 
     file = request.FILES['file']
     ext = file.name.split('.')[-1].lower()
 
     if ext not in ['xlsx', 'csv']:
-        return render(request, 'students/partials/modal_bulk_import.html', {
-            'expected_columns': expected_columns,
-            'is_shs_school': shs_school,
-            'error': 'Only .xlsx and .csv files are supported.',
-        })
+        return _upload_screen(request, 'Only .xlsx and .csv files are supported.')
+
+    if ext == 'xlsx' and _is_student_form(file):
+        return _check_student_form(request, file, shs_school)
 
     try:
         # Read file
@@ -95,11 +140,7 @@ def bulk_import(request):
             df = pd.read_csv(file)
 
         if df.empty:
-            return render(request, 'students/partials/modal_bulk_import.html', {
-                'expected_columns': expected_columns,
-                'is_shs_school': shs_school,
-                'error': 'The file is empty.',
-            })
+            return _upload_screen(request, 'The file is empty.')
 
         # Normalize column names
         df.columns = df.columns.str.strip().str.lower().str.replace(' ', '_')
@@ -116,8 +157,13 @@ def bulk_import(request):
         if shs_school:
             house_map = {h.name.lower(): h.pk for h in House.objects.all()}
 
+        # Admission dates and possible duplicates, as Add Student checks
+        from students.import_reading import StudentChecks
+        student_checks = StudentChecks.load()
+
         # Process rows
         all_errors = []
+        warnings = []
         valid_rows = []
 
         for idx, row in df.iterrows():
@@ -160,8 +206,8 @@ def bulk_import(request):
                 errors.append('First name is required')
             if not last_name:
                 errors.append('Last name is required')
-            if not date_of_birth:
-                errors.append('Date of birth is required or invalid')
+            if clean_value(row.get('date_of_birth', '')) and not date_of_birth:
+                errors.append('Date of birth is not a date')
             if not gender:
                 errors.append('Gender must be M or F')
             if not guardian_name:
@@ -181,12 +227,12 @@ def bulk_import(request):
                 errors.append(phone_error)
             else:
                 guardian_phone = normalized_phone  # Use normalized phone number
-            if not admission_number:
-                errors.append('Admission number is required')
-            elif admission_number in existing_admissions:
+            if admission_number and admission_number in existing_admissions:
                 errors.append(f'Admission number "{admission_number}" already exists')
-            if not admission_date:
-                errors.append('Admission date is required or invalid')
+            if clean_value(row.get('admission_date', '')) and not admission_date:
+                errors.append('Admission date is not a date')
+            elif student_checks.admission_error(admission_date):
+                errors.append(student_checks.admission_error(admission_date))
             # Validate blood group - optional, but if given must be a recognized
             # value (same reasoning as guardian_relationship above).
             if blood_group and blood_group not in Student.BloodGroup.values:
@@ -248,17 +294,18 @@ def bulk_import(request):
                     'first_name': first_name,
                     'middle_name': middle_name,
                     'last_name': last_name,
-                    'date_of_birth': str(date_of_birth),
+                    'date_of_birth': date_of_birth.isoformat() if date_of_birth else '',
                     'gender': gender,
                     'admission_number': admission_number,
-                    'admission_date': str(admission_date),
+                    'admission_date': admission_date.isoformat() if admission_date else '',
                     'class_name': class_name,
                     'class_pk': class_pk,
-                    'guardian_pk': guardian_pk,
-                    'guardian_name': guardian_name,
-                    'guardian_phone': guardian_phone,
-                    'guardian_email': guardian_email,
-                    'guardian_relationship': guardian_relationship,
+                    'guardians': [{
+                        'pk': guardian_pk, 'existing_name': '', 'name': guardian_name,
+                        'phone': guardian_phone, 'email': guardian_email,
+                        'relationship': guardian_relationship, 'other_phones': '',
+                        'occupation': '', 'address': '', 'primary': True,
+                    }],
                     'blood_group': blood_group,
                     'health_conditions': health_conditions,
                     'ghana_card_number': ghana_card_number,
@@ -273,7 +320,14 @@ def bulk_import(request):
                     row_data['residence_type'] = residence_type
 
                 valid_rows.append(row_data)
-                existing_admissions.add(admission_number)
+                if admission_number:
+                    existing_admissions.add(admission_number)
+                look = student_checks.warnings(
+                    row=f'row {row_num}', first=first_name, last=last_name, born=date_of_birth,
+                    joined=admission_date, class_pk=class_pk, class_name=class_name,
+                )
+                if look:
+                    warnings.append({'row': f'Row {row_num}: {first_name} {last_name}', 'messages': look})
 
         cache_key = f'bulk_import_data:{request.user.pk}'
         cache.set(cache_key, json.dumps(valid_rows), 1800)  # 30 min TTL
@@ -283,6 +337,7 @@ def bulk_import(request):
         return render(request, 'students/partials/modal_bulk_preview.html', {
             'valid_rows': valid_rows,
             'all_errors': all_errors,
+            'warnings': warnings,
             'total_rows': len(df),
             'valid_count': len(valid_rows),
             'error_count': len(all_errors),
@@ -290,11 +345,23 @@ def bulk_import(request):
         })
 
     except Exception as e:
-        return render(request, 'students/partials/modal_bulk_import.html', {
-            'expected_columns': expected_columns,
-            'is_shs_school': shs_school,
-            'error': f'Error reading file: {str(e)}',
-        })
+        return _upload_screen(request, f'Error reading file: {str(e)}')
+
+
+def _link_siblings(new_students, guardian_ids):
+    """Children who share a guardian are siblings: the new ones, and any already here."""
+    new_ids = {st.pk for st in new_students}
+    families = defaultdict(set)
+    for guardian_id, student_id in StudentGuardian.objects.filter(
+        guardian_id__in=guardian_ids,
+    ).values_list('guardian_id', 'student_id'):
+        families[guardian_id].add(student_id)
+    by_id = {st.pk: st for st in new_students}
+    for members in families.values():
+        for student_id in members & new_ids:
+            others = members - {student_id}
+            if others:
+                by_id[student_id].siblings.add(*others)
 
 
 @admin_required
@@ -303,28 +370,15 @@ def bulk_import_confirm(request):
     if request.method != 'POST':
         return HttpResponse(status=405)
 
-    school_ctx = get_school_context()
-    school = school_ctx.get('school')
-    expected_columns = get_expected_columns(school)
-    shs_school = request.session.get('bulk_import_is_shs', False)
-
     cache_key = request.session.get('bulk_import_cache_key', '')
     data = cache.get(cache_key) if cache_key else None
     if not data:
-        return render(request, 'students/partials/modal_bulk_import.html', {
-            'expected_columns': expected_columns,
-            'is_shs_school': shs_school,
-            'error': 'Session expired. Please upload the file again.',
-        })
+        return _upload_screen(request, 'Session expired. Please upload the file again.')
 
     try:
         rows = json.loads(data)
     except json.JSONDecodeError:
-        return render(request, 'students/partials/modal_bulk_import.html', {
-            'expected_columns': expected_columns,
-            'is_shs_school': shs_school,
-            'error': 'Invalid session data. Please upload the file again.',
-        })
+        return _upload_screen(request, 'Invalid session data. Please upload the file again.')
 
     created_count = 0
     accounts_created = 0
@@ -365,24 +419,33 @@ def bulk_import_confirm(request):
             fresh_rows.append(row)
     rows = fresh_rows
 
-    # Create guardians for rows that don't have one yet (deferred from preview)
-    guardian_phone_map = {}  # phone -> guardian pk (for dedup)
+    # Guardians: one per phone number. New ones are created here (deferred
+    # from the preview); ones already in the system are linked as they are.
+    guardian_phone_map = {}  # phone -> guardian pk
     for row in rows:
-        if not row.get('guardian_pk') and row.get('guardian_phone') and row.get('guardian_name'):
-            phone = row['guardian_phone']
-            if phone not in guardian_phone_map:
-                defaults = {'full_name': row['guardian_name']}
-                if row.get('guardian_email'):
-                    defaults['email'] = row['guardian_email']
-                guardian, _ = Guardian.objects.get_or_create(
-                    phone_number=phone,
-                    defaults=defaults,
-                )
+        for g in row.get('guardians', []):
+            phone = g['phone']
+            if g.get('pk'):
+                guardian_phone_map.setdefault(phone, g['pk'])
+            elif phone not in guardian_phone_map:
+                guardian, _ = Guardian.objects.get_or_create(phone_number=phone, defaults={
+                    'full_name': g['name'],
+                    'email': g.get('email') or None,
+                    'other_phones': (g.get('other_phones') or '')[:100],
+                    'occupation': (g.get('occupation') or '')[:100],
+                    'address': g.get('address') or '',
+                })
                 guardian_phone_map[phone] = guardian.pk
-            row['guardian_pk'] = guardian_phone_map[phone]
+            g['pk'] = guardian_phone_map[phone]
+
+    # Admission numbers left empty are given in the school's own style
+    from students.import_reading import next_admission_numbers
+    blanks = [row for row in rows if not row.get('admission_number')]
+    for row, number in zip(blanks, next_admission_numbers(len(blanks))):
+        row['admission_number'] = number
 
     # Collect all guardian, class, and house PKs for bulk fetching
-    guardian_pks = [row['guardian_pk'] for row in rows if row.get('guardian_pk')]
+    guardian_pks = [g['pk'] for row in rows for g in row.get('guardians', [])]
     class_pks = [row['class_pk'] for row in rows if row.get('class_pk')]
     house_pks = [row['house_pk'] for row in rows if row.get('house_pk')]
 
@@ -399,6 +462,11 @@ def bulk_import_confirm(request):
 
     # Get current academic year once
     current_year = AcademicYear.get_current()
+    # Joining date left empty: the start of this school year
+    default_joined = current_year.start_date if current_year else datetime.now().date()
+
+    def as_date(text):
+        return datetime.strptime(text, '%Y-%m-%d').date() if text else None
 
     students_to_create = []
     student_guardian_data = []  # Store (student_index, guardian_pk, relationship) for later
@@ -422,10 +490,10 @@ def bulk_import_confirm(request):
                 first_name=row['first_name'],
                 middle_name=row.get('middle_name', ''),
                 last_name=row['last_name'],
-                date_of_birth=datetime.strptime(row['date_of_birth'], '%Y-%m-%d').date(),
+                date_of_birth=as_date(row.get('date_of_birth')),
                 gender=row['gender'],
                 admission_number=row['admission_number'],
-                admission_date=datetime.strptime(row['admission_date'], '%Y-%m-%d').date(),
+                admission_date=as_date(row.get('admission_date')) or default_joined,
                 current_class=current_class,
                 house=house,
                 residence_type=row.get('residence_type', ''),
@@ -442,11 +510,12 @@ def bulk_import_confirm(request):
             # by a prep error below) mean the two no longer line up 1:1.
             student_idx = len(students_to_create) - 1
 
-            # Store guardian info for linking after student creation
-            if row.get('guardian_pk'):
-                # Get relationship from row or default to 'guardian'
-                relationship = row.get('guardian_relationship', Guardian.Relationship.GUARDIAN)
-                student_guardian_data.append((student_idx, row['guardian_pk'], relationship))
+            # Guardians to link after the student exists; exactly one is primary
+            for g in row.get('guardians', []):
+                student_guardian_data.append((
+                    student_idx, g['pk'], g.get('relationship') or Guardian.Relationship.GUARDIAN,
+                    bool(g.get('primary')),
+                ))
 
             # Store email for account creation
             if row.get('student_email'):
@@ -469,18 +538,19 @@ def bulk_import_confirm(request):
                 # Bulk create student-guardian relationships
                 if student_guardian_data:
                     student_guardians_to_create = []
-                    for idx, guardian_pk, relationship in student_guardian_data:
+                    for idx, guardian_pk, relationship, primary in student_guardian_data:
                         guardian = guardians_dict.get(guardian_pk)
                         if guardian and idx < len(created_students):
                             student_guardians_to_create.append(StudentGuardian(
                                 student=created_students[idx],
                                 guardian=guardian,
                                 relationship=relationship,
-                                is_primary=True,  # First guardian is primary
-                                is_emergency_contact=True,
+                                is_primary=primary,
+                                is_emergency_contact=primary,
                             ))
                     if student_guardians_to_create:
                         StudentGuardian.objects.bulk_create(student_guardians_to_create)
+                    _link_siblings(created_students, {sg.guardian_id for sg in student_guardians_to_create})
 
                 # Bulk create enrollments for students with a class assigned
                 if current_year:
@@ -614,116 +684,28 @@ def bulk_import_confirm(request):
 
 @admin_required
 def bulk_import_template(request):
-    """Download a sample import template based on school type."""
-    school_ctx = get_school_context()
-    school = school_ctx.get('school')
+    """
+    Download the student form: a Students sheet and a Guardians sheet with
+    this school's classes (and houses) in dropdowns (students.import_template).
+    """
+    from students.import_template import build_workbook
+
+    school = get_school_context().get('school')
     shs_school = is_shs_school(school)
-    is_both = school and school.education_system == 'both'
-
-    # Build sample data based on school type
-    if is_both:
-        # School has both Basic and SHS - show mixed examples
-        sample_data = {
-            'first_name': ['John', 'Jane', 'Kofi'],
-            'middle_name': ['', 'Marie', ''],
-            'last_name': ['Doe', 'Smith', 'Mensah'],
-            'date_of_birth': ['2010-05-15', '2008-08-22', '2015-03-10'],
-            'gender': ['M', 'F', 'M'],
-            'guardian_name': ['James Doe', 'Mary Smith', 'Ama Mensah'],
-            'guardian_phone': ['0241234567', '0551234567', '0201234567'],
-            'guardian_email': ['james@email.com', '', 'ama@email.com'],
-            'guardian_relationship': ['father', 'mother', 'mother'],
-            'admission_number': ['STU-2024-001', 'STU-2024-002', 'STU-2024-003'],
-            'admission_date': ['2024-09-01', '2024-09-01', '2024-09-01'],
-            'class_name': ['1SCI-A', 'B3-A', 'B1-B'],  # SHS, Basic, Basic
-            'blood_group': ['O+', '', 'A+'],
-            'health_conditions': ['Asthma', '', ''],
-            'ghana_card_number': ['GHA-123456789-0', '', ''],
-            'nhis_number': ['', '', ''],
-            'mother_tongue': ['Twi', 'Ga', 'Twi'],
-            'other_languages': ['English', '', 'English, French'],
-            # SHS fields - only filled for SHS class (first row)
-            'house_name': ['Red House', '', ''],  # Only for SHS
-            'residence_type': ['boarding', '', ''],  # Only for SHS
-            'student_email': ['john.doe@school.com', '', ''],
-        }
-    elif shs_school:
-        # SHS-only school
-        sample_data = {
-            'first_name': ['John', 'Jane'],
-            'middle_name': ['', 'Marie'],
-            'last_name': ['Doe', 'Smith'],
-            'date_of_birth': ['2008-05-15', '2007-08-22'],
-            'gender': ['M', 'F'],
-            'guardian_name': ['James Doe', 'Mary Smith'],
-            'guardian_phone': ['0241234567', '0551234567'],
-            'guardian_email': ['james@email.com', ''],
-            'guardian_relationship': ['father', 'mother'],
-            'admission_number': ['STU-2024-001', 'STU-2024-002'],
-            'admission_date': ['2024-09-01', '2024-09-01'],
-            'class_name': ['1SCI-A', '2BUS-B'],
-            'blood_group': ['O+', ''],
-            'health_conditions': ['', 'Peanut allergy'],
-            'ghana_card_number': ['GHA-123456789-0', ''],
-            'nhis_number': ['', ''],
-            'mother_tongue': ['Twi', 'Ewe'],
-            'other_languages': ['English', ''],
-            'house_name': ['Red House', 'Blue House'],
-            'residence_type': ['boarding', 'day'],
-            'student_email': ['john.doe@school.com', ''],
-        }
-    else:
-        # Basic-only school
-        sample_data = {
-            'first_name': ['John', 'Jane'],
-            'middle_name': ['', 'Marie'],
-            'last_name': ['Doe', 'Smith'],
-            'date_of_birth': ['2015-05-15', '2016-08-22'],
-            'gender': ['M', 'F'],
-            'guardian_name': ['James Doe', 'Mary Smith'],
-            'guardian_phone': ['0241234567', '0551234567'],
-            'guardian_email': ['james@email.com', ''],
-            'guardian_relationship': ['father', 'mother'],
-            'admission_number': ['STU-2024-001', 'STU-2024-002'],
-            'admission_date': ['2024-09-01', '2024-09-01'],
-            'class_name': ['B1-A', 'B2-A'],
-            'blood_group': ['O+', ''],
-            'health_conditions': ['', 'Peanut allergy'],
-            'ghana_card_number': ['', ''],
-            'nhis_number': ['NHIS-9999', ''],
-            'mother_tongue': ['Twi', 'Ga'],
-            'other_languages': ['English', ''],
-            'student_email': ['', ''],
-        }
-
-    df = pd.DataFrame(sample_data)
-    output = io.BytesIO()
-
-    with pd.ExcelWriter(output, engine='openpyxl') as writer:
-        df.to_excel(writer, index=False, sheet_name='Students')
-
-        # Add instructions sheet for schools with both levels
-        if is_both:
-            instructions = pd.DataFrame({
-                'Instructions': [
-                    'house_name and residence_type columns are ONLY for SHS classes.',
-                    'Leave these columns empty for Basic/KG/Nursery students.',
-                    'The system will automatically ignore these fields for non-SHS classes.',
-                ]
-            })
-            instructions.to_excel(writer, index=False, sheet_name='Instructions')
-
-    output.seek(0)
-
-    # Dynamic filename based on school type
-    filename = 'student_import_template.xlsx'
-
-    return FileResponse(
-        output,
-        as_attachment=True,
-        filename=filename,
-        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    content = build_workbook(
+        classes=[c.name for c in sorted(
+            Class.objects.filter(is_active=True),
+            key=lambda c: (LEVEL_ORDER.get(c.level_type, 9), c.level_number or 0, c.name),
+        )],
+        houses=list(House.objects.order_by('name').values_list('name', flat=True)) if shs_school else [],
+        relationships=[str(label) for _, label in Guardian.Relationship.choices],
+        blood_groups=list(Student.BloodGroup.values),
+        shs=shs_school,
+        school_name=getattr(school, 'name', ''),
     )
+    response = HttpResponse(content, content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    response['Content-Disposition'] = 'attachment; filename="student_form.xlsx"'
+    return response
 
 
 @admin_required

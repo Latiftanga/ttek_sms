@@ -54,6 +54,14 @@
                             </div>
                             <span>{{ guardian.phone_number }}</span>
                         </div>
+                        {% if guardian.other_phones %}
+                        <div class="flex items-center gap-3">
+                            <div class="w-8 h-8 rounded-lg bg-base-200 flex items-center justify-center">
+                                <i class="fa-solid fa-phone text-base-content/50 text-xs"></i>
+                            </div>
+                            <span class="text-base-content/70">Other: {{ guardian.other_phones }}</span>
+                        </div>
+                        {% endif %}
                         {% if guardian.email %}
                         <div class="flex items-center gap-3">
                             <div class="w-8 h-8 rounded-lg bg-info/10 flex items-center justify-center">

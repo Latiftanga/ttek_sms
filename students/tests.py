@@ -13,9 +13,8 @@ from core.testing import SchoolTestCase
 from django_tenants.test.client import TenantClient
 import pandas as pd
 
-from students.models import Student, Guardian, Enrollment
+from students.models import Student, Guardian, Enrollment, StudentGuardian
 from students.views.utils import parse_date, clean_value
-from students.views.bulk_import import BASE_COLUMNS
 from academics.models import Class, ClassSubject, Programme, Subject, StudentSubjectEnrollment
 from teachers.models import Teacher
 from core.models import AcademicYear
@@ -192,10 +191,7 @@ class BulkImportViewTests(BulkImportTestCase):
         """Test GET request returns the import form."""
         response = self.client.get(reverse('students:bulk_import'))
         self.assertEqual(response.status_code, 200)
-        self.assertIn('expected_columns', response.context)
-        # Check that all base columns are present (SHS schools may have additional columns)
-        for col in BASE_COLUMNS:
-            self.assertIn(col, response.context['expected_columns'])
+        self.assertContains(response, reverse('students:bulk_import_template'))  # download the student form
 
     def test_bulk_import_requires_authentication(self):
         """Test view requires authentication."""
@@ -396,8 +392,8 @@ class BulkImportViewTests(BulkImportTestCase):
         # Verify the existing guardian is referenced in valid_rows for Jane
         valid_rows = response.context['valid_rows']
         jane_row = next(r for r in valid_rows if r['first_name'] == 'Jane')
-        self.assertEqual(jane_row['guardian_pk'], existing_guardian.pk)
-        self.assertEqual(jane_row['guardian_name'], 'Mary Smith')  # Name from CSV, not from DB
+        self.assertEqual(jane_row['guardians'][0]['pk'], existing_guardian.pk)
+        self.assertEqual(jane_row['guardians'][0]['name'], 'Mary Smith')  # Name from CSV, not from DB
 
     def test_bulk_import_stores_session_data(self):
         """Test bulk import stores valid data in cache (referenced via session key)."""
@@ -456,7 +452,7 @@ class BulkImportViewTests(BulkImportTestCase):
         )
         self.assertEqual(response.context['error_count'], 0)
         valid_rows = response.context['valid_rows']
-        self.assertEqual(valid_rows[0]['guardian_relationship'], 'guardian')
+        self.assertEqual(valid_rows[0]['guardians'][0]['relationship'], 'guardian')
 
     def test_bulk_import_optional_health_id_language_fields(self):
         """Test the new health/ID/language columns are parsed through when present."""
@@ -736,46 +732,132 @@ class BulkImportConfirmViewTests(BulkImportTestCase):
 class BulkImportTemplateViewTests(BulkImportTestCase):
     """Tests for the bulk_import_template view."""
 
-    def test_bulk_import_template_returns_excel(self):
-        """Test GET returns Excel file."""
+    def _form(self):
+        from openpyxl import load_workbook
         response = self.client.get(reverse('students:bulk_import_template'))
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response['Content-Type'],
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        self.assertIn('student_form.xlsx', response['Content-Disposition'])
+        return load_workbook(io.BytesIO(response.content))
+
+    def test_form_has_students_and_guardians_sheets_with_plain_headings(self):
+        wb = self._form()
+        self.assertEqual(wb.sheetnames, ['How to fill this in', 'Students', 'Guardians', 'Lists'])
+        self.assertEqual(wb['Lists'].sheet_state, 'hidden')
+        students = [c.value for c in wb['Students'][1]]
+        self.assertEqual(students[:6], ['Surname', 'First name', 'Other names', 'Boy or girl', 'Date of birth', 'Class'])
+        guardians = [c.value for c in wb['Guardians'][1]]
+        self.assertEqual(guardians[:4], ['Student', "Guardian's full name", 'Relationship', 'Phone'])
+        self.assertIn('Primary?', guardians)
+
+    def test_form_has_no_example_rows_and_keeps_phone_zeros(self):
+        wb = self._form()
+        self.assertIsNone(wb['Students']['A2'].value)  # examples are only on the help sheet
+        self.assertIsNone(wb['Guardians']['B2'].value)
+        self.assertEqual(wb['Guardians']['D2'].number_format, '@')  # text: the leading 0 stays
+
+    def test_form_lists_the_schools_classes_in_a_dropdown(self):
+        wb = self._form()
+        lists = wb['Lists']
+        class_col = next(c.column for c in lists[1] if c.value == 'class')
+        classes = [lists.cell(row=r, column=class_col).value for r in range(2, 10)]
+        self.assertIn(self.test_class.name, classes)
+        self.assertTrue(any(dv.sqref and 'F2' in str(dv.sqref) for dv in wb['Students'].data_validations.dataValidation))
+
+
+class StudentFormImportTests(BulkImportTestCase):
+    """The two-sheet student form: filled in as a school would, then imported."""
+
+    def _upload(self, students, guardians):
+        from openpyxl import load_workbook
+        wb = load_workbook(io.BytesIO(self.client.get(reverse('students:bulk_import_template')).content))
+        for sheet, rows in (('Students', students), ('Guardians', guardians)):
+            ws = wb[sheet]
+            col = {c.value: c.column for c in ws[1]}
+            for r, row in enumerate(rows, 2):
+                for heading, value in row.items():
+                    ws.cell(row=r, column=col[heading], value=value)
+        buffer = io.BytesIO()
+        wb.save(buffer)
+        upload = SimpleUploadedFile('form.xlsx', buffer.getvalue())
+        return self.client.post(reverse('students:bulk_import'), {'file': upload}, HTTP_HX_REQUEST='true')
+
+    def _student(self, surname, first, gender='Girl', **more):
+        return {'Surname': surname, 'First name': first, 'Boy or girl': gender, 'Class': 'B1-A', **more}
+
+    def _guardian(self, student, name, relationship, phone, primary='', **more):
+        return {'Student': student, "Guardian's full name": name, 'Relationship': relationship,
+                'Phone': phone, 'Primary?': primary, **more}
+
+    def test_a_family_comes_in_with_all_its_guardians(self):
+        preview = self._upload(
+            [self._student('MENSAH', 'ama', 'Girl', **{'Other names': 'Akosua', 'Date of birth': '15/03/2019'}),
+             self._student('Mensah', 'Kofi', 'Boy'),
+             self._student('Owusu', 'Yaw', 'Boy')],
+            [self._guardian('Ama Akosua Mensah - B1-A', 'Akosua Mensah', 'Mother', '0244123456', 'Yes'),
+             self._guardian('Kofi Mensah - B1-A', 'Akosua Mensah', 'Mother', 244123456),   # Excel dropped the 0
+             self._guardian('Ama Akosua Mensah - B1-A', 'Yaw Mensah', 'Father', '0201234567',
+                            **{'Other phone numbers': '0554321098', 'Occupation': 'Driver'}),
+             self._guardian('Yaw Owusu - B1-A', 'Efua Owusu', 'Aunt', '0277654321', 'Yes'),
+             self._guardian('Yaw Owusu - B1-A', 'Kwame Owusu', 'Guarantor', '0261112222')],
         )
-        self.assertIn('attachment', response['Content-Disposition'])
-        self.assertIn('student_import_template.xlsx', response['Content-Disposition'])
+        self.assertEqual(preview.context['valid_count'], 3)
+        self.assertEqual(preview.context['error_count'], 0)
+        self.assertEqual(preview.context['guardian_count'], 4)
+        self.client.post(reverse('students:bulk_import_confirm'), HTTP_HX_REQUEST='true')
 
-    def test_bulk_import_template_has_correct_columns(self):
-        """Test template has expected columns."""
-        response = self.client.get(reverse('students:bulk_import_template'))
+        ama = Student.objects.get(first_name='Ama')
+        kofi = Student.objects.get(first_name='Kofi')
+        yaw = Student.objects.get(first_name='Yaw')
+        self.assertEqual((ama.last_name, ama.middle_name, ama.gender), ('Mensah', 'Akosua', 'F'))
+        self.assertEqual(ama.date_of_birth, date(2019, 3, 15))
+        self.assertIsNone(kofi.date_of_birth)  # optional
+        self.assertEqual(ama.admission_date, self.academic_year.start_date)  # not given: start of the year
+        # One mother for both children; Kofi's only guardian is his primary
+        mother = Guardian.objects.get(phone_number='0244123456')
+        self.assertEqual(set(mother.wards.all()), {ama, kofi})
+        self.assertEqual(ama.get_primary_guardian(), mother)
+        self.assertEqual(kofi.get_primary_guardian(), mother)
+        self.assertEqual(Guardian.objects.get(phone_number='0201234567').other_phones, '0554321098')
+        self.assertIn(kofi, ama.siblings.all())
+        # An aunt can be the primary; the guarantor is kept as a guardian too
+        self.assertEqual(yaw.get_primary_guardian().full_name, 'Efua Owusu')
+        self.assertEqual(StudentGuardian.objects.get(student=yaw, guardian__full_name='Kwame Owusu').relationship, 'guarantor')
+        # Admission numbers given by the system: year/number for a school with none
+        self.assertTrue(all(st.admission_number.endswith(('/0001', '/0002', '/0003')) for st in (ama, kofi, yaw)))
+        self.assertEqual(Enrollment.objects.filter(student__in=[ama, kofi, yaw], class_assigned=self.test_class).count(), 3)
 
-        # Read the Excel content
-        content = b''.join(response.streaming_content)
-        df = pd.read_excel(io.BytesIO(content))
+    def test_problems_are_said_plainly_and_the_first_guardian_is_primary(self):
+        preview = self._upload(
+            [self._student('Boateng', 'Esi'), self._student('Boateng', 'Esi'),
+             self._student('Adjei', 'Kojo', 'Boy'), self._student('Asante', '', 'Boy', Class='B9')],
+            [self._guardian('Kojo Adjei - B1-A', 'Abena Adjei', 'Mother', '0244000111'),
+             self._guardian('Kojo Adjei - B1-A', 'Kwesi Adjei', 'Father', '0244000222'),
+             self._guardian('Nobody - B1-A', 'X Y', 'Mother', '0244000333')],
+        )
+        problems = ' '.join(e for p in preview.context['all_errors'] for e in p['errors'])
+        self.assertIn('same name and class', problems)
+        self.assertIn('First name is empty', problems)
+        self.assertIn('There is no class "B9"', problems)
+        self.assertIn('There is no "Nobody - B1-A"', problems)
+        kojo = preview.context['valid_rows'][0]
+        self.assertEqual([g['primary'] for g in kojo['guardians']], [True, False])
 
-        expected = [
-            'first_name', 'middle_name', 'last_name', 'date_of_birth', 'gender',
-            'guardian_name', 'guardian_phone', 'guardian_email', 'guardian_relationship',
-            'admission_number', 'admission_date', 'class_name',
-            'blood_group', 'health_conditions', 'ghana_card_number', 'nhis_number',
-            'mother_tongue', 'other_languages',
-        ]
-        for col in expected:
-            self.assertIn(col, df.columns)
+    def test_admission_numbers_follow_the_schools_own_style(self):
+        from students.import_reading import next_admission_numbers
+        self.assertEqual(next_admission_numbers(2, existing=['ADM-0041', 'ADM-0040', 'OLD7']), ['ADM-0042', 'ADM-0043'])
+        self.assertEqual(next_admission_numbers(1, existing=[], year=2026), ['2026/0001'])
+        # Numbers with the class in them have no one style: year/number instead
+        self.assertEqual(next_admission_numbers(1, existing=['ADM-KG1-004', 'ADM-B5-008', 'ADM-B2-001'], year=2026),
+                         ['2026/0001'])
 
-    def test_bulk_import_template_has_sample_data(self):
-        """Test template has sample data rows."""
-        response = self.client.get(reverse('students:bulk_import_template'))
-
-        content = b''.join(response.streaming_content)
-        df = pd.read_excel(io.BytesIO(content))
-
-        # Template has at least 2 sample rows (3 for schools with both Basic and SHS)
-        self.assertGreaterEqual(len(df), 2)
-        self.assertEqual(df.iloc[0]['first_name'], 'John')
-        self.assertEqual(df.iloc[1]['first_name'], 'Jane')
+    def test_uploading_the_same_file_again_does_not_add_children_twice(self):
+        rows = ([self._student('Mensah', 'Ama')], [self._guardian('Ama Mensah - B1-A', 'Akosua Mensah', 'Mother', '0244123456')])
+        self._upload(*rows)
+        self.client.post(reverse('students:bulk_import_confirm'), HTTP_HX_REQUEST='true')
+        again = self._upload(*rows)
+        self.assertEqual(again.context['valid_count'], 0)
+        self.assertIn('already in B1-A', again.context['all_errors'][0]['errors'][0])
+        self.assertEqual(Student.objects.filter(first_name='Ama').count(), 1)
 
 
 class BulkImportIntegrationTests(BulkImportTestCase):
@@ -3755,3 +3837,80 @@ class DuplicateStudentWarningTests(PromotionTestCase):
         self.assertEqual(list(likely_duplicates('Ama', 'Test', None, self.class_b2)), [])
         self.assertEqual(list(likely_duplicates('Ama', 'Test', None, None)), [])
         self.assertEqual(list(likely_duplicates('', 'Test', date(2020, 3, 1), self.class_b1)), [])
+
+
+class BulkImportChecksTests(StudentFormImportTests):
+    """
+    Imports check what Add Student checks: an admission date after the last
+    school year set up is refused, a later start is pointed out, and a child
+    who may already be in the school (or twice in the file) is pointed out.
+    """
+
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+
+        # "Today" is inside the 2024/2025 school year the fixture sets up
+        patcher = mock.patch('django.utils.timezone.localdate', return_value=date(2024, 10, 1))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.b2 = Class.objects.create(
+            level_type=Class.LevelType.BASIC, level_number=2, section='A', name='B2-A', is_active=True,
+        )
+
+    def _existing(self, first, last, born, class_obj=None, status=Student.Status.ACTIVE):
+        return Student.objects.create(
+            first_name=first, last_name=last, date_of_birth=born, gender='F', admission_number=f'OLD-{first}',
+            admission_date=date(2023, 9, 1), current_class=class_obj, status=status,
+        )
+
+    def _warnings(self, preview):
+        return ' '.join(m for w in preview.context['warnings'] for m in w['messages'])
+
+    def test_admission_date_after_the_last_school_year_is_refused(self):
+        preview = self._upload([self._student('Mensah', 'Ama', **{'Date joined the school': '06/01/2029'})], [])
+
+        self.assertEqual(preview.context['valid_count'], 0)
+        self.assertIn('after the last school year set up ends (31 Jul 2025)', str(preview.context['all_errors']))
+
+    def test_a_later_start_is_pointed_out(self):
+        preview = self._upload([self._student('Mensah', 'Ama', **{'Date joined the school': '06/01/2025'})], [])
+
+        self.assertEqual(preview.context['valid_count'], 1)
+        self.assertIn('Starts on 6 Jan 2025: not on the B1-A class list until then', self._warnings(preview))
+        self.assertContains(preview, 'Check before adding (these will be added)')
+
+    def test_a_child_already_in_the_school_is_pointed_out(self):
+        self._existing('Ama', 'Mensah', date(2019, 3, 15), self.b2)
+        self._existing('Kofi', 'Owusu', date(2018, 1, 1), status=Student.Status.WITHDRAWN)
+
+        preview = self._upload([
+            self._student('MENSAH', 'ama', **{'Date of birth': '15/03/2019'}),
+            self._student('Owusu', 'Kofi', 'Boy', **{'Date of birth': '01/01/2018'}),
+            self._student('Mensah', 'Ama', **{'Other names': 'Esi', 'Date of birth': '20/05/2020', 'Class': 'B2-A'}),  # another Ama
+        ], [])
+
+        self.assertEqual(preview.context['valid_count'], 3)  # a warning, not a refusal
+        warnings = self._warnings(preview)
+        self.assertIn('May already be in the school: Ama Mensah (B2-A, born 15 Mar 2019, OLD-Ama)', warnings)
+        self.assertIn('Kofi Owusu (born 1 Jan 2018, OLD-Kofi, withdrawn)', warnings)
+        self.assertEqual(len(preview.context['warnings']), 2)
+
+    def test_the_same_child_twice_in_the_file_is_pointed_out(self):
+        preview = self._upload([
+            self._student('Mensah', 'Ama', **{'Date of birth': '15/03/2019'}),
+            self._student('Mensah', 'Ama', **{'Date of birth': '15/03/2019', 'Class': 'B2-A'}),
+        ], [])
+
+        self.assertIn('May be the same child as Students row 2', self._warnings(preview))
+
+    def test_spreadsheet_import_checks_the_same(self):
+        self._existing('John', 'Doe', date(2010, 5, 15), self.test_class)
+        data = self.get_valid_student_data()
+        data['admission_date'] = ['2024-09-01', '2029-01-06']
+
+        preview = self.client.post(reverse('students:bulk_import'), {'file': self.create_csv_file(data)})
+
+        self.assertEqual(preview.context['valid_count'], 1)
+        self.assertIn('after the last school year set up ends', str(preview.context['all_errors']))
+        self.assertIn('May already be in the school: John Doe (B1-A, born 15 May 2010, OLD-John)', self._warnings(preview))

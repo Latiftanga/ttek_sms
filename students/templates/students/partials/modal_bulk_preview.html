@@ -1,105 +1,83 @@
-<h3 class="text-lg font-bold mb-4">Import Preview</h3>
+{# What an upload will add, and what needs fixing first. Nothing is saved until "Add" #}
+<h3 class="text-lg font-bold mb-1">Check before adding</h3>
+<p class="text-sm text-base-content/60 mb-4">Nothing has been saved yet.</p>
 
-<!-- Summary -->
-<div class="flex gap-4 mb-4">
-    <div class="stat bg-base-200 rounded-lg p-3 flex-1">
-        <div class="stat-title text-xs">Total Rows</div>
-        <div class="stat-value text-lg">{{ total_rows }}</div>
+<div class="grid grid-cols-2 gap-3 mb-4">
+    <div class="rounded-box bg-success/10 p-3">
+        <p class="text-2xl font-bold text-success">{{ valid_count }}</p>
+        <p class="text-xs">student{{ valid_count|pluralize }} ready{% if student_form %}, with {{ guardian_count }} guardian{{ guardian_count|pluralize }}{% endif %}</p>
     </div>
-    <div class="stat bg-success/10 rounded-lg p-3 flex-1">
-        <div class="stat-title text-xs">Valid</div>
-        <div class="stat-value text-lg text-success">{{ valid_count }}</div>
+    <div class="rounded-box {% if error_count %}bg-error/10{% else %}bg-base-200{% endif %} p-3">
+        <p class="text-2xl font-bold {% if error_count %}text-error{% endif %}">{{ error_count }}</p>
+        <p class="text-xs">row{{ error_count|pluralize }} to fix</p>
     </div>
-    {% if error_count %}
-    <div class="stat bg-error/10 rounded-lg p-3 flex-1">
-        <div class="stat-title text-xs">Errors</div>
-        <div class="stat-value text-lg text-error">{{ error_count }}</div>
-    </div>
-    {% endif %}
 </div>
 
 {% if all_errors %}
-<!-- Errors -->
-<div class="mb-4">
-    <div class="collapse collapse-arrow bg-error/10 border border-error/20">
-        <input type="checkbox" checked />
-        <div class="collapse-title text-sm font-medium text-error">
-            <i class="fa-solid fa-exclamation-triangle mr-2"></i>
-            {{ error_count }} Row{{ error_count|pluralize }} with Errors
-        </div>
-        <div class="collapse-content">
-            <ul class="text-xs space-y-2 max-h-40 overflow-y-auto">
-                {% for err in all_errors %}
-                <li class="text-error">
-                    <strong>Row {{ err.row }}:</strong>
-                    {% for e in err.errors %}
-                    {{ e }}{% if not forloop.last %}, {% endif %}
-                    {% endfor %}
-                </li>
-                {% endfor %}
-            </ul>
-        </div>
-    </div>
+<div class="rounded-box border border-error/30 bg-error/5 p-3 mb-4">
+    <p class="text-sm font-medium text-error mb-2"><i class="fa-solid fa-triangle-exclamation mr-1"></i> To fix in the file (these rows are left out)</p>
+    <ul class="text-xs space-y-1.5 max-h-40 overflow-y-auto">
+        {% for err in all_errors %}
+        <li><strong>{% if student_form %}{{ err.row }}{% else %}Row {{ err.row }}{% endif %}:</strong> {{ err.errors|join:"; " }}</li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
+{% if warnings %}
+<div class="rounded-box border border-warning/40 bg-warning/10 p-3 mb-4">
+    <p class="text-sm font-medium mb-2"><i class="fa-solid fa-circle-exclamation mr-1 text-warning"></i> Check before adding (these will be added)</p>
+    <ul class="text-xs space-y-1.5 max-h-40 overflow-y-auto">
+        {% for w in warnings %}
+        <li><strong>{{ w.row }}:</strong> {{ w.messages|join:"; " }}.</li>
+        {% endfor %}
+    </ul>
+    <p class="text-xs text-base-content/60 mt-2">To leave one out, remove or fix its row and upload the file again.</p>
+</div>
+{% endif %}
+
+{% if notes %}
+<div class="rounded-box bg-base-200 p-3 mb-4">
+    <ul class="text-xs space-y-1">
+        {% for note in notes %}<li><i class="fa-solid fa-circle-info mr-1 text-info"></i>{{ note }}</li>{% endfor %}
+    </ul>
 </div>
 {% endif %}
 
 {% if valid_rows %}
-<!-- Preview Table -->
-<div class="overflow-x-auto max-h-64 border border-base-200 rounded-lg mb-4">
-    <table class="table table-xs table-zebra">
-        <thead class="sticky top-0 bg-base-200">
-            <tr>
-                <th>#</th>
-                <th>Name</th>
-                <th>DOB</th>
-                <th>Gender</th>
-                <th>Guardian</th>
-                <th>Admission #</th>
-                <th>Class</th>
-                <th>Account</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for row in valid_rows %}
-            <tr>
-                <td>{{ row.row_num }}</td>
-                <td>{{ row.first_name }} {{ row.last_name }}</td>
-                <td>{{ row.date_of_birth }}</td>
-                <td>{{ row.gender }}</td>
-                <td>{{ row.guardian_name }}</td>
-                <td class="font-mono">{{ row.admission_number }}</td>
-                <td>{{ row.class_name|default:"-" }}</td>
-                <td>
-                    {% if row.student_email %}
-                    <span class="badge badge-success badge-xs" title="{{ row.student_email }}">Yes</span>
-                    {% else %}
-                    <span class="text-base-content/30">-</span>
-                    {% endif %}
-                </td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-</div>
+<ul class="divide-y divide-base-200 border border-base-200 rounded-box max-h-64 overflow-y-auto mb-4">
+    {% for row in valid_rows %}
+    <li class="px-3 py-2 text-sm">
+        <div class="flex items-center gap-2">
+            <span class="font-medium flex-1 min-w-0 truncate">{{ row.first_name }} {{ row.middle_name }} {{ row.last_name }}</span>
+            <span class="badge badge-ghost badge-sm shrink-0">{{ row.class_name|default:"No class" }}</span>
+        </div>
+        <p class="text-xs text-base-content/60">
+            {% if row.gender == 'F' %}Girl{% else %}Boy{% endif %}
+            · {% if row.admission_number %}{{ row.admission_number }}{% else %}admission number given by the system{% endif %}
+            {% for g in row.guardians %}{% if g.primary %} · Primary guardian: {{ g.existing_name|default:g.name }}{% endif %}{% endfor %}
+            {% with n=row.guardians|length %}{% if n > 1 %} (+{{ n|add:"-1" }} more){% elif not n %} · no guardian yet{% endif %}{% endwith %}
+        </p>
+    </li>
+    {% endfor %}
+</ul>
 
-<!-- Confirm Form -->
 <form method="post"
       action="{% url 'students:bulk_import_confirm' %}"
       hx-post="{% url 'students:bulk_import_confirm' %}"
       hx-on::after-request="if(event.detail.successful) document.getElementById('modal_bulk').close()">
     {% csrf_token %}
     <div class="modal-action">
-        <button type="button" class="btn" onclick="document.getElementById('modal_bulk').close()">Cancel</button>
+        <button type="button" class="btn btn-ghost" onclick="document.getElementById('modal_bulk').close()">Cancel</button>
         <button type="submit" class="btn btn-primary">
-            <i class="fa-solid fa-check"></i>
-            Import {{ valid_count }} Student{{ valid_count|pluralize }}
+            <i class="fa-solid fa-check"></i> Add {{ valid_count }} student{{ valid_count|pluralize }}
         </button>
     </div>
 </form>
 {% else %}
-<div class="alert alert-warning py-3">
-    <i class="fa-solid fa-exclamation-triangle"></i>
-    <span>No valid rows to import. Please fix the errors and try again.</span>
+<div class="alert alert-warning py-3 text-sm">
+    <i class="fa-solid fa-triangle-exclamation"></i>
+    <span>Nothing can be added yet. Fix the rows above in your file, then upload it again.</span>
 </div>
 <div class="modal-action">
     <button type="button" class="btn" onclick="document.getElementById('modal_bulk').close()">Close</button>
