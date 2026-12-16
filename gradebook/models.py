@@ -334,6 +334,85 @@ def guess_category_type(name, short_name=''):
     return 'CLASS_SCORE'
 
 
+# Class levels in school order, for listing a set's levels
+LEVEL_ORDER = ('creche', 'nursery', 'kg', 'basic', 'shs')
+
+
+class AssessmentCategorySet(models.Model):
+    """
+    A group of assessment categories some class levels use, whose weights
+    add up to 100 (e.g. "Early years" for Creche to KG, "Primary" for
+    Basic 1-6). Each level uses one set (CategorySetLevel); levels not
+    given to a set use the default one. A school that never splits its
+    categories has just the default set, "All classes".
+
+    Which set a class uses in a term comes from its assessments that term
+    once it has any (gradebook.categories.set_for), so moving a level to
+    another set never mixes two sets in one class's term.
+    """
+    DEFAULT_NAME = 'All classes'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=100, unique=True)
+    is_default = models.BooleanField(
+        default=False,
+        help_text='Used by every class level not given to another set',
+    )
+    order = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'assessment_category_set'
+        ordering = ['-is_default', 'order', 'name']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['is_default'], condition=models.Q(is_default=True),
+                name='one_default_category_set',
+            ),
+        ]
+
+    def __str__(self):
+        return self.name
+
+    @classmethod
+    def default(cls):
+        """The default set, made if the school has none yet (a new school, seed data, tests)."""
+        found = cls.objects.filter(is_default=True).first()
+        if found is not None:
+            return found
+        found, _ = cls.objects.get_or_create(name=cls.DEFAULT_NAME, defaults={'is_default': True})
+        if not found.is_default:
+            found.is_default = True
+            found.save(update_fields=['is_default', 'updated_at'])
+        return found
+
+    def active_total(self, exclude=None):
+        """Weight given to this set's categories in use (less ``exclude``, a category)."""
+        categories = self.categories.filter(is_active=True)
+        if exclude is not None and exclude.pk:
+            categories = categories.exclude(pk=exclude.pk)
+        return categories.aggregate(total=models.Sum('percentage'))['total'] or 0
+
+
+class CategorySetLevel(models.Model):
+    """A class level (e.g. Creche 1, Basic 4) and the category set it uses. A level appears at most once."""
+    category_set = models.ForeignKey(
+        AssessmentCategorySet, on_delete=models.CASCADE, related_name='levels',
+    )
+    level_type = models.CharField(max_length=20)
+    level_number = models.PositiveSmallIntegerField()
+
+    class Meta:
+        db_table = 'assessment_category_set_level'
+        constraints = [
+            models.UniqueConstraint(fields=['level_type', 'level_number'], name='one_category_set_per_level'),
+        ]
+
+    def __str__(self):
+        return f'{self.level_type} {self.level_number}: {self.category_set}'
+
+
 class AssessmentCategory(models.Model):
     """
     School-wide assessment categories (applies to all subjects).
@@ -352,6 +431,11 @@ class AssessmentCategory(models.Model):
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # The set of class levels that use it. Fixed once made: assessments in
+    # it belong to classes that used this set.
+    category_set = models.ForeignKey(
+        AssessmentCategorySet, on_delete=models.PROTECT, related_name='categories',
+    )
     name = models.CharField(
         max_length=100,
         help_text='Category name (e.g., Class Score, Examination)'
@@ -415,17 +499,11 @@ class AssessmentCategory(models.Model):
         return f"{self.name} ({self.percentage}%)"
 
     def clean(self):
-        """Validate that total percentages don't exceed 100%"""
-        if self.percentage is None:
+        """Validate that the weights of the categories in use in its set don't exceed 100%"""
+        if self.percentage is None or self.category_set_id is None:
             return
 
-        total = AssessmentCategory.objects.filter(
-            is_active=True
-        ).exclude(
-            pk=self.pk
-        ).aggregate(
-            total=models.Sum('percentage')
-        )['total'] or 0
+        total = self.category_set.active_total(exclude=self)
 
         if self.is_active and total + self.percentage > 100:
             raise ValidationError(
@@ -440,6 +518,9 @@ class AssessmentCategory(models.Model):
         # Code that doesn't say (seed scripts, tests) gets the type from the name
         if self.category_type not in (self.FORMATIVE, self.SUMMATIVE):
             self.category_type = guess_category_type(self.name, self.short_name)
+        # Code that doesn't say (seed scripts, tests) puts it in the default set
+        if self.category_set_id is None:
+            self.category_set = AssessmentCategorySet.default()
         # Skip validation for programmatic saves (migrations, bulk ops)
         if not kwargs.pop('skip_validation', False):
             self.full_clean()
@@ -517,8 +598,9 @@ class AssessmentCategory(models.Model):
         ordering = ['order', 'name']
         verbose_name = 'Assessment Category'
         verbose_name_plural = 'Assessment Categories'
-        unique_together = ['name']
         constraints = [
+            # Two sets can each have e.g. "Class Work"; one set can't twice
+            models.UniqueConstraint(fields=['category_set', 'name'], name='unique_category_name_in_set'),
             # Ensure percentage is within 0-100 range
             models.CheckConstraint(
                 check=models.Q(percentage__gte=0) & models.Q(percentage__lte=100),
@@ -865,6 +947,10 @@ class SubjectTermGrade(models.Model):
             subject=self.subject,
             term=self.term
         ).select_related('assessment_category'))
+        # Only the category set the student's marks are in (their class's)
+        from .categories import in_one_set, set_of_marked
+        category_set = set_of_marked(self.student_id, all_assignments)
+        all_assignments = in_one_set(all_assignments, category_set) if category_set else []
         categories = categories_counted(all_assignments)
 
         assignments_by_subject_category = defaultdict(list)

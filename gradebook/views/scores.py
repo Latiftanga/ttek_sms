@@ -7,12 +7,13 @@ from django.urls import reverse
 from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpResponse
 from django.db import transaction
-from django.db.models import Max, Q
+from django.db.models import Max
 
 from .base import (
     teacher_or_admin_required, htmx_render, is_school_admin,
     can_edit_scores, get_client_ip, admin_required, ratelimit
 )
+from ..categories import categories_for, set_for
 from ..sheet import build_score_sheet
 from ..staleness import mark_changed
 from ..models import (
@@ -270,7 +271,10 @@ def _render_student_score_view(request, context, student):
     class_obj, subject = context['class_obj'], context['subject']
     context.update(student_card_context(
         students, student,
-        build_score_sheet(subject, context['assignments'], [student])['rows'][0],
+        build_score_sheet(
+            subject, context['assignments'], [student],
+            class_obj=class_obj, term=context['current_term'],
+        )['rows'][0],
         url_for=lambda s: reverse('gradebook:score_entry_student', args=[class_obj.pk, subject.pk, s.pk]),
         back_url=reverse('gradebook:score_entry_form', args=[class_obj.pk, subject.pk]) + '?view=table',
     ))
@@ -306,6 +310,7 @@ def score_entry_form(request, class_id, subject_id):
     context['sheet'] = build_score_sheet(
         subject, assignments, students,
         student_url=lambda s: reverse('gradebook:score_entry_student', args=[class_obj.pk, subject.pk, s.pk]),
+        class_obj=class_obj, term=context['current_term'],
     )
 
     return _render_score_area(request, 'gradebook/partials/score_form.html', context)
@@ -684,12 +689,13 @@ def _category_options(class_obj, subject, term, moving=None):
         .values_list('assessment_category', 'n')
     )
     options = []
-    # The assessment's own category is always listed, even if it has since
-    # been deactivated: otherwise the form would quietly post another one.
-    listed = Q(is_active=True)
-    if moving is not None:
-        listed |= Q(pk=moving.assessment_category_id)
-    for cat in AssessmentCategory.objects.filter(listed).order_by('order'):
+    # The class's categories (its set: gradebook.categories). The
+    # assessment's own category is always listed, even if it has since been
+    # deactivated: otherwise the form would quietly post another one.
+    own_id = moving.assessment_category_id if moving is not None else None
+    for cat in categories_for(class_obj, term, include=[own_id] if own_id else ()):
+        if not cat.is_active and cat.pk != own_id:
+            continue  # retired, with tests still in it: not offered for new ones
         count = counts.get(cat.pk, 0)
         own = moving is not None and moving.assessment_category_id == cat.pk
         at_limit = cat.max_assessments > 0 and count >= cat.max_assessments and not own
@@ -706,6 +712,14 @@ def _category_options(class_obj, subject, term, moving=None):
             attrs['disabled'] = 'disabled'
         options.append({'value': cat.pk, 'label': label, 'attrs': attrs, 'selected': own})
     return options
+
+
+def _other_set_message(category, class_obj):
+    """Why an assessment in ``category`` can't be in ``class_obj`` this term."""
+    return (
+        f'"{category.name}" isn\'t one of {class_obj}\'s assessment categories this term. '
+        'Choose one of the categories listed.'
+    )
 
 
 def _over_limit(category, class_obj, subject, term):
@@ -849,6 +863,8 @@ def assignment_create(request):
         ).first()
         if category is None:
             return _inline_message('Choose a category and the date it was given.')
+        if category.category_set_id != set_for(class_obj, term).pk:
+            return _inline_message(_other_set_message(category, class_obj))
         over = _over_limit(category, class_obj, subject, term)
         if over:
             return _inline_message(over)
@@ -918,6 +934,8 @@ def assignment_edit(request, pk):
             ).first()
             if category is None:
                 return _inline_message('Choose a category.')
+            if category.category_set_id != set_for(class_obj, term).pk:
+                return _inline_message(_other_set_message(category, class_obj))
             over = _over_limit(category, class_obj, subject, term)
             if over:
                 return _inline_message(over)

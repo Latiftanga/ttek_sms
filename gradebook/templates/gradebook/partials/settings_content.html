@@ -30,9 +30,9 @@
                     <i class="fa-solid fa-layer-group text-primary"></i>
                     Assessment categories
                 </h2>
-                {% if categories %}
+                {% if single_set and category_sets.0.categories %}
                 <button class="btn btn-sm btn-primary"
-                        hx-get="{% url 'gradebook:category_create' %}"
+                        hx-get="{% url 'gradebook:category_create' %}?set={{ category_sets.0.set.pk }}"
                         hx-target="#modal-content"
                         onclick="document.getElementById('modal_gradebook').showModal()">
                     <i class="fa-solid fa-plus"></i>
@@ -42,7 +42,7 @@
             </div>
 
             <!-- What categories are -->
-            <details class="mb-4 rounded-lg bg-base-200/50 p-3 text-sm"{% if not categories %} open{% endif %}>
+            <details class="mb-4 rounded-lg bg-base-200/50 p-3 text-sm"{% if single_set and not category_sets.0.categories %} open{% endif %}>
                 <summary class="cursor-pointer font-medium">
                     <i class="fa-solid fa-circle-info text-info mr-1"></i>
                     How categories work
@@ -64,6 +64,7 @@
                     </div>
                     <p>Each category is <strong>formative</strong> (continuous assessment: class assignments, class tests, mid-term, group work, projects) or <strong>summative</strong> (the end-of-term exam). On report cards the formative categories add up to the <strong>Class Score</strong> and the summative ones to the <strong>Exam</strong> score, or each category gets its own column if you choose that under Report Card.</p>
                     <p class="text-xs text-base-content/60">The shares must add up to 100. Inside a category, the marks of its assessments are added up: a student with 8/10 and 15/20 has 23 of 30 there.</p>
+                    <p><strong>Different classes, different categories:</strong> if, say, Creche and Nursery are assessed differently from Basic, give them their own set of categories with "Use different categories for some classes". Each set's shares add up to 100, and each class only sees its own set's categories.</p>
                     <div class="rounded-lg border border-base-300 bg-base-100 p-2 text-xs space-y-1">
                         <div class="font-medium">Changing categories for a new term or year</div>
                         <p>Each term's report cards keep the categories that term used, so last term can be CA + Exam and this term Class Assignments, Mid-term, Group Work + End of Term.</p>
@@ -77,89 +78,56 @@
                 </div>
             </details>
 
-            {% if categories %}
-            <div class="mb-4 p-3 rounded-lg {% if total_percentage == 100 %}bg-success/10 border border-success/30{% elif total_percentage > 100 %}bg-error/10 border border-error/30{% else %}bg-warning/10 border border-warning/30{% endif %}">
-                <div class="flex items-center justify-between">
-                    <span class="text-sm font-medium">Marks shared out</span>
-                    <span class="font-bold {% if total_percentage == 100 %}text-success{% elif total_percentage > 100 %}text-error{% else %}text-warning{% endif %}">
-                        {{ total_percentage }} of 100
-                    </span>
-                </div>
-                {% if total_percentage != 100 %}
-                <p class="text-xs mt-1 {% if total_percentage > 100 %}text-error{% else %}text-warning{% endif %}">
-                    {% if total_percentage > 100 %}More than 100 - lower some shares.{% else %}{{ marks_left }} marks still to share out - raise some shares or add a category.{% endif %}
-                </p>
-                {% endif %}
-            </div>
-
-            <div class="space-y-2">
-                {% for cat in categories %}
-                <div class="flex items-center justify-between gap-2 p-3 rounded-lg border border-base-200 {% if not cat.is_active %}opacity-50{% endif %}">
-                    <div class="flex items-center gap-3 min-w-0">
-                        <div class="flex flex-col">
-                            <button class="btn btn-ghost btn-xs btn-square" title="Move up" aria-label="Move {{ cat.name }} up"
-                                    hx-post="{% url 'gradebook:category_move' cat.pk 'up' %}" hx-swap="none"
-                                    {% if forloop.first %}disabled{% endif %}>
-                                <i class="fa-solid fa-chevron-up text-[10px]"></i>
-                            </button>
-                            <button class="btn btn-ghost btn-xs btn-square" title="Move down" aria-label="Move {{ cat.name }} down"
-                                    hx-post="{% url 'gradebook:category_move' cat.pk 'down' %}" hx-swap="none"
-                                    {% if forloop.last %}disabled{% endif %}>
-                                <i class="fa-solid fa-chevron-down text-[10px]"></i>
-                            </button>
-                        </div>
-                        <div class="badge badge-primary badge-lg font-mono">{{ cat.short_name }}</div>
-                        <div class="min-w-0">
-                            <div class="font-medium">{{ cat.name }} <span class="font-bold">{{ cat.percentage }}%</span>
-                                <span class="badge badge-sm {% if cat.category_type == 'EXAM' %}badge-secondary{% else %}badge-accent{% endif %} badge-outline ml-1">{% if cat.category_type == 'EXAM' %}Summative{% else %}Formative{% endif %}</span></div>
-                            <div class="text-xs text-base-content/60">
-                                {% if cat.max_assessments == 1 %}One assessment a term{% elif cat.max_assessments %}Up to {{ cat.max_assessments }} assessments a term{% else %}As many assessments as needed{% endif %}{% if cat.default_max_marks %} · usually out of {{ cat.default_max_marks|floatformat:"-2" }}{% endif %}
-                                {% if not cat.is_active %}<span class="text-warning">· Not in use</span>{% endif %}
-                            </div>
-                        </div>
+            {% for cs in category_sets %}
+            {% if single_set %}
+            {% include "gradebook/includes/category_set_body.html" %}
+            {% else %}
+            <section class="mb-4 rounded-lg border border-base-300 p-3">
+                <div class="flex items-start justify-between gap-2 mb-3">
+                    <div class="min-w-0">
+                        <h3 class="font-semibold">{{ cs.set.name }}</h3>
+                        <p class="text-xs text-base-content/60">
+                            {% if cs.levels_text %}{{ cs.levels_text }}{% else %}No class levels yet{% endif %}{% if cs.set.is_default %} · every class not in another set{% endif %}
+                        </p>
                     </div>
                     <div class="flex gap-1 shrink-0">
-                        <button class="btn btn-ghost btn-sm btn-square" title="Change" aria-label="Change {{ cat.name }}"
-                                hx-get="{% url 'gradebook:category_edit' cat.pk %}"
+                        {% if cs.categories %}
+                        <button class="btn btn-xs btn-primary" title="Add a category to {{ cs.set.name }}"
+                                hx-get="{% url 'gradebook:category_create' %}?set={{ cs.set.pk }}"
+                                hx-target="#modal-content"
+                                onclick="document.getElementById('modal_gradebook').showModal()">
+                            <i class="fa-solid fa-plus"></i> Add
+                        </button>
+                        {% endif %}
+                        <button class="btn btn-ghost btn-xs btn-square" title="Change" aria-label="Change {{ cs.set.name }}"
+                                hx-get="{% url 'gradebook:category_set_edit' cs.set.pk %}"
                                 hx-target="#modal-content"
                                 onclick="document.getElementById('modal_gradebook').showModal()">
                             <i class="fa-solid fa-pen text-xs"></i>
                         </button>
-                        {% if not cat.assignment_count %}
-                        <button class="btn btn-ghost btn-sm btn-square text-error" title="Delete" aria-label="Delete {{ cat.name }}"
-                                hx-post="{% url 'gradebook:category_delete' cat.pk %}"
-                                hx-confirm="Delete {{ cat.name }}? It has no assessments yet.">
+                        {% if not cs.set.is_default and not cs.has_assessments %}
+                        <button class="btn btn-ghost btn-xs btn-square text-error" title="Delete" aria-label="Delete {{ cs.set.name }}"
+                                hx-post="{% url 'gradebook:category_set_delete' cs.set.pk %}"
+                                hx-confirm="Delete {{ cs.set.name }} and its categories? Its class levels go back to {{ category_sets.0.set.name }}.">
                             <i class="fa-solid fa-trash text-xs"></i>
                         </button>
                         {% endif %}
                     </div>
                 </div>
-                {% endfor %}
-            </div>
-            <p class="text-xs text-base-content/50 mt-2">The order here is the order on score sheets and report cards. A category with assessments can't be deleted; change it and untick "In use" instead.</p>
-            {% else %}
-            <!-- Starting setups -->
-            <div class="space-y-2">
-                <p class="text-sm font-medium">No categories yet. Start from one of these, then change anything:</p>
-                {% for key, preset in category_presets.items %}
-                <form hx-post="{% url 'gradebook:category_preset' %}" hx-swap="none">
-                    {% csrf_token %}
-                    <input type="hidden" name="preset" value="{{ key }}">
-                    <button type="submit" class="w-full text-left p-3 rounded-lg border border-base-300 hover:border-primary hover:bg-primary/5">
-                        <div class="font-medium text-sm">{{ preset.label }}</div>
-                        <div class="text-xs text-base-content/60">
-                            {% for name, short, weight, tests, kind in preset.categories %}{{ name }} {{ weight }}%{% if not forloop.last %} · {% endif %}{% endfor %}
-                        </div>
-                    </button>
-                </form>
-                {% endfor %}
-                <button class="btn btn-sm btn-ghost w-full"
-                        hx-get="{% url 'gradebook:category_create' %}"
-                        hx-target="#modal-content"
-                        onclick="document.getElementById('modal_gradebook').showModal()">
-                    <i class="fa-solid fa-plus"></i> Build my own, one category at a time
-                </button>
-            </div>
+                {% include "gradebook/includes/category_set_body.html" %}
+            </section>
+            {% endif %}
+            {% empty %}
+            {% include "gradebook/includes/category_set_body.html" with cs=None %}
+            {% endfor %}
+
+            {% if category_sets and category_sets.0.categories %}
+            <button class="btn btn-sm btn-ghost w-full mt-2"
+                    hx-get="{% url 'gradebook:category_set_create' %}"
+                    hx-target="#modal-content"
+                    onclick="document.getElementById('modal_gradebook').showModal()">
+                <i class="fa-solid fa-layer-group"></i> {% if single_set %}Use different categories for some classes{% else %}Another set of categories{% endif %}
+            </button>
             {% endif %}
         </div>
     </div>

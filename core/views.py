@@ -3289,7 +3289,7 @@ def my_grading(request):
     from academics.models import ClassSubject
     from collections import defaultdict
     from django.db.models import Count
-    from gradebook.models import Assignment, Score, AssessmentCategory
+    from gradebook.models import Assignment, Score
     from gradebook.term_scope import term_scope
 
     user = request.user
@@ -3311,7 +3311,14 @@ def my_grading(request):
         'class_assigned__level_number', 'class_assigned__name', 'subject__name'
     )
 
-    categories = list(AssessmentCategory.objects.filter(is_active=True).order_by('order', 'name'))
+    # Each class's own categories (its category set: gradebook.categories)
+    from gradebook.categories import categories_for
+    categories_by_class = {}
+    for cs in assignments:
+        if cs.class_assigned_id not in categories_by_class:
+            categories_by_class[cs.class_assigned_id] = [
+                cat for cat in categories_for(cs.class_assigned, current_term) if cat.is_active
+            ]
 
     # Tests per class subject and category, in one query
     tests_by_category = defaultdict(dict)
@@ -3337,6 +3344,7 @@ def my_grading(request):
         ).count() if student_ids and term_assignment_ids else 0
         total_possible = len(term_assignment_ids) * len(student_ids)
         counts = tests_by_category[(cs.class_assigned_id, cs.subject_id)]
+        categories = categories_by_class[cs.class_assigned_id]
 
         class_data.append({
             'class': cs.class_assigned,
@@ -3358,7 +3366,6 @@ def my_grading(request):
         'teacher': teacher,
         'current_term': current_term,
         'class_data': class_data,
-        'categories': categories,
         'total_classes': len(class_data),
         'total_missing': sum(item['missing'] for item in class_data),
     }
@@ -3421,6 +3428,7 @@ def enter_scores(request, class_id, subject_id):
     sheet = build_score_sheet(
         subject, assignments_list, students,
         student_url=lambda s: f'{sheet_url}?view=student&student_id={s.pk}',
+        class_obj=class_obj, term=current_term,
     )
 
     # Enter marks (one test), All marks (the table), or one student's card

@@ -26,6 +26,9 @@ urlpatterns = [
     path('categories/<uuid:pk>/delete/', views.category_delete, name='category_delete'),
     path('categories/<uuid:pk>/move/<str:direction>/', views.category_move, name='category_move'),
     path('categories/preset/', views.category_preset, name='category_preset'),
+    path('category-sets/create/', views.category_set_create, name='category_set_create'),
+    path('category-sets/<uuid:pk>/edit/', views.category_set_edit, name='category_set_edit'),
+    path('category-sets/<uuid:pk>/delete/', views.category_set_delete, name='category_set_delete'),
 
     # Score Entry
     path('term/select/', views.select_term, name='select_term'),

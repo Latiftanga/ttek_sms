@@ -7,8 +7,11 @@ from django.core.exceptions import ValidationError
 from django.http import HttpResponse
 
 from .base import admin_required, htmx_render, toast_redirect
+from ..categories import (
+    describe_levels, level_label, level_sort_key, levels_using, school_levels, set_for_level,
+)
 from ..models import (
-    GradingSystem, GradeScale, AssessmentCategory
+    GradingSystem, GradeScale, AssessmentCategory, AssessmentCategorySet, CategorySetLevel, Assignment,
 )
 from core.models import SchoolSettings, Term
 
@@ -45,28 +48,47 @@ def _safe_decimal_or_none(value):
     except InvalidOperation:
         return None
 
+def _category_context():
+    """
+    The assessment categories part of the settings page: per category set,
+    its categories (with how many assessments each has), the total of those
+    in use, and the class levels using it.
+    """
+    sets = []
+    for category_set in AssessmentCategorySet.objects.all():
+        categories = list(category_set.categories.annotate(
+            assignment_count=Count('assignments')
+        ).order_by('order', 'name'))
+        total = sum(c.percentage for c in categories if c.is_active)
+        levels = levels_using(category_set)
+        sets.append({
+            'set': category_set,
+            'categories': categories,
+            'total_percentage': total,
+            'marks_left': 100 - total,
+            'levels_text': describe_levels(levels),
+            'has_assessments': any(c.assignment_count for c in categories),
+        })
+    return {
+        'category_sets': sets,
+        # One set (or none yet): the page looks as it did before sets
+        'single_set': len(sets) <= 1,
+        'category_presets': CATEGORY_PRESETS,
+    }
+
+
 @login_required
 @admin_required
 def gradebook_settings(request):
     """Gradebook settings - grading systems and categories (Admin only)."""
     grading_systems = GradingSystem.objects.prefetch_related('scales')
-    categories = AssessmentCategory.objects.annotate(
-        assignment_count=Count('assignments')
-    ).order_by('order', 'name')
-
-    # Check if percentages sum to 100
-    total_percentage = sum(c.percentage for c in categories if c.is_active)
-
     school_settings = SchoolSettings.load()
 
     from ..utils import get_school_context
 
     context = {
         'grading_systems': grading_systems,
-        'categories': categories,
-        'total_percentage': total_percentage,
-        'marks_left': 100 - total_percentage,
-        'category_presets': CATEGORY_PRESETS,
+        **_category_context(),
         'school_settings': school_settings,
         'current_term': Term.get_current(),
         'school': get_school_context()['school'],
@@ -149,10 +171,6 @@ def grade_alert_config_update(request):
 
     # Re-render the full settings page with all required context
     grading_systems_qs = GradingSystem.objects.prefetch_related('scales')
-    categories = AssessmentCategory.objects.annotate(
-        assignment_count=Count('assignments')
-    ).order_by('order')
-    total_percentage = sum(c.percentage for c in categories if c.is_active)
 
     return htmx_render(
         request,
@@ -161,8 +179,7 @@ def grade_alert_config_update(request):
         {
             'school_settings': school_settings,
             'grading_systems': grading_systems_qs,
-            'categories': categories,
-            'total_percentage': total_percentage,
+            **_category_context(),
         },
     )
 
@@ -184,10 +201,6 @@ def distribution_config_update(request):
     school_settings.save()
 
     grading_systems_qs = GradingSystem.objects.prefetch_related('scales')
-    categories = AssessmentCategory.objects.annotate(
-        assignment_count=Count('assignments')
-    ).order_by('order')
-    total_percentage = sum(c.percentage for c in categories if c.is_active)
 
     return htmx_render(
         request,
@@ -196,8 +209,7 @@ def distribution_config_update(request):
         {
             'school_settings': school_settings,
             'grading_systems': grading_systems_qs,
-            'categories': categories,
-            'total_percentage': total_percentage,
+            **_category_context(),
         },
     )
 
@@ -420,12 +432,29 @@ CATEGORY_PRESETS = {
 }
 
 
-def _others_total(category=None):
-    """Weight already given to the other active categories."""
-    others = AssessmentCategory.objects.filter(is_active=True)
+def _others_total(category_set, category=None):
+    """Weight already given to the other active categories of ``category_set``."""
+    return category_set.active_total(exclude=category)
+
+
+def _category_set_from(request, category=None):
+    """The set a category is (or will be) in: its own, else the one asked for, else the default."""
     if category is not None:
-        others = others.exclude(pk=category.pk)
-    return others.aggregate(total=models.Sum('percentage'))['total'] or 0
+        return category.category_set
+    wanted = request.POST.get('set') or request.GET.get('set')
+    if wanted:
+        found = AssessmentCategorySet.objects.filter(pk=_uuid_or_none(wanted)).first()
+        if found is not None:
+            return found
+    return AssessmentCategorySet.default()
+
+
+def _uuid_or_none(value):
+    import uuid
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, TypeError):
+        return None
 
 
 def _earlier_terms(category):
@@ -439,11 +468,15 @@ def _earlier_terms(category):
     return list(terms.select_related('academic_year').order_by('-start_date'))
 
 
-def _category_form(request, category=None, error='', values=None):
-    others = _others_total(category)
+def _category_form(request, category=None, error='', values=None, category_set=None):
+    category_set = category_set or _category_set_from(request, category)
+    others = _others_total(category_set, category)
     limit = category.max_assessments if category else 0
     return render(request, 'gradebook/includes/modal_category.html', {
         'category': category,
+        'category_set': category_set,
+        # Name the set in the form only once there's more than one
+        'several_sets': AssessmentCategorySet.objects.count() > 1,
         'error': error,
         'others_total': others,
         'left': max(0, 100 - others),
@@ -470,6 +503,7 @@ def _category_form(request, category=None, error='', values=None):
 def _save_category(request, category=None):
     """Create (``category`` None) or change a category from the plain-language form."""
     post = request.POST
+    category_set = _category_set_from(request, category)
     values = {
         'name': post.get('name', '').strip(),
         'short_name': post.get('short_name', '').strip().upper(),
@@ -486,10 +520,16 @@ def _save_category(request, category=None):
     }
 
     def refuse(why):
-        return _category_form(request, category, error=why, values=values)
+        return _category_form(request, category, error=why, values=values, category_set=category_set)
 
     if not values['name'] or not values['short_name']:
         return refuse('Give the category a name and a short name.')
+    same_name = category_set.categories.filter(name__iexact=values['name'])
+    if category is not None:
+        same_name = same_name.exclude(pk=category.pk)
+    if same_name.exists():
+        where = f'"{category_set.name}"' if AssessmentCategorySet.objects.count() > 1 else 'This school'
+        return refuse(f'{where} already has a category called "{values["name"]}".')
     if len(values['short_name']) > 10:
         return refuse('The short name can be at most 10 letters.')
     if values['category_type'] not in (AssessmentCategory.FORMATIVE, AssessmentCategory.SUMMATIVE):
@@ -497,7 +537,7 @@ def _save_category(request, category=None):
     percentage = _safe_int(values['percentage'], default=-1)
     if not 0 <= percentage <= 100:
         return refuse('Its share of the final marks must be a number from 0 to 100.')
-    others = _others_total(category)
+    others = _others_total(category_set, category)
     if values['is_active'] and others + percentage > 100:
         return refuse(
             f'That makes more than 100 marks: the other categories already use {others}%, '
@@ -519,7 +559,8 @@ def _save_category(request, category=None):
 
     if category is None:
         category = AssessmentCategory(
-            order=(AssessmentCategory.objects.aggregate(m=models.Max('order'))['m'] or 0) + 1,
+            category_set=category_set,
+            order=(category_set.categories.aggregate(m=models.Max('order'))['m'] or 0) + 1,
         )
     # Only what the form asks; position and the unused minimum stay as they were.
     category.name = values['name']
@@ -568,7 +609,9 @@ def category_move(request, pk, direction):
     """Move a category up or down: its place on score sheets and report cards."""
     if request.method != 'POST':
         return HttpResponse(status=405)
-    categories = list(AssessmentCategory.objects.order_by('order', 'name'))
+    moving = get_object_or_404(AssessmentCategory, pk=pk)
+    # Its place among its own set's categories
+    categories = list(moving.category_set.categories.order_by('order', 'name'))
     index = next((i for i, c in enumerate(categories) if str(c.pk) == str(pk)), None)
     if index is None:
         return HttpResponse(status=404)
@@ -586,19 +629,20 @@ def category_move(request, pk, direction):
 @login_required
 @admin_required
 def category_preset(request):
-    """Set up a school's categories from a ready-made starting point (only while it has none)."""
+    """Set up a set's categories from a ready-made starting point (only while it has none)."""
     if request.method != 'POST':
         return HttpResponse(status=405)
     preset = CATEGORY_PRESETS.get(request.POST.get('preset', ''))
-    if preset is None or AssessmentCategory.objects.exists():
+    category_set = _category_set_from(request)
+    if preset is None or category_set.categories.exists():
         return toast_redirect(
-            request, 'Starting setups are only for a school with no categories yet.', 'gradebook:settings',
+            request, 'Starting setups are only for a set with no categories yet.', 'gradebook:settings',
         )
     with transaction.atomic():
         for position, (name, short, weight, tests, kind) in enumerate(preset['categories'], 1):
             AssessmentCategory.objects.create(
-                name=name, short_name=short, percentage=weight, max_assessments=tests,
-                category_type=kind, order=position,
+                category_set=category_set, name=name, short_name=short, percentage=weight,
+                max_assessments=tests, category_type=kind, order=position,
             )
     response = HttpResponse(status=204)
     response['HX-Trigger'] = 'refreshSettings'
@@ -626,6 +670,166 @@ def category_delete(request, pk):
 
     category.delete()
 
+    response = HttpResponse(status=204)
+    response['HX-Trigger'] = 'refreshSettings'
+    return response
+
+# ============ Category sets: categories by class level ============
+
+def _level_value(level):
+    return f'{level[0]}:{level[1]}'
+
+
+def _level_choices(category_set=None):
+    """The school's levels for a set's checklist: label, value, ticked, and the set each uses now."""
+    choices = []
+    for level in school_levels():
+        current = set_for_level(*level)
+        choices.append({
+            'value': _level_value(level),
+            'label': level_label(*level),
+            'checked': category_set is not None and current.pk == category_set.pk,
+            'now': current.name,
+        })
+    return choices
+
+
+def _posted_levels(request):
+    """The (level_type, level_number) ticked on the form, of levels the school has."""
+    known = {_level_value(level): level for level in school_levels()}
+    return [known[v] for v in request.POST.getlist('levels') if v in known]
+
+
+def _category_set_form(request, category_set=None, error='', values=None):
+    return render(request, 'gradebook/includes/modal_category_set.html', {
+        'category_set': category_set,
+        'error': error,
+        'name': (values or {}).get('name', category_set.name if category_set else ''),
+        'levels': _level_choices(category_set) if values is None else [
+            dict(choice, checked=choice['value'] in values['levels']) for choice in _level_choices(category_set)
+        ],
+    })
+
+
+def _keep_this_term(levels, category_set):
+    """
+    Of ``levels`` moving to ``category_set``, the classes that already have
+    assessments this term in another set: they keep that set to the end
+    of the term (gradebook.categories.set_for).
+    """
+    from academics.models import Class
+
+    term = Term.get_current()
+    if term is None or not levels:
+        return []
+    level_filter = models.Q()
+    for level_type, level_number in levels:
+        level_filter |= models.Q(level_type=level_type, level_number=level_number)
+    kept = Assignment.objects.filter(
+        term=term, class_assigned__in=Class.objects.filter(level_filter, is_active=True),
+    ).exclude(assessment_category__category_set=category_set).values('class_assigned')
+    return list(Class.objects.filter(pk__in=kept).order_by('level_number', 'name'))
+
+
+def _save_category_set(request, category_set=None):
+    name = request.POST.get('name', '').strip()
+    levels = _posted_levels(request)
+    values = {'name': name, 'levels': {_level_value(level) for level in levels}}
+
+    if not name:
+        return _category_set_form(request, category_set, 'Give the set a name, e.g. Early years.', values)
+    taken = AssessmentCategorySet.objects.filter(name__iexact=name)
+    if category_set is not None:
+        taken = taken.exclude(pk=category_set.pk)
+    if taken.exists():
+        return _category_set_form(request, category_set, f'There is already a set called "{name}".', values)
+    if not (category_set and category_set.is_default) and not levels:
+        return _category_set_form(request, category_set, 'Tick the class levels that use this set.', values)
+
+    with transaction.atomic():
+        if category_set is None:
+            AssessmentCategorySet.default()  # the existing categories' set, before a second one
+            category_set = AssessmentCategorySet.objects.create(
+                name=name,
+                order=(AssessmentCategorySet.objects.aggregate(m=models.Max('order'))['m'] or 0) + 1,
+            )
+        else:
+            category_set.name = name
+            category_set.save(update_fields=['name', 'updated_at'])
+        moving = []
+        if not category_set.is_default:
+            before = set(category_set.levels.values_list('level_type', 'level_number'))
+            # Unticked levels go back to the default set
+            for level in before - set(levels):
+                CategorySetLevel.objects.filter(level_type=level[0], level_number=level[1]).delete()
+            for level in levels:
+                if level not in before:
+                    moving.append(level)
+                CategorySetLevel.objects.update_or_create(
+                    level_type=level[0], level_number=level[1], defaults={'category_set': category_set},
+                )
+            moving += sorted(before - set(levels), key=level_sort_key)
+
+    response = HttpResponse(status=204)
+    triggers = {'closeModal': True, 'refreshSettings': True}
+    kept = _keep_this_term([lvl for lvl in moving if lvl in levels], category_set)
+    left = [lvl for lvl in moving if lvl not in levels]
+    kept += _keep_this_term(left, AssessmentCategorySet.default())
+    if kept:
+        names = ', '.join(c.name for c in kept[:6]) + (f' and {len(kept) - 6} more' if len(kept) > 6 else '')
+        triggers['showToast'] = {
+            'message': f'{names} already have assessments this term, so they keep their current '
+                       f'categories until the end of the term and change from next term.',
+            'type': 'info',
+        }
+    import json
+    response['HX-Trigger'] = json.dumps(triggers)
+    return response
+
+
+@login_required
+@admin_required
+def category_set_create(request):
+    """Start a set of categories for some class levels (e.g. Early years)."""
+    if request.method == 'GET':
+        return _category_set_form(request)
+    if request.method != 'POST':
+        return HttpResponse(status=405)
+    return _save_category_set(request)
+
+
+@login_required
+@admin_required
+def category_set_edit(request, pk):
+    """Rename a set, or change the class levels that use it."""
+    category_set = get_object_or_404(AssessmentCategorySet, pk=pk)
+    if request.method == 'GET':
+        return _category_set_form(request, category_set)
+    if request.method != 'POST':
+        return HttpResponse(status=405)
+    return _save_category_set(request, category_set)
+
+
+@login_required
+@admin_required
+def category_set_delete(request, pk):
+    """Delete a set nobody has used: its levels go back to the default set."""
+    if request.method != 'POST':
+        return HttpResponse(status=405)
+    category_set = get_object_or_404(AssessmentCategorySet, pk=pk)
+    if category_set.is_default:
+        return toast_redirect(request, f'"{category_set.name}" is used by every other class and can\'t be deleted.',
+                              'gradebook:settings')
+    if Assignment.objects.filter(assessment_category__category_set=category_set).exists():
+        return toast_redirect(
+            request,
+            f'"{category_set.name}" can\'t be deleted: its categories have assessments, and their marks '
+            'would be lost. To stop using it, untick its class levels instead.',
+            'gradebook:settings',
+        )
+    with transaction.atomic():
+        category_set.categories.all().delete()
+        category_set.delete()
     response = HttpResponse(status=204)
     response['HX-Trigger'] = 'refreshSettings'
     return response

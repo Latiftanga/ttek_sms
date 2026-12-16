@@ -1,7 +1,8 @@
 
 from django.contrib.auth.decorators import login_required
 
-from ..models import GradingSystem, AssessmentCategory
+from ..categories import category_set_summaries
+from ..models import GradingSystem
 from core.models import Term
 import json
 
@@ -47,13 +48,14 @@ def index(request):
     that opens to its subjects, and the class-by-subject grid behind a link.
     """
     current_term = Term.get_current()
-    categories = list(AssessmentCategory.objects.filter(is_active=True).order_by('order', 'name'))
+    category_sets = category_set_summaries()
 
     context = {
         'current_term': current_term,
         'overview': marks_overview(current_term),
-        'categories': categories,
-        'total_percentage': sum(c.percentage for c in categories),
+        # How marks are made up, per category set and the levels using it
+        'category_sets': category_sets,
+        'category_sets_off_100': any(c['categories'] and c['total'] != 100 for c in category_sets),
         'grading_systems': list(GradingSystem.objects.filter(is_active=True)),
         'breadcrumbs': [
             {'label': 'Home', 'url': '/', 'icon': 'fa-solid fa-home'},

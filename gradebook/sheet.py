@@ -13,7 +13,8 @@ from decimal import Decimal
 
 from django.db.models import Q
 
-from .models import AssessmentCategory, Score
+from .categories import categories_for
+from .models import AssessmentCategory, AssessmentCategorySet, Score
 from .utils import calculate_category_scores, categories_counted
 
 
@@ -28,13 +29,15 @@ def _average(values):
     return round(sum(values) / len(values), 1)
 
 
-def build_score_sheet(subject, assignments, students, student_url=None):
+def build_score_sheet(subject, assignments, students, student_url=None, *, class_obj=None, term=None):
     """
     Everything the grouped score sheet shows.
 
     ``assignments``: the class's tests in the subject for the term (with
     assessment_category loaded); ``students``: who takes it, in order;
     ``student_url``: optional function giving a student's one-student view.
+    ``class_obj`` / ``term``: whose sheet it is, for the categories the
+    class uses (gradebook.categories), shown even before they have tests.
 
     Returns {'groups', 'tabbed', 'start_view', 'rows', 'footer', 'missing', 'expected'}:
     - groups: per category (active ones, plus any no-longer-used one that
@@ -47,9 +50,16 @@ def build_score_sheet(subject, assignments, students, student_url=None):
     - missing / expected: blank marks, and marks there should be.
     """
     used = {a.assessment_category_id for a in assignments}
-    categories = list(
-        AssessmentCategory.objects.filter(Q(is_active=True) | Q(pk__in=used)).order_by('order', 'name')
-    )
+    if class_obj is not None:
+        categories = categories_for(class_obj, term, include=used)
+    else:
+        # No class given: the categories in use in the tests' set
+        sets = AssessmentCategory.objects.filter(pk__in=used).values('category_set')
+        categories = list(
+            AssessmentCategory.objects.filter(
+                Q(category_set__in=sets) if used else Q(category_set=AssessmentCategorySet.default())
+            ).filter(Q(is_active=True) | Q(pk__in=used)).order_by('order', 'name')
+        )
     # What the totals count (a retired category's stray tests may not)
     counted = categories_counted(assignments)
     tests_by_category = {cat.id: [] for cat in categories}

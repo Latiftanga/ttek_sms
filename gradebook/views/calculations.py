@@ -85,6 +85,11 @@ def _prefetch_grade_data(class_obj, scope):
         subject_id__in=subject_ids,
         term=current_term
     ).select_related('assessment_category'))
+    # Only the class's category set (gradebook.categories): tests in the
+    # same subject in a class with other categories (e.g. Creche's) don't
+    # belong on this class's grades
+    from ..categories import in_one_set, set_for
+    assignments = in_one_set(assignments, set_for(class_obj, current_term))
     # Retired categories still count for the terms whose tests are in them
     categories = categories_counted(assignments)
 

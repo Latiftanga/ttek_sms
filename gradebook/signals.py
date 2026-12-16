@@ -145,6 +145,11 @@ def recalculate_subject_grade(student, subject, term):
                 subject=subject,
                 term=term
             ).select_related('assessment_category'))
+            # Only the category set of the tests the student is marked in
+            # (their class's): another class's categories aren't theirs
+            from .categories import in_one_set, set_of_marked
+            category_set = set_of_marked(student.pk, all_assignments)
+            all_assignments = in_one_set(all_assignments, category_set) if category_set else []
             # Active categories, plus retired ones these tests are in
             categories = categories_counted(all_assignments)
 

@@ -436,7 +436,10 @@ def categories_counted(assignments):
     from django.db.models import Q
 
     used = {a.assessment_category_id for a in assignments}
-    categories = list(AssessmentCategory.objects.filter(
+    # Only the set(s) the tests are in: one class's term uses one set
+    # (gradebook.categories), so another set's categories never count here
+    sets = AssessmentCategory.objects.filter(pk__in=used).values('category_set')
+    categories = list(AssessmentCategory.objects.filter(category_set__in=sets).filter(
         Q(is_active=True) | Q(pk__in=used)
     ).order_by('order', 'name'))
     if sum(c.percentage for c in categories if c.pk in used) > 100:
@@ -624,7 +627,8 @@ def get_all_categories_assessment_status(class_obj, subject, term):
     - status: ASSESSMENT_OK, ASSESSMENT_BELOW_MIN, ASSESSMENT_ABOVE_MAX, etc.
     - message: human-readable status message
     """
-    categories = list(AssessmentCategory.objects.filter(is_active=True).order_by('order'))
+    from .categories import categories_for
+    categories = [c for c in categories_for(class_obj, term) if c.is_active]
 
     # Single query: count assignments per category for this subject/term
     counts_qs = Assignment.objects.filter(

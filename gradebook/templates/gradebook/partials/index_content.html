@@ -253,15 +253,17 @@
 {% endwith %}
 
 {# 3. How marks are added up: one line, red only when something's wrong #}
-<div class="rounded-box border {% if total_percentage != 100 or not grading_systems %}border-error/30 bg-error/5{% else %}border-base-200{% endif %} px-4 py-3 mb-6 text-sm flex flex-wrap items-center gap-x-3 gap-y-1">
+<div class="rounded-box border {% if not category_sets or not grading_systems or category_sets_off_100 %}border-error/30 bg-error/5{% else %}border-base-200{% endif %} px-4 py-3 mb-6 text-sm flex flex-wrap items-center gap-x-3 gap-y-1">
     <span class="flex-1 min-w-0">
-        {% if categories %}
-        <span class="text-base-content/70">Marks are made up of</span>
-        {% for cat in categories %}{{ cat.name }} {{ cat.percentage }}%{% if not forloop.last %} + {% endif %}{% endfor %}
-        {% if total_percentage != 100 %}<strong class="text-error"> = {{ total_percentage }}%, not 100%: fix this before calculating grades.</strong>{% endif %}
-        {% else %}
+        {% for summary in category_sets %}
+        <span class="block">
+            {% if category_sets|length > 1 %}<strong>{{ summary.levels_text }}:</strong>{% else %}<span class="text-base-content/70">Marks are made up of</span>{% endif %}
+            {% for cat in summary.categories %}{{ cat.name }} {{ cat.percentage }}%{% if not forloop.last %} + {% endif %}{% empty %}<span class="text-error">no categories yet</span>{% endfor %}
+            {% if summary.categories and summary.total != 100 %}<strong class="text-error"> = {{ summary.total }}%, not 100%: fix this before calculating grades.</strong>{% endif %}
+        </span>
+        {% empty %}
         <strong class="text-error">No assessment types are set up yet.</strong>
-        {% endif %}
+        {% endfor %}
         {% if not grading_systems %}<strong class="text-error block">No grading scale is set up yet.</strong>{% endif %}
     </span>
     <a href="{% url 'gradebook:settings' %}" hx-get="{% url 'gradebook:settings' %}" hx-target="#main-content" hx-push-url="true"

@@ -1,0 +1,59 @@
+{% comment %}
+Start or change a category set: a group of categories some class levels use
+(e.g. Early years for Creche to KG). Needs: name, levels (value, label,
+checked, now: the set the level uses today), category_set when changing
+one; error.
+{% endcomment %}
+<h3 class="font-bold text-lg mb-1">{% if category_set %}Change “{{ category_set.name }}”{% else %}Different categories for some classes{% endif %}</h3>
+<p class="text-xs text-base-content/60 mb-4">
+    {% if category_set and category_set.is_default %}
+    Every class level not ticked for another set uses these categories.
+    {% else %}
+    The class levels you tick use this set's categories instead of the others, e.g. Creche and Nursery with their own. Its shares add up to 100 on their own.
+    {% endif %}
+</p>
+
+{% if error %}
+<div class="alert alert-error mb-3 py-2 text-sm">
+    <i class="fa-solid fa-circle-exclamation"></i>
+    <span>{{ error }}</span>
+</div>
+{% endif %}
+
+<form method="post"
+      hx-post="{% if category_set %}{% url 'gradebook:category_set_edit' category_set.pk %}{% else %}{% url 'gradebook:category_set_create' %}{% endif %}"
+      hx-target="#modal-content"
+      hx-swap="innerHTML">
+    {% csrf_token %}
+    <div class="space-y-4">
+        <label class="flex flex-col gap-1">
+            <span class="text-sm font-medium">Name</span>
+            <input type="text" name="name" required maxlength="100" value="{{ name }}"
+                   class="input input-sm w-full" placeholder="e.g. Early years">
+        </label>
+
+        {% if not category_set.is_default %}
+        <fieldset class="flex flex-col gap-1.5">
+            <legend class="text-sm font-medium mb-1">Class levels that use it</legend>
+            {% for level in levels %}
+            <label class="flex items-center gap-2 text-sm">
+                <input type="checkbox" name="levels" value="{{ level.value }}" class="checkbox checkbox-sm checkbox-primary"{% if level.checked %} checked{% endif %}>
+                <span>{{ level.label }}</span>
+                {% if not level.checked %}<span class="text-xs text-base-content/50">uses {{ level.now }} now</span>{% endif %}
+            </label>
+            {% empty %}
+            <p class="text-sm text-base-content/60">No classes yet. Add classes first, then choose which use this set.</p>
+            {% endfor %}
+            <p class="text-xs text-base-content/60 mt-1">
+                A class that already has assessments this term keeps its current categories until the end of the term, and changes from next term.
+                Unticked levels go back to the categories every other class uses.
+            </p>
+        </fieldset>
+        {% endif %}
+    </div>
+
+    <div class="modal-action">
+        <button type="button" class="btn btn-sm btn-ghost" onclick="document.getElementById('modal_gradebook').close()">Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary">{% if category_set %}Save{% else %}Create{% endif %}</button>
+    </div>
+</form>

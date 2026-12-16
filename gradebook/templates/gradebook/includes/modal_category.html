@@ -2,10 +2,11 @@
 Add or change an assessment category, in plain language. A category is a
 kind of work with its own share of the final 100 marks (e.g. Class
 Exercise 10%, End of Term Exam 60%); teachers record assessments in it.
-Needs: v (the answers), others_total, left, category_types; category and
-earlier_terms when changing one; error.
+Needs: v (the answers), others_total, left, category_types, category_set
+(the set it's in) and several_sets; category and earlier_terms when
+changing one; error.
 {% endcomment %}
-<h3 class="font-bold text-lg mb-1">{% if category %}Change “{{ category.name }}”{% else %}Add a category{% endif %}</h3>
+<h3 class="font-bold text-lg mb-1">{% if category %}Change “{{ category.name }}”{% else %}Add a category{% endif %}{% if several_sets %} <span class="text-sm font-normal text-base-content/60">in {{ category_set.name }}</span>{% endif %}</h3>
 <p class="text-xs text-base-content/60 mb-4">A kind of work with its own share of the final 100 marks, e.g. Class Exercise, Mid-term Test, End of Term Exam. Formative categories add up to the Class Score on report cards, summative ones to the Exam score.</p>
 
 {% if error %}
@@ -31,6 +32,7 @@ earlier_terms when changing one; error.
           }
       }">
     {% csrf_token %}
+    <input type="hidden" name="set" value="{{ category_set.pk }}">
     <div class="space-y-4">
         {% if earlier_terms %}
         <div class="alert alert-warning py-2 text-xs">
