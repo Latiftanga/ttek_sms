@@ -168,7 +168,7 @@ def analytics_overview(request):
     class_stats = []
     for class_obj in Class.objects.filter(is_active=True):
         reports = [
-            reports_by_student[pk] for pk in scope.students(class_obj).values_list('pk', flat=True)
+            reports_by_student[pk] for pk in scope.report_students(class_obj).values_list('pk', flat=True)
             if pk in reports_by_student
         ]
         if not reports:

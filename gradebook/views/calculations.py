@@ -19,7 +19,7 @@ from ..models import (
 from ..signals import signals_disabled
 from ..utils import calculate_category_scores, categories_counted, determine_grade_from_scales
 from .. import config
-from ..term_scope import term_scope
+from ..term_scope import term_scope, without_report_card
 from django.db import connection
 
 from academics.models import Class, ClassSubject, StudentSubjectEnrollment
@@ -221,9 +221,12 @@ def _calculate_subject_positions(data, current_term):
     """
     student_subject_map = data['student_subject_map']
     students = data['students']
+    # Left during the term without a report card: their subject results are
+    # calculated (Phase 2) but they aren't ranked or given a report.
+    no_card = data.get('no_report_card', set())
 
     students_with_subjects = [
-        s for s in students if student_subject_map.get(s.id)
+        s for s in students if student_subject_map.get(s.id) and s.id not in no_card
     ]
     student_ids_with_subjects = [s.id for s in students_with_subjects]
 
@@ -248,6 +251,13 @@ def _calculate_subject_positions(data, current_term):
         grades_by_subject[grade.subject_id].append(grade)
 
     position_updates = []
+    if no_card:
+        for grade in SubjectTermGrade.objects.filter(
+            student_id__in=no_card, term=current_term, position__isnull=False,
+        ):
+            grade.position = None
+            position_updates.append(grade)
+
     for subject_id, subject_grades in grades_by_subject.items():
         subject_grades.sort(key=lambda g: g.total_score or Decimal('0'), reverse=True)
 
@@ -603,6 +613,7 @@ def calculate_class_grades(request, class_id):
             data = _prefetch_grade_data(class_obj, scope)
             if data is None:
                 return HttpResponse('No students or subjects in this class', status=400)
+            data['no_report_card'] = set(without_report_card(class_obj, current_term))
 
             grade_scales = []
             if grading_system:
@@ -622,6 +633,10 @@ def calculate_class_grades(request, class_id):
 
             # Phase 5: Overall positions
             ranked_count, unranked_reports = _calculate_overall_positions(reports_to_update, class_obj)
+            # Leavers without a report card: no position, not counted
+            TermReport.objects.filter(
+                student_id__in=data['no_report_card'], term=current_term,
+            ).update(position=None, out_of=None)
 
             # Detect missing scores
             missing_scores = _detect_missing_scores(data, students_with_subjects)

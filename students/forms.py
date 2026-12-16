@@ -157,12 +157,12 @@ class StudentForm(forms.ModelForm):
             current = self.instance.status if self.instance and self.instance.pk else None
             if current and current not in in_school:
                 self.fields['status'].disabled = True
-                self.fields['status'].help_text = 'Use Re-admit on the student page to bring them back.'
+                self.fields['status'].help_text = 'Use Re-admit below to bring them back.'
             else:
                 self.fields['status'].choices = [
                     (value, label) for value, label in Student.Status.choices if value in in_school
                 ]
-                self.fields['status'].help_text = 'To record a student leaving, use Record leaving on the student page.'
+                self.fields['status'].help_text = 'If they left the school, use Record leaving below.'
 
         # Get school config from tenant
         from django.db import connection

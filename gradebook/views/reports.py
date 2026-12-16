@@ -25,7 +25,9 @@ from ..models import (
     ReportDistributionLog,
 )
 from ..utils import get_school_context, build_result_columns
-from ..term_scope import parse_term_id, report_class, scope_for_term, term_scope
+from ..term_scope import (
+    left_without_report_card, parse_term_id, report_class, scope_for_term, term_scope, without_report_card,
+)
 from academics.models import Class
 from students.models import Student, Enrollment
 from core.models import SchoolSettings, Term
@@ -165,6 +167,7 @@ def report_cards(request):
     class_id = request.GET.get('class')
     status_filter = request.GET.get('status', 'active')  # Default to active
     students = []
+    left_without_card = []
     class_obj = None
 
     if class_id:
@@ -189,7 +192,14 @@ def report_cards(request):
             # as score entry and the attendance register - including anyone
             # who has left since (marked as such). For classes with subject
             # enrollments (SHS), leave out students taking no subjects.
-            qs = scope.students_taking_subjects(class_obj)
+            # Anyone who left during the term gets no report card unless
+            # one was given (listed apart, to give one).
+            qs = scope.report_students_taking_subjects(class_obj)
+            left = without_report_card(class_obj, current_term)
+            left_without_card = [
+                {'student': student, 'last_day': left[student.pk]}
+                for student in Student.objects.filter(pk__in=list(left)).order_by('last_name', 'first_name')
+            ]
 
             students = list(qs.only(
                 'id', 'first_name', 'last_name', 'admission_number', 'status'
@@ -245,6 +255,7 @@ def report_cards(request):
         'reports_status_attrs': htmx_attrs,
         'selected_class': class_obj,
         'students': students,
+        'left_without_card': left_without_card,
         'is_admin': is_admin,
         # 'active' lists the class during the term, leavers included; the
         # other statuses find past students for their transcripts.
@@ -270,6 +281,20 @@ def report_cards(request):
         'gradebook/reports.html',
         'gradebook/partials/reports_content.html',
         context
+    )
+
+
+def _no_report_card(request, student, term):
+    """The page saying ``student`` gets no report card for ``term`` (they left during it), or None."""
+    last_day = left_without_report_card(student, term) if term else None
+    if last_day is None:
+        return None
+    context = {
+        'student': student, 'current_term': term, 'last_day': last_day,
+        'is_admin': is_school_admin(request.user),
+    }
+    return htmx_render(
+        request, 'gradebook/student_report.html', 'gradebook/partials/no_report_card.html', context,
     )
 
 
@@ -302,6 +327,10 @@ def student_report(request, student_id):
             return toast_redirect(
                 request, 'You do not have permission to view this report.', 'core:index'
             )
+
+    response = _no_report_card(request, student, current_term)
+    if response:
+        return response
 
     report_data = _get_student_report_data(student, current_term)
     rc_config = SchoolSettings.load()
@@ -461,6 +490,10 @@ def report_card_print(request, student_id):
                 request, 'You do not have permission to print this report.', 'core:index'
             )
 
+    response = _no_report_card(request, student, current_term)
+    if response:
+        return response
+
     report_data = _get_student_report_data(student, current_term)
     school = report_data['school']
 
@@ -548,9 +581,12 @@ def report_distribution(request, class_id):
     # moves them to next year's class (students.rosters) - including a final
     # class's students once they've graduated.
     from students.rosters import students_in_class
+    # Not anyone who left during the term without a report card.
     students = list(students_in_class(
         class_obj, current_term.start_date, until=current_term.end_date,
-    ).filter(status__in=REPORT_RECIPIENT_STATUSES).order_by('last_name', 'first_name')) if current_term else []
+    ).filter(status__in=REPORT_RECIPIENT_STATUSES).exclude(
+        pk__in=list(without_report_card(class_obj, current_term)),
+    ).order_by('last_name', 'first_name')) if current_term else []
 
     if not students:
         return toast_redirect(
@@ -667,6 +703,12 @@ def send_single_report(request, student_id):
     if not is_school_admin(user) and not _is_form_teacher_of(user, scope_for_term(current_term), student):
         return JsonResponse({'success': False, 'error': 'Permission denied'})
 
+    last_day = left_without_report_card(student, current_term)
+    if last_day:
+        return JsonResponse({'success': False, 'error': (
+            f'{student.full_name} left on {last_day:%d %b %Y} and gets no report card for {current_term}.'
+        )})
+
     # Get term report
     try:
         term_report = TermReport.objects.get(student=student, term=current_term)
@@ -762,6 +804,13 @@ def download_report_pdf(request, student_id):
     # Permission check
     if not is_school_admin(user) and not _is_form_teacher_of(user, scope, student):
         return toast_redirect(request, 'Permission denied.', 'gradebook:reports')
+
+    last_day = left_without_report_card(student, current_term)
+    if last_day:
+        return toast_redirect(
+            request, f'{student.full_name} left on {last_day:%d %b %Y} and gets no report card for {current_term}.',
+            'gradebook:reports',
+        )
 
     try:
         term_report = TermReport.objects.get(student=student, term=current_term)
@@ -952,7 +1001,7 @@ def bulk_approve_reports(request, class_id):
 
     now = timezone.now()
     updated = TermReport.objects.filter(
-        student__in=scope.students(class_obj),
+        student__in=scope.report_students(class_obj),
         term=current_term,
         head_teacher_approved=False,
     ).update(

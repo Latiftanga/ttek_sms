@@ -422,11 +422,24 @@ def score_import_confirm(request, class_id, subject_id):
             # Use string keys to match JSON-deserialized types from import_data
             existing_scores[(str(s.student_id), str(s.assignment_id))] = s.points
 
+    # Tests given after a student left the school aren't theirs: skipped
+    from students.rosters import last_days
+    left = {str(pk): day for pk, day in last_days(list(valid_student_ids), current_term).items()}
+    test_dates = {
+        str(pk): day for pk, day in
+        Assignment.objects.filter(pk__in=valid_assignment_ids).values_list('pk', 'date')
+    }
+    after_leaving = 0
+
     with signals_disabled(), transaction.atomic():
         for item in import_data:
             student_id = item['student_id']
             assignment_id = item['assignment_id']
             points = Decimal(item['points'])
+            last_day = left.get(str(student_id))
+            if last_day and test_dates.get(str(assignment_id)) and test_dates[str(assignment_id)] > last_day:
+                after_leaving += 1
+                continue
 
             old_value = existing_scores.get((student_id, assignment_id))
 
@@ -491,6 +504,7 @@ def score_import_confirm(request, class_id, subject_id):
         'created_count': created_count,
         'updated_count': updated_count,
         'total_count': created_count + updated_count,
+        'after_leaving': after_leaving,
         'class_obj': class_obj,
         'subject': subject,
     })

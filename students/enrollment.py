@@ -201,14 +201,16 @@ LEAVING_CHOICES = {
 }
 
 
-def record_leaving(student, exit_type, last_day=None, note='', *, by=None, record=None):
+def record_leaving(student, exit_type, last_day=None, note='', *, by=None, record=None, report_card=False):
     """
     Record that ``student`` left the school (``exit_type`` a key of
     LEAVING_CHOICES), their last day at school being ``last_day`` (a date,
     or None for today). Their class records are closed, not removed, so
     scores, attendance and fees stay. ``record`` is the record to check the
-    date against (default: their record for today). Returns an error
-    message, or None when done.
+    date against (default: their record for today). ``report_card``: give
+    them a report card for the term they left in (see
+    ``set_report_card_on_leaving``). Returns an error message, or None
+    when done.
     """
     today = timezone.localdate()
     if record is None:
@@ -229,7 +231,61 @@ def record_leaving(student, exit_type, last_day=None, note='', *, by=None, recor
         leave_school(student, exit_type, on=left_on, reason=note, by=by)
         student.status = LEAVING_CHOICES[exit_type][1]
         student.save(update_fields=['status', 'updated_at'])
+        set_report_card_on_leaving(student, report_card, left_on=left_on)
     return None
+
+
+def term_left_in(student, left_on=None):
+    """
+    The term ``student`` left the school part-way through, and the class
+    they left: (term, class) or (None, None). ``left_on``: the day their
+    record ended (default: from their records).
+    """
+    from core.models import Term
+
+    if left_on is None:
+        record = Enrollment.objects.filter(
+            student=student, exit_type__in=LEFT_SCHOOL_EXITS,
+        ).select_related('class_assigned').order_by('-exit_date').first()
+        if record is None or record.exit_date is None:
+            return None, None
+        left_on, class_obj = record.exit_date, record.class_assigned
+    else:
+        record = Enrollment.objects.filter(
+            student=student, exit_type__in=LEFT_SCHOOL_EXITS, exit_date=left_on,
+        ).select_related('class_assigned').first()
+        class_obj = record.class_assigned if record else None
+    term = Term.objects.filter(start_date__lt=left_on, end_date__gte=left_on).first()
+    return (term, class_obj) if term and class_obj else (None, None)
+
+
+def last_day_in(student, term):
+    """``student``'s last day at school if they left during ``term``, else None."""
+    from students.rosters import last_days
+    return last_days([student.pk], term).get(student.pk)
+
+
+def set_report_card_on_leaving(student, give, *, left_on=None):
+    """
+    Give (or don't) ``student`` a report card for the term they left in.
+    Their class's results for that term are marked out of date, as its
+    positions and "out of" change. Returns the term, or None if they didn't
+    leave part-way through one.
+    """
+    from gradebook.models import TermReport
+    from gradebook.staleness import mark_changed
+
+    term, class_obj = term_left_in(student, left_on)
+    if term is None:
+        return None
+    if give:
+        TermReport.objects.update_or_create(
+            student=student, term=term, defaults={'report_card_on_leaving': True},
+        )
+    else:
+        TermReport.objects.filter(student=student, term=term).update(report_card_on_leaving=False)
+    mark_changed([class_obj.pk], term)
+    return term
 
 
 @transaction.atomic
@@ -242,6 +298,10 @@ def readmit(student, *, by=None):
     class. Returns the open record, or None without a class or current year.
     """
     from core.models import AcademicYear
+    from gradebook.models import TermReport
+
+    # Back at school: they get report cards like everyone else
+    TermReport.objects.filter(student=student, report_card_on_leaving=True).update(report_card_on_leaving=False)
 
     current_year = AcademicYear.get_current()
     if current_year is None or student.current_class is None:

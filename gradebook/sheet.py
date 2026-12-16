@@ -47,7 +47,8 @@ def build_score_sheet(subject, assignments, students, student_url=None, *, class
     - rows: per student: their cells grouped like the columns, each
       category's result (None while nothing in it is marked) and total;
     - footer: class averages per test, per category result and total;
-    - missing / expected: blank marks, and marks there should be.
+    - missing / expected: blank marks, and marks there should be (not on
+      tests given after a student left the school: ``term`` needed).
     """
     used = {a.assessment_category_id for a in assignments}
     if class_obj is not None:
@@ -88,8 +89,17 @@ def build_score_sheet(subject, assignments, students, student_url=None, *, class
         for cat in categories
     ]
 
+    # Left the school during the term: marked "Left 12 Nov"; tests given
+    # after their last day aren't theirs to sit (not missing, no new marks)
+    if term is not None and students:
+        from students.rosters import last_days
+        left = last_days(student_ids, term)
+    else:
+        left = {}
+
     rows = []
     missing = 0
+    after_left = 0
     missing_by_category = {cat.id: 0 for cat in categories}
     for student in students:
         calc = calculate_category_scores(
@@ -106,12 +116,17 @@ def build_score_sheet(subject, assignments, students, student_url=None, *, class
             for test in group['tests']:
                 score = scores_lookup.get((student.id, test.id))
                 points = score.points if score is not None else None
+                gone = student.id in left and test.date > left[student.id]
+                if gone:
+                    after_left += 1
                 if points is None:
-                    missing += 1
-                    missing_by_category[group['category'].id] += 1
+                    if not gone:
+                        missing += 1
+                        missing_by_category[group['category'].id] += 1
                 else:
                     marked_here = True
-                cells.append({'test': test, 'points': points})
+                # after_left: given after they left (a mark there is likely a mistake)
+                cells.append({'test': test, 'points': points, 'after_left': gone})
             entry = calc['category_scores_json'].get(str(group['category'].pk))
             row_groups.append({
                 'category': group['category'],
@@ -121,6 +136,7 @@ def build_score_sheet(subject, assignments, students, student_url=None, *, class
             })
         rows.append({
             'student': student,
+            'last_day': left.get(student.id),
             'url': student_url(student) if student_url else '',
             'groups': row_groups,
             'total': calc['total_score'],
@@ -152,9 +168,14 @@ def build_score_sheet(subject, assignments, students, student_url=None, *, class
     for index, group in enumerate(groups):
         for i, test in enumerate(group['tests']):
             marks = [
-                {'student': r['student'], 'points': r['groups'][index]['cells'][i]['points']}
+                {
+                    'student': r['student'], 'points': r['groups'][index]['cells'][i]['points'],
+                    'after_left': r['groups'][index]['cells'][i]['after_left'], 'last_day': r['last_day'],
+                }
                 for r in rows
             ]
+            # Not those who'd left before it was given (unless marked anyway)
+            marks = [m for m in marks if not (m['after_left'] and m['points'] is None)]
             by_test.append({
                 'test': test,
                 'category': group['category'],
@@ -172,5 +193,5 @@ def build_score_sheet(subject, assignments, students, student_url=None, *, class
         'rows': rows,
         'footer': footer,
         'missing': missing,
-        'expected': len(students) * len(assignments),
+        'expected': len(students) * len(assignments) - after_left,
     }

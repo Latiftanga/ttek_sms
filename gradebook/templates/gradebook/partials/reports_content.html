@@ -295,6 +295,25 @@
             </p>
         </div>
         {% endif %}
+        {% if left_without_card %}
+        <div class="border-t border-base-200 px-4 py-3">
+            <h4 class="text-sm font-semibold mb-1">Left this term: no report card ({{ left_without_card|length }})</h4>
+            <p class="text-xs text-base-content/60 mb-2">They left the school before the term ended, so they get no report card or position. Their marks are kept.{% if is_admin %} Give one if they left after the end-of-term exams, then recalculate the class.{% endif %}</p>
+            <ul class="text-sm space-y-1">
+                {% for row in left_without_card %}
+                <li class="flex items-center gap-2">
+                    <span>{{ row.student.full_name }}</span>
+                    <span class="text-xs text-base-content/60">left {{ row.last_day|date:"j M Y" }}</span>
+                    {% if is_admin and not grades_locked %}
+                    <button class="btn btn-ghost btn-xs"
+                            hx-post="{% url 'students:student_report_card_on_leaving' row.student.pk %}"
+                            hx-vals='{"give": "1", "from": "reports"}'>Give one</button>
+                    {% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endif %}
     </div>
 </div>
 {% else %}

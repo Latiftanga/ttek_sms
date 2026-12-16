@@ -1,4 +1,3 @@
-import json
 import logging
 
 from django.contrib import messages
@@ -288,17 +287,21 @@ def student_edit(request, pk):
     )
 
 
-def _student_delete_blocker(student):
+def _student_delete_blockers(student):
     """
-    Why ``student`` can't be deleted, or None. Most of a student's records
-    CASCADE from Student, so anything worth keeping blocks deletion; only
-    mistaken or duplicate entries should ever be deleted.
+    Why ``student`` can't be deleted: a list of plain phrases with counts
+    ("5 marks in 3 subjects", ...), empty if nothing stops it. Most of a
+    student's records CASCADE from Student, so anything worth keeping
+    blocks deletion; only mistaken or duplicate entries should be deleted.
     """
     from academics.models import AbsenceExcuse, AttendanceRecord
     from core.models import AcademicYear
     from finance.models import Invoice, StudentScholarship
     from gradebook.models import Score, ScoreAuditLog, TermReport
     from students.models import Exeat
+
+    def counted(n, one, many=None):
+        return f'{n} {one if n == 1 else (many or one + "s")}'
 
     current_year = AcademicYear.get_current()
     # Earlier years, or moved on this year. A record closed only because
@@ -309,21 +312,35 @@ def _student_delete_blocker(student):
             Enrollment.ExitType.PROMOTED, Enrollment.ExitType.REPEATED, Enrollment.ExitType.GRADUATED,
         ))
     )
-    checks = (
-        (Score.objects.filter(student=student), 'it has scores recorded in the gradebook'),
-        (ScoreAuditLog.objects.filter(student=student), 'it has a history of score changes'),
-        (TermReport.objects.filter(student=student), 'it has term reports (report cards) generated'),
-        (Invoice.objects.filter(student=student), 'it has billing/invoice history'),
-        (StudentScholarship.objects.filter(student=student), 'it has scholarships on record'),
-        (AttendanceRecord.objects.filter(student=student), 'it has attendance records on file'),
-        (AbsenceExcuse.objects.filter(student=student), 'it has absence excuses on file'),
-        (Exeat.objects.filter(student=student), 'it has exeat records'),
-        (class_history, 'it has class history from earlier years or promotions'),
-    )
-    for queryset, reason in checks:
-        if queryset.exists():
-            return reason
-    return None
+    reasons = []
+    marks = Score.objects.filter(student=student)
+    n = marks.count()
+    if n:
+        subjects = marks.values('assignment__subject').distinct().count()
+        reasons.append(f'{counted(n, "mark")} in {counted(subjects, "subject")}')
+    elif ScoreAuditLog.objects.filter(student=student).exists():
+        reasons.append('a history of mark changes')
+    n = TermReport.objects.filter(student=student).count()
+    if n:
+        reasons.append(f'report cards for {counted(n, "term")}')
+    n = AttendanceRecord.objects.filter(student=student).count()
+    if n:
+        reasons.append(f'{counted(n, "day")} on attendance registers')
+    n = AbsenceExcuse.objects.filter(student=student).count()
+    if n:
+        reasons.append(counted(n, 'absence excuse'))
+    n = Invoice.objects.filter(student=student).count()
+    if n:
+        reasons.append(counted(n, 'invoice'))
+    n = StudentScholarship.objects.filter(student=student).count()
+    if n:
+        reasons.append(counted(n, 'scholarship'))
+    n = Exeat.objects.filter(student=student).count()
+    if n:
+        reasons.append(counted(n, 'exeat'))
+    if class_history.exists():
+        reasons.append('class history from earlier years or promotions')
+    return reasons
 
 
 def _remove_student_login(student):
@@ -349,33 +366,27 @@ def _remove_student_login(student):
 @admin_required
 def student_delete(request, pk):
     """
-    Delete a student entered by mistake. Blocks when there's any history
-    worth keeping (see _student_delete_blocker) - Score, TermReport, Invoice,
+    Delete a student entered by mistake. GET: the dialog - what stops it
+    (see _student_delete_blockers: Score, TermReport, Invoice,
     AttendanceRecord and more CASCADE from Student, and Payment PROTECTs
-    Invoice - and removes the student's login with them.
+    Invoice) and what to do instead, or a confirmation. POST deletes,
+    removing the student's login with them.
     """
-    if request.method != 'POST':
+    from students.models import IN_SCHOOL_STATUSES
+
+    if request.method not in ('GET', 'POST'):
         return HttpResponse(status=405)
 
     student = get_object_or_404(Student, pk=pk)
     student_name = student.full_name
+    blockers = _student_delete_blockers(student)
 
-    block_reason = _student_delete_blocker(student)
-    if block_reason:
-        message = (
-            f'Cannot delete "{student_name}" — {block_reason}. Deleting would '
-            f'permanently erase that history. Set their status to Withdrawn, '
-            f'Transferred, or Graduated instead (Edit Student) to remove them '
-            f'from active rosters while keeping the record.'
-        )
-        if request.htmx:
-            response = HttpResponse(status=204)
-            response['HX-Trigger'] = json.dumps({
-                'showToast': {'message': message, 'type': 'error'}
-            })
-            return response
-        messages.error(request, message)
-        return redirect('students:student_detail', pk=pk)
+    if request.method == 'GET' or blockers:
+        return render(request, 'students/partials/student_delete.html', {
+            'student': student,
+            'blockers': blockers,
+            'at_school': student.status in IN_SCHOOL_STATUSES,
+        })
 
     with transaction.atomic():
         _remove_student_login(student)
@@ -422,12 +433,26 @@ def student_detail(request, pk):
         {'label': student.full_name},
     ]
 
+    # Left part-way through a term: do they get its report card?
+    left_term = None
+    if student.status in (Student.Status.WITHDRAWN, Student.Status.TRANSFERRED):
+        from gradebook.term_scope import left_without_report_card
+
+        term, _class = records.term_left_in(student)
+        if term is not None:
+            last_day = records.last_day_in(student, term)
+            left_term = {
+                'term': term, 'last_day': last_day,
+                'report_card': left_without_report_card(student, term) is None,
+            }
+
     return htmx_render(
         request,
         'students/student_detail.html',
         'students/partials/student_detail_content.html',
         {
             'student': student,
+            'left_term': left_term,
             'enrollments': enrollments,
             'student_guardians': student_guardians,
             'student_siblings': student.siblings.all(),

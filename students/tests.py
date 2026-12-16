@@ -2631,7 +2631,8 @@ class StudentDeleteTests(PromotionTestCase):
 
         response = self._delete(student)
 
-        self.assertIn('class history', json.loads(response['HX-Trigger'])['showToast']['message'])
+        self.assertContains(response, "can't be deleted")
+        self.assertContains(response, 'class history')
         self.assertTrue(Student.objects.filter(pk=student.pk).exists())
 
     def test_scholarship_blocks_deletion(self):
@@ -2645,7 +2646,7 @@ class StudentDeleteTests(PromotionTestCase):
 
         response = self._delete(student)
 
-        self.assertIn('scholarships', json.loads(response['HX-Trigger'])['showToast']['message'])
+        self.assertContains(response, '1 scholarship')
         self.assertTrue(Student.objects.filter(pk=student.pk).exists())
 
     def test_confirmation_shows_names_as_written(self):
@@ -2653,10 +2654,46 @@ class StudentDeleteTests(PromotionTestCase):
         student.last_name = "O'Neil"
         student.save(update_fields=['last_name'])
 
-        response = self.client.get(reverse('students:student_detail', args=[student.pk]))
+        response = self.client.get(reverse('students:student_delete', args=[student.pk]), HTTP_HX_REQUEST='true')
 
         self.assertContains(response, 'Delete Ama O&#x27;Neil?')
         self.assertNotContains(response, '\\u0027')
+
+    def test_refusal_lists_every_reason_and_offers_record_leaving(self):
+        from academics.models import AttendanceRecord, AttendanceSession
+        from finance.models import Scholarship, StudentScholarship
+
+        student, _ = self.create_student_with_enrollment('John', 'STU-001', self.class_b1)
+        scholarship = Scholarship.objects.create(
+            name='Bursary', discount_type=Scholarship.DISCOUNT_TYPE_CHOICES[0][0], discount_value=10,
+        )
+        StudentScholarship.objects.create(student=student, scholarship=scholarship, academic_year=self.current_year)
+        for day in (date(2025, 1, 6), date(2025, 1, 7)):
+            session = AttendanceSession.objects.create(class_assigned=self.class_b1, date=day)
+            AttendanceRecord.objects.create(session=session, student=student, status='P')
+
+        response = self.client.get(reverse('students:student_delete', args=[student.pk]), HTTP_HX_REQUEST='true')
+
+        self.assertContains(response, '2 days on attendance registers')
+        self.assertContains(response, '1 scholarship')
+        self.assertContains(response, 'Did they leave the school?')
+        self.assertContains(response, reverse('students:student_leave', args=[student.pk]))
+
+    def test_refusal_for_a_student_who_left_says_nothing_more_to_do(self):
+        from finance.models import Scholarship, StudentScholarship
+
+        student, _ = self.create_student_with_enrollment('John', 'STU-001', self.class_b1)
+        scholarship = Scholarship.objects.create(
+            name='Bursary', discount_type=Scholarship.DISCOUNT_TYPE_CHOICES[0][0], discount_value=10,
+        )
+        StudentScholarship.objects.create(student=student, scholarship=scholarship, academic_year=self.current_year)
+        student.status = Student.Status.TRANSFERRED
+        student.save(update_fields=['status'])
+
+        response = self.client.get(reverse('students:student_delete', args=[student.pk]), HTTP_HX_REQUEST='true')
+
+        self.assertContains(response, 'has already left the school')
+        self.assertNotContains(response, reverse('students:student_leave', args=[student.pk]))
 
 
 class PromotionStageTests(PromotionTestCase):

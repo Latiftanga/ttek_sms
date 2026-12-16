@@ -543,11 +543,11 @@ def export_class_reports_zip(self, class_id, tenant_schema):
         if not current_term:
             return {'success': False, 'error': 'No current term'}
 
-        # Everyone in the class during the term (students.rosters), as on
-        # the report cards page - not by today's class.
-        from students.rosters import students_in_term
+        # Everyone given a report card for the term (term_scope), as on the
+        # report cards page - not by today's class.
+        from gradebook.term_scope import report_card_students
         term_reports = list(TermReport.objects.filter(
-            student__in=students_in_term(class_obj, current_term),
+            student__in=report_card_students(class_obj, current_term),
             term=current_term,
         ).select_related('student', 'term'))
 
@@ -726,14 +726,17 @@ def distribute_bulk_reports(self, class_id, distribution_type, tenant_schema, se
         # Get all term reports for students in this class
         from students.rosters import students_in_class
 
+        from gradebook.term_scope import without_report_card
         from gradebook.views.reports import REPORT_RECIPIENT_STATUSES
 
         # Students in the class during this term, even if promoted (or
-        # graduated) since.
+        # graduated) since; not anyone who left without a report card.
         term_reports = TermReport.objects.filter(
             student__in=students_in_class(
                 class_obj, current_term.start_date, until=current_term.end_date,
-            ).filter(status__in=REPORT_RECIPIENT_STATUSES),
+            ).filter(status__in=REPORT_RECIPIENT_STATUSES).exclude(
+                pk__in=list(without_report_card(class_obj, current_term)),
+            ),
             term=current_term,
         ).values_list('pk', flat=True)
 

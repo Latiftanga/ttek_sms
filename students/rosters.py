@@ -91,6 +91,41 @@ def students_in_term(class_obj, term):
     return students_in_class(class_obj, term.start_date, until=term.end_date)
 
 
+def left_during(class_obj, term):
+    """
+    {student id: last day at school} for students who left the school (moved
+    to another school, withdrawn, stopped coming) part-way through ``term``,
+    from ``class_obj``: their record there ended inside the term. Left on
+    or after the term's last day: they finished it, and aren't here.
+    """
+    from datetime import timedelta
+
+    from students.enrollment import LEFT_SCHOOL_EXITS
+
+    return {
+        student_id: exit_date - timedelta(days=1)  # records end the day after their last day
+        for student_id, exit_date in Enrollment.objects.filter(
+            class_assigned=class_obj, exit_type__in=LEFT_SCHOOL_EXITS,
+            exit_date__gt=term.start_date, exit_date__lte=term.end_date,
+        ).values_list('student_id', 'exit_date')
+    }
+
+
+def last_days(student_ids, term):
+    """{student id: last day at school} for those of ``student_ids`` who left during ``term`` (any class)."""
+    from datetime import timedelta
+
+    from students.enrollment import LEFT_SCHOOL_EXITS
+
+    return {
+        student_id: exit_date - timedelta(days=1)
+        for student_id, exit_date in Enrollment.objects.filter(
+            student_id__in=student_ids, exit_type__in=LEFT_SCHOOL_EXITS,
+            exit_date__gt=term.start_date, exit_date__lte=term.end_date,
+        ).values_list('student_id', 'exit_date')
+    }
+
+
 def class_counts(classes, on=None):
     """{class id: number of students in it on ``on`` (default today)}."""
     from collections import Counter

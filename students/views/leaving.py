@@ -1,4 +1,6 @@
 """Recording a student leaving the school, and re-admitting them."""
+import json
+
 from django.contrib import messages
 from django.db import transaction
 from django.http import HttpResponse
@@ -44,13 +46,17 @@ def student_leave(request, pk):
         else:
             error = records.record_leaving(
                 student, exit_type, last_day, request.POST.get('note', '').strip(), by=request.user,
+                report_card=request.POST.get('report_card') == 'on',
             )
             if not error:
                 return _back_to_student(request, student, f'Recorded that {student.full_name} left the school.')
             error = error[0].upper() + error[1:] + '.'
 
+    from core.models import Term
+
     return render(request, 'students/partials/student_leave.html', {
         'student': student,
+        'current_term': Term.get_current(),
         'choices': [(value, label) for value, (label, _) in records.LEAVING_CHOICES.items()],
         'today': timezone.localdate(),
         'error': error,
@@ -99,3 +105,32 @@ def student_readmit(request, pk):
         'default_class_id': student.current_class_id or (last.class_assigned_id if last else None),
         'error': error,
     })
+
+
+@admin_required
+def student_report_card_on_leaving(request, pk):
+    """Give, or stop giving, a report card for the term a student left in."""
+    if request.method != 'POST':
+        return HttpResponse(status=405)
+    student = get_object_or_404(Student, pk=pk)
+    give = request.POST.get('give') == '1'
+    term = records.set_report_card_on_leaving(student, give)
+    if term is None:
+        return HttpResponse(f"{student.full_name} didn't leave part-way through a term.", status=400)
+    message = (
+        f'{student.full_name} will get a report card for {term}. Recalculate the class to give them a position.'
+        if give else
+        f'{student.full_name} won\'t get a report card for {term}. Recalculate the class to update positions.'
+    )
+    if request.POST.get('from') == 'reports':
+        response = HttpResponse(status=204)
+        response['HX-Trigger'] = json.dumps({
+            'showToast': {'message': message, 'type': 'success'}, 'refreshReports': True,
+        })
+        return response
+    return _back_to_student(
+        request, student,
+        f'{student.full_name} will get a report card for {term}. Recalculate the class to give them a position.'
+        if give else
+        f'{student.full_name} won\'t get a report card for {term}. Recalculate the class to update positions.',
+    )

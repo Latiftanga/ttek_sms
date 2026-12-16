@@ -21,7 +21,7 @@ from ..models import (
 )
 from ..utils import validate_score
 from .. import config
-from ..term_scope import scope_for_term, term_scope
+from ..term_scope import after_leaving_refusal, scope_for_term, term_scope
 from academics.models import Class, Subject, ClassSubject
 from students.models import Student
 from core.models import Term
@@ -416,6 +416,17 @@ def score_save(request):
             assignment_id=assignment_id,
             error_code='unauthorized',
             hint="Contact your administrator if you need access"
+        )
+
+    # Given after they left the school: not theirs (clearing is allowed)
+    refusal = after_leaving_refusal(student, assignment) if points else None
+    if refusal:
+        return _build_error_response(
+            message=refusal,
+            student_id=student_id,
+            assignment_id=assignment_id,
+            error_code='left_school',
+            hint="Clear the mark if it was entered by mistake"
         )
 
     refusal = scope.change_refusal(request.user)

@@ -21,6 +21,15 @@
             <span class="label-text text-sm mb-1">Last day at school <span class="text-base-content/50">(blank for today)</span></span>
             <input type="date" name="last_day" max="{{ today|date:'Y-m-d' }}" value="{{ posted.last_day|default:'' }}" class="input input-bordered w-full">
         </label>
+        {% if current_term %}
+        <label class="flex items-start gap-2 text-sm">
+            <input type="checkbox" name="report_card" class="checkbox checkbox-sm mt-0.5"{% if posted.report_card %} checked{% endif %}>
+            <span>
+                Give a report card for the term they left in
+                <span class="block text-xs text-base-content/60">Leave it unticked if they left before the end-of-term exams: they won't get that term's report card or a position, but their marks are kept.</span>
+            </span>
+        </label>
+        {% endif %}
         <label class="form-control">
             <span class="label-text text-sm mb-1">Note <span class="text-base-content/50">(optional)</span></span>
             <textarea name="note" rows="2" maxlength="500" class="textarea textarea-bordered w-full"

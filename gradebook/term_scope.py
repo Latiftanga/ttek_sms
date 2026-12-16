@@ -113,6 +113,19 @@ class TermScope:
         taking = set().union(*subject_takers(cs_ids, self.term.start_date, self.term.end_date).values())
         return roster.filter(pk__in=taking)
 
+    def report_students(self, class_obj):
+        """
+        ``students`` who get a report card for this term: everyone but those
+        who left the school during it, unless an admin chose to give one
+        (TermReport.report_card_on_leaving). Score sheets and the register
+        keep using ``students``: the marks and days are still theirs.
+        """
+        return report_card_students(class_obj, self.term, self.students(class_obj))
+
+    def report_students_taking_subjects(self, class_obj):
+        """``report_students`` limited like ``students_taking_subjects``."""
+        return report_card_students(class_obj, self.term, self.students_taking_subjects(class_obj))
+
     def class_of(self, student):
         """The class ``student`` was in during this term, or None."""
         from students.rosters import class_during
@@ -166,3 +179,64 @@ def term_scope(request):
             return TermScope(term=term, current=current)
         request.session.pop(SESSION_KEY, None)
     return TermScope(term=current, current=current)
+
+
+def without_report_card(class_obj, term):
+    """
+    {student id: last day} of ``class_obj``'s students who left during
+    ``term`` and get no report card for it.
+    """
+    from students.rosters import left_during
+
+    from .models import TermReport
+
+    left = left_during(class_obj, term)
+    if not left:
+        return {}
+    given = set(TermReport.objects.filter(
+        term=term, student_id__in=left, report_card_on_leaving=True,
+    ).values_list('student_id', flat=True))
+    return {pk: day for pk, day in left.items() if pk not in given}
+
+
+def report_card_students(class_obj, term, students=None):
+    """
+    The students of ``class_obj`` who get a report card for ``term``
+    (``students``: the list to start from, default everyone in the class
+    that term). See TermScope.report_students.
+    """
+    from students.rosters import students_in_term
+
+    if students is None:
+        students = students_in_term(class_obj, term)
+    return students.exclude(pk__in=list(without_report_card(class_obj, term)))
+
+
+def left_without_report_card(student, term):
+    """
+    ``student``'s last day at school if they left during ``term`` and get
+    no report card for it, else None.
+    """
+    from students.rosters import last_days
+
+    from .models import TermReport
+
+    last_day = last_days([student.pk], term).get(student.pk)
+    if last_day is None:
+        return None
+    if TermReport.objects.filter(student=student, term=term, report_card_on_leaving=True).exists():
+        return None
+    return last_day
+
+
+def after_leaving_refusal(student, assignment):
+    """Why ``student`` can't have a mark for ``assignment`` (given after they left the school), or None."""
+    from students.rosters import last_days
+
+    last_day = last_days([student.pk], assignment.term).get(student.pk)
+    if last_day is None or assignment.date <= last_day:
+        return None
+    return (
+        f'{student.first_name} left on {last_day.day} {last_day:%b}; '
+        f'{assignment.name} was given on {assignment.date.day} {assignment.date:%b}.'
+    )

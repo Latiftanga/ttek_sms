@@ -3938,6 +3938,12 @@ def import_scores_confirm(request, class_id, subject_id):
     client_ip = get_client_ip(request)
     user_agent = request.META.get('HTTP_USER_AGENT', '')[:255]
 
+    # Tests given after a student left the school aren't theirs: skipped
+    from students.rosters import last_days
+    left = last_days(list(valid_students), current_term)
+    test_dates = dict(Assignment.objects.filter(pk__in=valid_assignments.values()).values_list('pk', 'date'))
+    after_leaving = 0
+
     from django.db import transaction
     with transaction.atomic():
         for row in import_data:
@@ -3947,6 +3953,9 @@ def import_scores_confirm(request, class_id, subject_id):
             for score_data in row['scores']:
                 assignment_id = valid_assignments.get(str(score_data['assignment_id']))
                 if assignment_id is None:
+                    continue
+                if student_id in left and test_dates[assignment_id] > left[student_id]:
+                    after_leaving += 1
                     continue
                 value = score_data['value']
 
@@ -3972,6 +3981,10 @@ def import_scores_confirm(request, class_id, subject_id):
     del request.session[session_key]
 
     # Return success message
+    skipped_note = (
+        f'<p class="text-sm text-warning mb-4">{after_leaving} mark{"s" if after_leaving != 1 else ""} not saved: '
+        f'for assessments given after the student left the school.</p>'
+    ) if after_leaving else ''
     result_html = f'''
     <div class="text-center py-8">
         <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-success/20 flex items-center justify-center">
@@ -3981,6 +3994,7 @@ def import_scores_confirm(request, class_id, subject_id):
         <p class="text-base-content/60 mb-4">
             {saved_count} new scores added, {updated_count} scores updated.
         </p>
+        {skipped_note}
         <button type="button" class="btn btn-primary" onclick="modal_import.close(); location.reload();">
             Done
         </button>

@@ -32,6 +32,21 @@
                 {% endif %}
             </p>
         </div>
+        {% if student.status == 'active' or student.status == 'suspended' %}
+        <button class="btn btn-ghost btn-sm page-actions"
+                hx-get="{% url 'students:student_leave' student.pk %}"
+                hx-target="#student-status-modal-content"
+                onclick="document.getElementById('student-status-modal').showModal()">
+            <i class="fa-solid fa-person-walking-arrow-right"></i><span class="hidden sm:inline"> Record leaving</span>
+        </button>
+        {% elif student.status == 'withdrawn' or student.status == 'transferred' %}
+        <button class="btn btn-ghost btn-sm page-actions"
+                hx-get="{% url 'students:student_readmit' student.pk %}"
+                hx-target="#student-status-modal-content"
+                onclick="document.getElementById('student-status-modal').showModal()">
+            <i class="fa-solid fa-user-check"></i><span class="hidden sm:inline"> Re-admit</span>
+        </button>
+        {% endif %}
         <div class="dropdown page-actions dropdown-end">
             <label tabindex="0" class="btn btn-ghost btn-sm btn-square">
                 <i class="fa-solid fa-ellipsis-vertical"></i>
@@ -78,6 +93,21 @@
             </ul>
         </div>
     </div>
+
+    {% if left_term %}
+    <div class="alert {% if left_term.report_card %}alert-info{% else %}alert-warning{% endif %} text-sm mb-4 print:hidden">
+        <i class="fa-solid fa-file-lines"></i>
+        <span>
+            Left on {{ left_term.last_day|date:"j M Y" }}, during {{ left_term.term }}:
+            {% if left_term.report_card %}gets a report card for it.{% else %}no report card or position for it. Their marks are kept.{% endif %}
+        </span>
+        <button class="btn btn-ghost btn-xs"
+                hx-post="{% url 'students:student_report_card_on_leaving' student.pk %}"
+                hx-vals='{"give": "{% if left_term.report_card %}0{% else %}1{% endif %}"}'>
+            {% if left_term.report_card %}Don't give one{% else %}Give one{% endif %}
+        </button>
+    </div>
+    {% endif %}
 
     <!-- Print Header -->
     <div class="hidden print:!block print:mb-6 print:border-b print:border-black print:pb-3">
@@ -535,14 +565,13 @@
                     </h3>
                     <div class="bg-error/5 border border-error/20 rounded-xl p-4">
                         <p class="font-bold text-sm text-error mb-1">Delete Student</p>
-                        <p class="text-xs text-base-content/60 mb-3">Only for students added by mistake. Anyone with records (scores, attendance, fees, class history) can't be deleted: set their status to Withdrawn or Transferred instead.</p>
-                        <form hx-post="{% url 'students:student_delete' student.pk %}"
-                              hx-confirm="Delete {{ student.full_name }}? Their login is removed too. This action cannot be undone.">
-                            {% csrf_token %}
-                            <button type="submit" class="btn btn-error btn-sm btn-outline w-full">
-                                <i class="fa-solid fa-trash"></i> Delete Student
-                            </button>
-                        </form>
+                        <p class="text-xs text-base-content/60 mb-3">Only for students added by mistake. Anyone with records (marks, attendance, fees, class history) can't be deleted{% if student.status == 'active' or student.status == 'suspended' %}: if they left the school, use Record leaving instead{% endif %}.</p>
+                        <button type="button" class="btn btn-error btn-sm btn-outline w-full"
+                                hx-get="{% url 'students:student_delete' student.pk %}"
+                                hx-target="#student-status-modal-content"
+                                onclick="document.getElementById('student-status-modal').showModal()">
+                            <i class="fa-solid fa-trash"></i> Delete Student
+                        </button>
                     </div>
                 </div>
             </div>

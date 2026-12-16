@@ -41,7 +41,7 @@ def bulk_remarks_entry(request, class_id):
 
     # Get all students for counting
     all_students = list(
-        scope.students(class_obj).order_by('last_name', 'first_name')
+        scope.report_students(class_obj).order_by('last_name', 'first_name')
     ) if scope else []
 
     if not all_students:
@@ -204,7 +204,7 @@ def bulk_remarks_sign(request, class_id):
     now = timezone.now()
 
     updated = TermReport.objects.filter(
-        student__in=scope.students(class_obj),
+        student__in=scope.report_students(class_obj),
         term=current_term,
         class_teacher_signed=False
     ).update(
@@ -253,7 +253,7 @@ def bulk_remarks_generate(request, class_id):
 
     # Get all term reports for this class
     reports = TermReport.objects.filter(
-        student__in=scope.students(class_obj),
+        student__in=scope.report_students(class_obj),
         term=current_term,
     ).select_related('student')
 

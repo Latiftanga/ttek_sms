@@ -197,7 +197,7 @@ scope with `adding` and `editing`.
                  class="flex items-center gap-3 py-2 px-1">
                 <button type="button" class="flex-1 min-w-0 text-left" @click="pick($el.closest('[data-mark-row]'))" tabindex="-1">
                     <div class="font-medium truncate">{{ mark.student.first_name }} {{ mark.student.last_name }}</div>
-                    <div class="text-xs text-base-content/50">{{ mark.student.admission_number }}</div>
+                    <div class="text-xs text-base-content/50">{{ mark.student.admission_number }}{% if mark.after_left %} <span class="badge badge-warning badge-xs">Left {{ mark.last_day|date:"j M" }}: entered after they left</span>{% elif mark.last_day %} <span class="badge badge-ghost badge-xs">Left {{ mark.last_day|date:"j M" }}</span>{% endif %}</div>
                 </button>
                 <input type="number"
                        class="input input-bordered w-24 h-12 px-2 text-center text-lg font-bold score-input mark-box {% if not editing_allowed %}input-disabled{% endif %}"

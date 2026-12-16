@@ -102,6 +102,23 @@
                         </h3>
                         <div class="space-y-3">
                             {% floating_field form.status %}
+                            {% if student.pk %}
+                            {% if student.status == 'active' or student.status == 'suspended' %}
+                            <button type="button" class="btn btn-outline btn-warning btn-sm w-full"
+                                    hx-get="{% url 'students:student_leave' student.pk %}"
+                                    hx-target="#student-status-modal-content"
+                                    onclick="document.getElementById('student-status-modal').showModal()">
+                                <i class="fa-solid fa-person-walking-arrow-right"></i> Record leaving
+                            </button>
+                            {% elif student.status == 'withdrawn' or student.status == 'transferred' %}
+                            <button type="button" class="btn btn-outline btn-sm w-full"
+                                    hx-get="{% url 'students:student_readmit' student.pk %}"
+                                    hx-target="#student-status-modal-content"
+                                    onclick="document.getElementById('student-status-modal').showModal()">
+                                <i class="fa-solid fa-user-check"></i> Re-admit
+                            </button>
+                            {% endif %}
+                            {% endif %}
                             {% floating_field form.admission_number %}
                             {% floating_field form.admission_date %}
                             {% floating_field form.current_class %}
@@ -343,3 +360,15 @@
         <button>close</button>
     </form>
 </dialog>
+
+{% if student.pk %}
+<!-- Record leaving / Re-admit (same forms as the student page) -->
+<dialog id="student-status-modal" class="modal modal-bottom sm:modal-middle">
+    <div class="modal-box">
+        <div id="student-status-modal-content">
+            <div class="flex justify-center py-8"><span class="loading loading-spinner loading-lg"></span></div>
+        </div>
+    </div>
+    <form method="dialog" class="modal-backdrop"><button>close</button></form>
+</dialog>
+{% endif %}

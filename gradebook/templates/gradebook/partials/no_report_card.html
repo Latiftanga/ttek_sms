@@ -1,0 +1,17 @@
+<div class="max-w-xl mx-auto py-10 text-center space-y-3">
+    <i class="fa-solid fa-person-walking-arrow-right text-4xl text-base-content/40"></i>
+    <h2 class="text-lg font-semibold">No report card for {{ current_term }}</h2>
+    <p class="text-sm text-base-content/70">
+        {{ student.full_name }} left the school on {{ last_day|date:"j M Y" }}, before the term ended,
+        so they get no report card or position for it. Their marks are kept.
+    </p>
+    {% if is_admin %}
+    <p class="text-sm text-base-content/70">If they left after the end-of-term exams, give them one, then recalculate the class.</p>
+    <form method="post" action="{% url 'students:student_report_card_on_leaving' student.pk %}"
+          hx-post="{% url 'students:student_report_card_on_leaving' student.pk %}" hx-vals='{"give": "1"}'>
+        {% csrf_token %}
+        <button type="submit" class="btn btn-primary btn-sm">Give a report card for {{ current_term }}</button>
+    </form>
+    {% endif %}
+    <a href="{% url 'gradebook:reports' %}" class="btn btn-ghost btn-sm">Back to report cards</a>
+</div>

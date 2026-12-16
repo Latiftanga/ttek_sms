@@ -198,14 +198,18 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
                     {% endif %}
                         <!-- Full first name and the admission number: classes can have two of the same name -->
                         <div class="font-medium text-xs sm:text-sm max-w-32 md:max-w-none truncate" title="{{ row.student.full_name }}">{{ row.student.last_name }}, {{ row.student.first_name }}</div>
-                        <div class="text-[10px] text-base-content/50">{{ row.student.admission_number }}</div>
+                        <div class="text-[10px] text-base-content/50">{{ row.student.admission_number }}{% if row.last_day %} <span class="badge badge-ghost badge-xs" title="Left the school; tests given after their last day aren't theirs">Left {{ row.last_day|date:"j M" }}</span>{% endif %}</div>
                     {% if row.url %}</a>{% endif %}
                 </td>
                 {% for g in row.groups %}
                     {% for cell in g.cells %}
-                    <td data-col="{{ g.category.pk }}" data-test-col class="text-center p-0.5 sm:p-1 {% if forloop.first %}border-l-2 border-base-300{% endif %}">
+                    <td data-col="{{ g.category.pk }}" data-test-col class="text-center p-0.5 sm:p-1 {% if forloop.first %}border-l-2 border-base-300{% endif %}{% if cell.after_left %} bg-base-200/60{% endif %}">
+                        {% if cell.after_left and cell.points is None %}
+                        <span class="text-xs text-base-content/40" title="Given after {{ row.student.first_name }} left ({{ row.last_day|date:'j M' }})">left</span>
+                        {% else %}
                         <input type="number"
-                               class="input input-bordered w-20 h-10 md:h-8 px-1 text-center text-sm font-medium score-input {% if not editing_allowed %}input-disabled{% endif %}"
+                               class="input input-bordered w-20 h-10 md:h-8 px-1 text-center text-sm font-medium score-input {% if not editing_allowed %}input-disabled{% endif %}{% if cell.after_left %} input-warning{% endif %}"
+                               {% if cell.after_left %}title="Entered after {{ row.student.first_name }} left on {{ row.last_day|date:'j M' }}: this test was given later. Clear it if it's a mistake."{% endif %}
                                name="points"
                                placeholder="–"
                                data-student="{{ row.student.pk }}"
@@ -222,6 +226,7 @@ new_assessment_date. Must sit inside an Alpine scope with `adding` and
                                hx-include="this"
                                hx-swap="none"
                                {% else %}disabled{% endif %}>
+                        {% endif %}
                     </td>
                     {% endfor %}
                     <td data-col="{{ g.category.pk }}" class="text-center font-semibold bg-base-200/60 tabular-nums {% if not g.cells %}border-l-2 border-base-300{% endif %}"

@@ -1,0 +1,37 @@
+{% if blockers %}
+<h3 class="text-lg font-bold mb-1">{{ student.full_name }} can't be deleted</h3>
+<p class="text-sm text-base-content/70 mb-2">Deleting would erase their records for good. They have:</p>
+<ul class="list-disc pl-5 text-sm mb-4 space-y-0.5">
+    {% for reason in blockers %}<li>{{ reason }}</li>{% endfor %}
+</ul>
+{% if at_school %}
+<div class="bg-base-200/60 rounded-lg p-3 text-sm mb-3">
+    <p class="font-semibold mb-1">Did they leave the school?</p>
+    <p class="text-base-content/70">Use <strong>Record leaving</strong>. They come off class lists after their last day and off this term's report cards and positions. Their records are kept.</p>
+</div>
+{% else %}
+<div class="bg-base-200/60 rounded-lg p-3 text-sm mb-3">
+    <p class="text-base-content/70">{{ student.first_name }} has already left the school ({{ student.get_status_display }}). They're off class lists after their last day, and someone who left during a term gets no report card for it. There's nothing more to do.</p>
+</div>
+{% endif %}
+<p class="text-xs text-base-content/60">Only a student added by mistake or twice can be deleted. For a duplicate, clear their marks and attendance first, or ask your administrator to merge the two records.</p>
+<div class="modal-action">
+    <button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('dialog').close()">Close</button>
+    {% if at_school %}
+    <button type="button" class="btn btn-warning btn-sm"
+            hx-get="{% url 'students:student_leave' student.pk %}" hx-target="#student-status-modal-content">
+        <i class="fa-solid fa-person-walking-arrow-right"></i> Record leaving
+    </button>
+    {% endif %}
+</div>
+{% else %}
+<h3 class="text-lg font-bold mb-1">Delete {{ student.full_name }}?</h3>
+<p class="text-sm text-base-content/70 mb-4">Only for a student added by mistake. Their login is removed too. This can't be undone.</p>
+<form hx-post="{% url 'students:student_delete' student.pk %}" hx-target="#student-status-modal-content">
+    {% csrf_token %}
+    <div class="modal-action">
+        <button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('dialog').close()">Cancel</button>
+        <button type="submit" class="btn btn-error btn-sm"><i class="fa-solid fa-trash"></i> Delete</button>
+    </div>
+</form>
+{% endif %}

@@ -1466,14 +1466,27 @@ def marking_grid(term):
     takers = _subject_takers([cs['id'] for cs in class_subjects], term)
     tests = _test_counts(term, class_ids=class_ids)
     entered = _scores_by_class_subject(term, subject_ids, _class_members(class_ids, term))
+    # Students who left during the term owe no marks for tests given after
+    # their last day
+    from students.rosters import last_days
+    left = last_days(set().union(*takers.values()) if takers else set(), term)
+    test_dates = {}
+    if left:
+        for class_id, subject_id, day in Assignment.objects.filter(
+            term=term, class_assigned_id__in=class_ids,
+        ).values_list('class_assigned_id', 'subject_id', 'date'):
+            test_dates.setdefault((class_id, subject_id), []).append(day)
 
     cells = {}
     for cs in class_subjects:
         key = (cs['class_assigned_id'], cs['subject_id'])
         students = takers.get(cs['id'], set())
         count = tests.get(key, 0)
-        expected = count * len(students)
-        done = sum(n for sid, n in entered.get(key, {}).items() if sid in students)
+        expected = count * len(students) - sum(
+            1 for sid in students if sid in left
+            for day in test_dates.get(key, ()) if day > left[sid]
+        )
+        done = min(expected, sum(n for sid, n in entered.get(key, {}).items() if sid in students))
         cells[key] = {
             'tests': count,
             'students': len(students),

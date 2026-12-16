@@ -1041,6 +1041,13 @@ class TermReport(models.Model):
         related_name='term_reports',
         db_index=True
     )
+    # A student who left the school during this term gets no report card
+    # for it (and no position) unless an admin chooses to give one, e.g.
+    # they left after the end-of-term exams (TermScope.report_students).
+    report_card_on_leaving = models.BooleanField(
+        default=False,
+        help_text='Give a report card for this term although the student left during it',
+    )
 
     # Aggregated scores
     total_marks = models.DecimalField(
