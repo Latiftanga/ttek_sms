@@ -2394,9 +2394,10 @@ class ChangeAssessmentFromColumnTests(PastTermTestCase):
         """Created by mistake and marks already entered: clearing them on
         the score sheet is enough to delete it."""
         self._login(self.teacher_user)
-        save = lambda points: self.client.post(reverse('gradebook:score_save'), {
-            'student_id': self.esi.pk, 'assignment_id': self.ct.pk, 'points': points,
-        }, HTTP_HX_REQUEST='true')
+        def save(points):
+            return self.client.post(reverse('gradebook:score_save'), {
+                'student_id': self.esi.pk, 'assignment_id': self.ct.pk, 'points': points,
+            }, HTTP_HX_REQUEST='true')
         save('12')
         self.assertTrue(Score.objects.filter(assignment=self.ct).exists())
         sheet = self.client.get(reverse('core:enter_scores', args=[self.b4.pk, self.maths.pk]))

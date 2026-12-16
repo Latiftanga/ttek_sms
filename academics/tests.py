@@ -2807,7 +2807,6 @@ class SubjectTeacherHistoryTests(AcademicsTestCase):
         )
 
     def test_change_of_teacher_keeps_both(self):
-        from academics.teacher_history import record_subject_teacher
         from academics.models import SubjectTeacherAssignment
 
         cs = self.create_class_subject(self.cls, self.maths, self.teacher)

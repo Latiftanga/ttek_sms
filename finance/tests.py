@@ -1,6 +1,7 @@
 from datetime import date
 from decimal import Decimal
 
+from django.db import IntegrityError
 from django.contrib.auth import get_user_model
 from core.testing import SchoolTestCase
 
@@ -194,7 +195,7 @@ class StudentScholarshipModelTests(FinanceTestBase):
             scholarship=scholarship,
             academic_year=self.ay,
         )
-        with self.assertRaises(Exception):
+        with self.assertRaises(IntegrityError):
             StudentScholarship.objects.create(
                 student=self.student,
                 scholarship=scholarship,

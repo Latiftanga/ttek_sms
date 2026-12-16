@@ -1401,7 +1401,7 @@ def class_export(request, pk):
     ws.append(headers)
     header_row = 5
 
-    for col_num, header in enumerate(headers, 1):
+    for col_num, _header in enumerate(headers, 1):
         cell = ws.cell(row=header_row, column=col_num)
         cell.font = table_header_font
         cell.fill = table_header_fill

@@ -65,9 +65,8 @@ class BaseGatewayAdapter(ABC):
         self.is_test_mode = config.is_test_mode
         self._setup()
 
-    def _setup(self):
+    def _setup(self):  # noqa: B027 - optional hook, deliberately not abstract
         """Optional setup hook for subclasses."""
-        pass
 
     @property
     @abstractmethod

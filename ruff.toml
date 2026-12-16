@@ -1,0 +1,15 @@
+# Lint for likely bugs, not style. CI runs `ruff check .` with the version
+# pinned in .github/workflows/ci.yml: newer Ruff releases check more by
+# default, so without this file the check failed on ~1,200 style findings.
+target-version = "py312"
+extend-exclude = ["staticfiles", "media"]
+
+[lint]
+# E4/E7/E9: syntax and statement errors; F: pyflakes (unused or undefined
+# names); B: bugbear (likely bugs)
+select = ["E4", "E7", "E9", "F", "B"]
+ignore = [
+    "B904",  # raise ... from err inside except: style
+    "B905",  # zip(strict=...): style
+    "B028",  # warnings.warn stacklevel: style
+]

@@ -25,7 +25,7 @@ from ..models import (
 )
 from ..utils import (
     should_use_lesson_attendance, get_students_for_lesson, get_lesson_attendance_stats,
-    validate_status, term_date_error, nearest_valid_attendance_date,
+    term_date_error, nearest_valid_attendance_date,
     nearest_valid_lesson_date, pickable_attendance_dates, blocked_redirect,
     save_attendance_records, resolve_reload_target, default_report_range,
 )
@@ -872,13 +872,11 @@ def attendance_reports(request):
         present_count=Count('id', filter=Q(status__in=['P', 'L'])),
         absent_count=Count('id', filter=Q(status='A')),
         late_count=Count('id', filter=Q(status='L')),
-        countable=Count('id', filter=Q(status__in=['P', 'L', 'A'])),
     )
     total_records = record_agg['total_records'] or 0
     present_count = record_agg['present_count'] or 0
     absent_count = record_agg['absent_count'] or 0
     late_count = record_agg['late_count'] or 0
-    countable = record_agg['countable'] or 0
 
     # Rate against the real school calendar: distinct (student, day) pairs
     # marked present/late on a valid school day, over valid school days x
@@ -1331,7 +1329,7 @@ def attendance_export(request):
     ws.append(headers)
     header_row = 5
 
-    for col_num, header in enumerate(headers, 1):
+    for col_num, _header in enumerate(headers, 1):
         cell = ws.cell(row=header_row, column=col_num)
         cell.font = table_header_font
         cell.fill = table_header_fill

@@ -312,7 +312,7 @@ def setup_wizard_academic_year(request):
             except Exception as e:
                 # Extract validation error messages
                 if hasattr(e, 'message_dict'):
-                    for field, errors in e.message_dict.items():
+                    for errors in e.message_dict.values():
                         for error in errors:
                             messages.error(request, f'{error}')
                 else:
@@ -402,7 +402,7 @@ def setup_wizard_terms(request):
                     created_count += 1
                 except Exception as e:
                     if hasattr(e, 'message_dict'):
-                        for field, field_errors in e.message_dict.items():
+                        for field_errors in e.message_dict.values():
                             for error in field_errors:
                                 messages.error(request, f'{name}: {error}')
                     else:
@@ -3098,7 +3098,6 @@ def take_attendance(request, class_id):
         should_use_lesson_attendance, save_attendance_records, blocked_redirect,
         term_date_error, nearest_valid_attendance_date, pickable_attendance_dates,
     )
-    from students.models import Student
     from students.rosters import students_in_class
     from .models import SchoolHoliday
     from .utils import is_valid_school_day

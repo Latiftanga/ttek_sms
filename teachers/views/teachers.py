@@ -88,7 +88,6 @@ def teacher_create(request):
     shows the sign-in details to hand over, then offers giving them classes.
     """
     from django.db import IntegrityError, transaction
-    from django.shortcuts import render
     from accounts.access import KINDS, _new_account
     from accounts.services import password_handover, school_sms_enabled, text_handover_if_requested
     from teachers.forms import QuickTeacherForm

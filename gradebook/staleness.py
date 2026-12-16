@@ -8,7 +8,6 @@ report card printed after late changes can disagree with itself. Every
 change that affects totals marks the class; calculating clears it, and the
 report card pages warn while it's set.
 """
-from django.db.models import Q
 from django.utils import timezone
 
 from .models import ClassTermCalculation

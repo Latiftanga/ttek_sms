@@ -116,7 +116,6 @@ def get_students_for_lesson(class_obj, class_subject=None, on=None):
     Returns:
         QuerySet of Student objects
     """
-    from students.models import Student
     from .models import StudentSubjectEnrollment
 
     from students.rosters import students_in_class

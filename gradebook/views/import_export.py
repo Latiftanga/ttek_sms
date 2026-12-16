@@ -475,7 +475,7 @@ def score_import_confirm(request, class_id, subject_id):
     affected_student_ids = {combo[0] for combo in affected_combos}
     student_map = {s.pk: s for s in Student.objects.filter(pk__in=affected_student_ids)}
 
-    for student_id, subj_id, term_id in affected_combos:
+    for student_id, _subj_id, _term_id in affected_combos:
         student_obj = student_map.get(student_id)
         if student_obj:
             recalculate_subject_grade(

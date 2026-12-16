@@ -252,7 +252,7 @@ class Command(BaseCommand):
             ('Business', 'BUS'),
         ]
         created = 0
-        for prog_name, prog_code in programmes_to_use:
+        for _prog_name, prog_code in programmes_to_use:
             programme = Programme.objects.filter(code=prog_code).first()
             if not programme:
                 self.stdout.write(

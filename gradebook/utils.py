@@ -18,7 +18,7 @@ from django.db.models import Count, Max
 from .models import (
     Assignment, Score, AssessmentCategory, SubjectTermGrade, TermReport, guess_category_type,
 )
-from academics.models import ClassSubject, StudentSubjectEnrollment
+from academics.models import ClassSubject
 from students.models import Student
 
 logger = logging.getLogger(__name__)
@@ -1377,7 +1377,6 @@ def compute_term_attendance_stats(class_obj, valid_days, student_ids, holiday_da
         the attendance section rather than showing a misleading 0%).
     """
     from academics.models import AttendanceRecord
-    from students.models import Student
 
     if not valid_days:
         return {}

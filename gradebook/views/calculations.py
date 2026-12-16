@@ -258,7 +258,7 @@ def _calculate_subject_positions(data, current_term):
             grade.position = None
             position_updates.append(grade)
 
-    for subject_id, subject_grades in grades_by_subject.items():
+    for subject_grades in grades_by_subject.values():
         subject_grades.sort(key=lambda g: g.total_score or Decimal('0'), reverse=True)
 
         position = 0

@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 
+from django.db import IntegrityError
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from core.testing import SchoolTestCase
@@ -61,7 +62,7 @@ class TeacherModelTests(SchoolTestCase):
 
     def test_unique_staff_id(self):
         self._create_teacher(staff_id='TCH-001')
-        with self.assertRaises(Exception):
+        with self.assertRaises(IntegrityError):
             self._create_teacher(staff_id='TCH-001', first_name='Ama')
 
     def test_user_link(self):
@@ -563,7 +564,8 @@ class TeacherHasLeftTests(SchoolTestCase):
             f'subject_{self.eng.pk}': '',  # nobody yet
         })
         self.assertEqual(response.status_code, 302)
-        self.kojo.refresh_from_db(); self.b1.refresh_from_db(); self.maths.refresh_from_db(); self.eng.refresh_from_db()
+        for obj in (self.kojo, self.b1, self.maths, self.eng):
+            obj.refresh_from_db()
         self.assertEqual(self.kojo.status, Teacher.Status.INACTIVE)
         self.assertEqual(self.kojo.left_on, timezone.localdate())
         self.assertFalse(self.kojo.user.is_active)
@@ -592,5 +594,6 @@ class TeacherHasLeftTests(SchoolTestCase):
         self.assertContains(self.client.post(self._url('teacher_left'), {'last_day': future}), "be in the future")
         me = Teacher.objects.create(first_name='Owner', last_name='Admin', gender='M', staff_id='T9', user=self.admin)
         self.assertContains(self.client.post(self._url('teacher_left', me), {}), "record yourself as having left")
-        self.kojo.refresh_from_db(); me.refresh_from_db()
+        self.kojo.refresh_from_db()
+        me.refresh_from_db()
         self.assertEqual((self.kojo.status, me.status), (Teacher.Status.ACTIVE, Teacher.Status.ACTIVE))

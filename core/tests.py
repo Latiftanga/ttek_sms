@@ -207,7 +207,7 @@ class TermModelTests(SchoolTestCase):
 
     def test_unique_together_academic_year_term_number(self):
         self._create_term(term_number=1)
-        with self.assertRaises(Exception):
+        with self.assertRaises(ValidationError):  # Term.save() validates first
             self._create_term(name='Another First Term', term_number=1)
 
     def test_school_days_blank_inherits_global(self):
