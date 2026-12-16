@@ -3663,3 +3663,58 @@ class AdmissionDateStartTests(PromotionTestCase):
         page = self.client.get(reverse('academics:class_register', args=[self.class_b1.pk]))
         self.assertContains(page, 'From 1 Sep 2025 · 2025/2026')
 
+
+class DuplicateStudentWarningTests(PromotionTestCase):
+    """
+    Adding a student who may already be in the school asks first: the same
+    child added twice shows twice on every class list.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.existing, _ = self.create_student_with_enrollment('Ama', 'STU-001', self.class_b1)
+        self.existing.date_of_birth = date(2020, 3, 1)
+        self.existing.save()
+
+    def _post(self, first='Ama', last='Test', born='2020-03-01', klass=None, **extra):
+        data = {
+            'first_name': first, 'last_name': last, 'date_of_birth': born, 'gender': 'F',
+            'admission_number': 'NEW-200', 'admission_date': '2024-12-02',
+            'current_class': (klass or self.class_b1).pk, 'status': Student.Status.ACTIVE,
+        }
+        data.update(extra)
+        return self.client.post(reverse('students:student_create'), data)
+
+    def _created(self):
+        return Student.objects.filter(admission_number='NEW-200').exists()
+
+    def test_same_name_and_birth_date_asks_first(self):
+        response = self._post(first='  ama ', last='TEST', klass=self.class_b2)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(self._created())
+        self.assertContains(response, 'This may be a student who is already in the school')
+        self.assertContains(response, reverse('students:student_detail', args=[self.existing.pk]))
+        self.assertContains(response, 'STU-001')
+
+    def test_save_anyway_adds_them(self):
+        response = self._post(confirm_duplicate='1')
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(self._created())
+
+    def test_different_child_with_the_same_name_is_not_flagged(self):
+        response = self._post(born='2019-07-15')  # same name and class, another birth date
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(self._created())
+
+    def test_a_student_who_left_is_flagged(self):
+        Student.objects.filter(pk=self.existing.pk).update(status=Student.Status.WITHDRAWN)
+        response = self._post(klass=self.class_b2)
+        self.assertFalse(self._created())
+        self.assertContains(response, 'Withdrawn')
+
+    def test_without_a_birth_date_same_name_in_the_class_is_flagged(self):
+        from students.views.students import likely_duplicates
+        self.assertEqual(list(likely_duplicates('Ama', 'Test', None, self.class_b1)), [self.existing])
+        self.assertEqual(list(likely_duplicates('Ama', 'Test', None, self.class_b2)), [])
+        self.assertEqual(list(likely_duplicates('Ama', 'Test', None, None)), [])
+        self.assertEqual(list(likely_duplicates('', 'Test', date(2020, 3, 1), self.class_b1)), [])

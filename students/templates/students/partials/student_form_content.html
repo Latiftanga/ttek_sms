@@ -39,6 +39,36 @@
           enctype="multipart/form-data">
         {% csrf_token %}
 
+        {# Maybe the same child added twice: they'd show twice on every list #}
+        {% if duplicates %}
+        <div class="alert alert-warning mb-6 items-start" role="alert">
+            <i class="fa-solid fa-user-group mt-0.5"></i>
+            <div class="flex-1 min-w-0">
+                <h3 class="font-semibold text-sm">This may be a student who is already in the school</h3>
+                <ul class="text-sm mt-1 space-y-0.5">
+                    {% for other in duplicates %}
+                    <li>
+                        <a href="{% url 'students:student_detail' other.pk %}" target="_blank" class="link">{{ other.full_name }}</a>
+                        <span class="text-base-content/70">
+                            · {{ other.admission_number|default:"no admission number" }}
+                            · {{ other.current_class|default:"No class" }}
+                            {% if other.date_of_birth %}· born {{ other.date_of_birth|date:"j M Y" }}{% endif %}
+                            {% if other.status != 'active' %}· {{ other.get_status_display }}{% endif %}
+                        </span>
+                    </li>
+                    {% endfor %}
+                </ul>
+                <p class="text-xs mt-2 text-base-content/70">
+                    Adding the same child twice puts them on every class list twice. If it's a different child, save anyway.
+                    {% if form.cleaned_data.photo %}Choose the photo again before saving.{% endif %}
+                </p>
+                <button type="submit" name="confirm_duplicate" value="1" class="btn btn-warning btn-sm mt-2">
+                    It's a different child: save anyway
+                </button>
+            </div>
+        </div>
+        {% endif %}
+
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
 
             <!-- Left Column: Photo & Enrollment -->

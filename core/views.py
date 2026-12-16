@@ -3221,9 +3221,10 @@ def take_attendance(request, class_id):
         )
 
     def build_context():
-        students = students_in_class(class_obj, target_date).filter(
-            status='active'
-        ).order_by('first_name', 'last_name')
+        # The class list that day (students.rosters), with no status filter:
+        # the same register the admin sees - suspended students, and leavers
+        # up to their last day, are on it as they are on the gradebook
+        students = students_in_class(class_obj, target_date).order_by('first_name', 'last_name')
         records = {r.student_id: r.status for r in session.records.only('student_id', 'status')}
         student_list = [
             {'obj': student, 'status': records.get(student.id, 'P')}
@@ -3245,7 +3246,7 @@ def take_attendance(request, class_id):
         }
 
     if request.method == 'POST':
-        students = list(students_in_class(class_obj, target_date).filter(status='active'))
+        students = list(students_in_class(class_obj, target_date))
         redirect_url = reverse('core:my_attendance')
 
         def stay_on_page(summary):

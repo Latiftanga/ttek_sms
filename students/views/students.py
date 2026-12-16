@@ -110,6 +110,29 @@ def index(request):
     )
 
 
+def likely_duplicates(first_name, last_name, date_of_birth=None, class_obj=None):
+    """
+    Students who may be the child being added: same first and last name
+    (case and spaces ignored) and the same date of birth; or, when either
+    date of birth isn't known, the same name in the same class. Two children
+    can share a name, so this only warns. Includes students who have left:
+    one coming back is re-admitted, not added again.
+    """
+    first, last = ' '.join((first_name or '').split()), ' '.join((last_name or '').split())
+    if not first or not last:
+        return Student.objects.none()
+    same_name = Student.objects.filter(first_name__iexact=first, last_name__iexact=last)
+    match = Q()
+    if date_of_birth:
+        match |= Q(date_of_birth=date_of_birth)
+    if class_obj is not None:
+        no_birth_date = Q() if not date_of_birth else Q(date_of_birth__isnull=True)
+        match |= Q(current_class=class_obj) & no_birth_date
+    if not match:
+        return Student.objects.none()
+    return same_name.filter(match).select_related('current_class').order_by('pk')
+
+
 def _warn_if_starting_later(request, student):
     """Say so when a student saved into a class isn't on its class list yet."""
     later = records.starts_later(student)
@@ -149,7 +172,14 @@ def student_create(request):
         return HttpResponse(status=405)
 
     form = StudentForm(request.POST, request.FILES)
-    if form.is_valid():
+    duplicates = None
+    if form.is_valid() and not request.POST.get('confirm_duplicate'):
+        # The same child added twice shows twice on every list; ask first
+        duplicates = list(likely_duplicates(
+            form.cleaned_data.get('first_name'), form.cleaned_data.get('last_name'),
+            form.cleaned_data.get('date_of_birth'), form.cleaned_data.get('current_class'),
+        ))
+    if form.is_valid() and not duplicates:
         student = form.save()
         # Auto-create enrollment for current academic year
         enrollment, created = create_enrollment_for_student(student)
@@ -175,6 +205,7 @@ def student_create(request):
             'relationship_choices': Guardian.Relationship.choices,
             'breadcrumbs': breadcrumbs,
             'back_url': '/students/',
+            'duplicates': duplicates,
         }
     )
 

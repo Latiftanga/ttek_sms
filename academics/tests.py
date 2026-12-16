@@ -1757,6 +1757,62 @@ class MyAttendanceRangeTests(AcademicsTestCase):
         self.assertEqual((ctx['date_from'], ctx['date_to']), ('2024-09-02', '2024-12-11'))
 
 
+class TeacherRegisterMatchesAdminRegisterTests(AcademicsTestCase):
+    """
+    A teacher's register (core:take_attendance) lists the same students as
+    the admin's: the class list that day, with no status filter. It kept
+    only active students, so suspended students and leavers (before their
+    last day) were on the gradebook and the admin register but not on it.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.klass = self.create_class('basic', 1)
+        self.klass.class_teacher = self.teacher
+        self.klass.save(update_fields=['class_teacher'])
+        today = timezone.localdate()
+        self.day = today - timedelta(days=(today.isoweekday() - 1) % 7)  # a Monday
+        self.active = self.create_student('Ama', 'STU-500', class_obj=self.klass)
+        self.suspended = self.create_student('Kofi', 'STU-501', class_obj=self.klass)
+        self.suspended.status = Student.Status.SUSPENDED
+        self.suspended.save()
+        # Withdrawn: last day is self.day, so on that day's register only
+        self.leaver = self.create_student('Esi', 'STU-502', class_obj=self.klass)
+        self.left = self.create_student('Yaw', 'STU-503', class_obj=self.klass)
+        for student, exit_date in ((self.leaver, self.day + timedelta(days=1)), (self.left, self.day)):
+            Enrollment.objects.create(
+                student=student, academic_year=self.current_year, class_assigned=self.klass,
+                entry_date=self.day - timedelta(days=30), exit_date=exit_date,
+                entry_type='new_admission', exit_type='withdrawn', status=Enrollment.Status.WITHDRAWN,
+            )
+            Student.objects.filter(pk=student.pk).update(status=Student.Status.WITHDRAWN, current_class=None)
+        user = User.objects.create_user(email='register@school.com', password='testpass123', is_teacher=True)
+        self.teacher.user = user
+        self.teacher.save(update_fields=['user'])
+
+    def _names(self, response):
+        return sorted(item['obj'].first_name for item in response.context['student_list'])
+
+    def test_same_students_as_the_admin_register(self):
+        query = f'?date={self.day.isoformat()}'
+        admin = self.client.get(reverse('academics:class_attendance_take', args=[self.klass.pk]) + query)
+        self.client.login(email='register@school.com', password='testpass123')
+        teacher = self.client.get(reverse('core:take_attendance', args=[self.klass.pk]) + query)
+        self.assertEqual(self._names(teacher), ['Ama', 'Esi', 'Kofi'])
+        self.assertEqual(self._names(teacher), self._names(admin))
+
+    def test_saving_marks_suspended_students_and_leavers_too(self):
+        self.client.login(email='register@school.com', password='testpass123')
+        self.client.post(reverse('core:take_attendance', args=[self.klass.pk]), {
+            'date': self.day.isoformat(),
+            f'status_{self.active.pk}': 'P',
+            f'status_{self.suspended.pk}': 'A',
+            f'status_{self.leaver.pk}': 'P',
+        })
+        marked = dict(AttendanceRecord.objects.filter(session__date=self.day).values_list('student__first_name', 'status'))
+        self.assertEqual(marked, {'Ama': 'P', 'Kofi': 'A', 'Esi': 'P'})
+
+
 class AttendanceDoneStatusReflectsRecordsTests(AcademicsTestCase):
     """
     Opening the "take attendance" screen (a GET request) proactively
