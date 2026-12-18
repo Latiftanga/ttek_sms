@@ -369,7 +369,7 @@
             font-size: 7pt;
             color: var(--gray-500);
             text-transform: uppercase;
-            width: 90px;
+            width: 120px;
             background: var(--gray-50);
             font-weight: 600;
         }
@@ -830,12 +830,8 @@
         <div class="section-title">Conduct &amp; Behavior:</div>
         <table class="ratings-table">
             <tr>
-                <td class="rating-label">Conduct:</td>
+                <td class="rating-label">Conduct and Attitude:</td>
                 <td class="rating-value">{{ term_report.conduct_rating|default:"-" }}</td>
-            </tr>
-            <tr>
-                <td class="rating-label">Attitude:</td>
-                <td class="rating-value">{{ term_report.attitude_rating|default:"-" }}</td>
             </tr>
             <tr>
                 <td class="rating-label">Interest:</td>

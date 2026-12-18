@@ -217,10 +217,10 @@
 
                     <!-- Ratings Fields -->
                     <div class="grid grid-cols-1 gap-2 sm:gap-3 mb-3">
-                        <!-- Conduct -->
+                        <!-- Conduct and attitude -->
                         <div class="form-control">
                             <label class="label py-0.5 sm:py-1">
-                                <span class="label-text text-xs">Conduct</span>
+                                <span class="label-text text-xs">Conduct and Attitude</span>
                                 <span class="htmx-indicator loading loading-spinner loading-xs"></span>
                             </label>
                             <input type="text"
@@ -231,26 +231,9 @@
                                    hx-swap="none"
                                    hx-indicator="closest .form-control"
                                    name="value"
-                                   placeholder="e.g. Very Good"
+                                   placeholder="e.g. Very good, hardworking"
+                                   maxlength="200"
                                    value="{% if student.term_report %}{{ student.term_report.conduct_rating }}{% endif %}">
-                        </div>
-
-                        <!-- Attitude -->
-                        <div class="form-control">
-                            <label class="label py-0.5 sm:py-1">
-                                <span class="label-text text-xs">Attitude</span>
-                                <span class="htmx-indicator loading loading-spinner loading-xs"></span>
-                            </label>
-                            <input type="text"
-                                   class="input input-bordered input-sm w-full text-xs sm:text-sm"
-                                   hx-post="{% url 'gradebook:bulk_remark_save' %}"
-                                   hx-vals='{"student_id": "{{ student.pk }}", "field": "attitude_rating"}'
-                                   hx-trigger="input delay:500ms"
-                                   hx-swap="none"
-                                   hx-indicator="closest .form-control"
-                                   name="value"
-                                   placeholder="e.g. Good"
-                                   value="{% if student.term_report %}{{ student.term_report.attitude_rating }}{% endif %}">
                         </div>
 
                         <!-- Interest -->

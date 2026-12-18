@@ -133,8 +133,7 @@ def bulk_remark_save(request):
     # Field-specific max lengths matching model definitions
     allowed_fields = {
         'class_teacher_remark': 2000,   # TextField, apply reasonable limit
-        'conduct_rating': 100,          # CharField(max_length=100)
-        'attitude_rating': 100,         # CharField(max_length=100)
+        'conduct_rating': 200,          # CharField(max_length=200): conduct and attitude
         'interest_rating': 100,         # CharField(max_length=100)
     }
 

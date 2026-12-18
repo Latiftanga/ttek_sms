@@ -1112,15 +1112,18 @@ class TermReport(models.Model):
         ('D', 'Fair'),
         ('E', 'Poor'),
     ]
+    # One "Conduct and Attitude" rating on report cards (attitude was merged
+    # into it: migration 0030)
     conduct_rating = models.CharField(
-        max_length=100,
+        max_length=200,
         blank=True,
-        help_text='Overall conduct (free text)'
+        help_text='Conduct and attitude (free text)'
     )
+    # No longer entered or shown; kept empty so old data could be recovered
     attitude_rating = models.CharField(
         max_length=100,
         blank=True,
-        help_text='Attitude to work (free text)'
+        help_text='No longer used: merged into conduct_rating'
     )
     interest_rating = models.CharField(
         max_length=100,
