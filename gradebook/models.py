@@ -1125,6 +1125,7 @@ class TermReport(models.Model):
         blank=True,
         help_text='No longer used: merged into conduct_rating'
     )
+    # Labelled "Talent Area" on report cards and the remarks page
     interest_rating = models.CharField(
         max_length=100,
         blank=True,

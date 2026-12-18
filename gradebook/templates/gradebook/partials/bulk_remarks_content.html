@@ -236,10 +236,10 @@
                                    value="{% if student.term_report %}{{ student.term_report.conduct_rating }}{% endif %}">
                         </div>
 
-                        <!-- Interest -->
+                        <!-- Talent area (stored in interest_rating) -->
                         <div class="form-control">
                             <label class="label py-0.5 sm:py-1">
-                                <span class="label-text text-xs">Interest</span>
+                                <span class="label-text text-xs">Talent Area</span>
                                 <span class="htmx-indicator loading loading-spinner loading-xs"></span>
                             </label>
                             <input type="text"
@@ -250,7 +250,8 @@
                                    hx-swap="none"
                                    hx-indicator="closest .form-control"
                                    name="value"
-                                   placeholder="e.g. Excellent"
+                                   placeholder="e.g. Football, music"
+                                   maxlength="100"
                                    value="{% if student.term_report %}{{ student.term_report.interest_rating }}{% endif %}">
                         </div>
 

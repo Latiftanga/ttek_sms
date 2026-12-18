@@ -42,6 +42,18 @@ class ConductAndAttitudeTests(ReviewFixTestCase):
         })
         self.assertEqual(response.status_code, 400)
 
+    def test_interest_is_labelled_talent_area(self):
+        TermReport.objects.create(student=self.esi, term=self.term, out_of=1, interest_rating='Football')
+        card = self.client.get(reverse('gradebook:report_card_print', args=[self.esi.pk]))
+        self.assertContains(card, 'Talent Area:')
+        self.assertContains(card, 'Football')
+        self.assertNotContains(card, '>Interest:</td>')
+
+        remarks = self.client.get(reverse('gradebook:bulk_remarks', args=[self.b4.pk]))
+        self.assertContains(remarks, '>Talent Area</span>')
+        self.assertContains(remarks, 'value="Football"')
+        self.assertNotContains(remarks, '>Interest</span>')
+
     def test_migration_merges_attitude_into_conduct(self):
         merge = importlib.import_module('gradebook.migrations.0030_merge_conduct_and_attitude').merge
         cases = {
