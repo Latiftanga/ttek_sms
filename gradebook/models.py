@@ -948,7 +948,7 @@ class SubjectTermGrade(models.Model):
             term=self.term
         ).select_related('assessment_category'))
         # Only the category set the student's marks are in (their class's)
-        from .categories import in_one_set, set_of_marked
+        from .categories import class_in_term, in_one_set, set_of_marked
         category_set = set_of_marked(self.student_id, all_assignments)
         all_assignments = in_one_set(all_assignments, category_set) if category_set else []
         categories = categories_counted(all_assignments)
@@ -972,6 +972,7 @@ class SubjectTermGrade(models.Model):
             categories=categories,
             assignments_by_subject_category=dict(assignments_by_subject_category),
             scores_lookup=scores_lookup,
+            class_id=getattr(class_in_term(self.student, self.term), 'pk', None),
         )
 
         self.category_scores = result['category_scores_json']

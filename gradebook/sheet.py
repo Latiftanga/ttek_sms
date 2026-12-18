@@ -13,7 +13,7 @@ from decimal import Decimal
 
 from django.db.models import Q
 
-from .categories import categories_for
+from .categories import categories_for, set_for
 from .models import AssessmentCategory, AssessmentCategorySet, Score
 from .utils import calculate_category_scores, categories_counted
 
@@ -51,8 +51,12 @@ def build_score_sheet(subject, assignments, students, student_url=None, *, class
       tests given after a student left the school: ``term`` needed).
     """
     used = {a.assessment_category_id for a in assignments}
+    class_set_id = None
     if class_obj is not None:
+        # Includes the categories of tests left in a set the class no longer
+        # uses (gradebook.categories.outside_set): shown apart, to be moved
         categories = categories_for(class_obj, term, include=used)
+        class_set_id = set_for(class_obj, term).pk
     else:
         # No class given: the categories in use in the tests' set
         sets = AssessmentCategory.objects.filter(pk__in=used).values('category_set')
@@ -61,8 +65,12 @@ def build_score_sheet(subject, assignments, students, student_url=None, *, class
                 Q(category_set__in=sets) if used else Q(category_set=AssessmentCategorySet.default())
             ).filter(Q(is_active=True) | Q(pk__in=used)).order_by('order', 'name')
         )
-    # What the totals count (a retired category's stray tests may not)
-    counted = categories_counted(assignments)
+    def other_set(category):
+        return class_set_id is not None and category.category_set_id != class_set_id
+
+    # What the totals count (a retired category's stray tests may not; tests
+    # outside the class's set never do)
+    counted = categories_counted([a for a in assignments if not other_set(a.assessment_category)])
     tests_by_category = {cat.id: [] for cat in categories}
     for test in sorted(assignments, key=lambda a: (a.date, a.name)):
         tests_by_category.setdefault(test.assessment_category_id, []).append(test)
@@ -85,6 +93,9 @@ def build_score_sheet(subject, assignments, students, student_url=None, *, class
             'full': cat.max_assessments > 0 and len(tests_by_category[cat.id]) >= cat.max_assessments,
             # Not in use: its tests this term still show, but no new ones
             'retired': not cat.is_active,
+            # In a set the class no longer uses: no marks, no new tests; an
+            # admin moves its tests into the class's categories, or deletes them
+            'other_set': other_set(cat),
         }
         for cat in categories
     ]
@@ -117,16 +128,16 @@ def build_score_sheet(subject, assignments, students, student_url=None, *, class
                 score = scores_lookup.get((student.id, test.id))
                 points = score.points if score is not None else None
                 gone = student.id in left and test.date > left[student.id]
-                if gone:
+                if gone and not group['other_set']:
                     after_left += 1
                 if points is None:
-                    if not gone:
+                    if not gone and not group['other_set']:
                         missing += 1
                         missing_by_category[group['category'].id] += 1
                 else:
                     marked_here = True
                 # after_left: given after they left (a mark there is likely a mistake)
-                cells.append({'test': test, 'points': points, 'after_left': gone})
+                cells.append({'test': test, 'points': points, 'after_left': gone, 'locked': group['other_set']})
             entry = calc['category_scores_json'].get(str(group['category'].pk))
             row_groups.append({
                 'category': group['category'],
@@ -166,6 +177,8 @@ def build_score_sheet(subject, assignments, students, student_url=None, *, class
     # per test, every student and their mark (gradebook/includes/mark_test.html)
     by_test = []
     for index, group in enumerate(groups):
+        if group['other_set']:
+            continue  # takes no marks until it's moved
         for i, test in enumerate(group['tests']):
             marks = [
                 {
@@ -193,5 +206,5 @@ def build_score_sheet(subject, assignments, students, student_url=None, *, class
         'rows': rows,
         'footer': footer,
         'missing': missing,
-        'expected': len(students) * len(assignments) - after_left,
+        'expected': len(students) * len([a for a in assignments if not other_set(a.assessment_category)]) - after_left,
     }

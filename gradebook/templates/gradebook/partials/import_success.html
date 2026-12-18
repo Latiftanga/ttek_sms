@@ -10,6 +10,9 @@
     {% if after_leaving %}
     <p class="text-sm text-warning mb-4">{{ after_leaving }} mark{{ after_leaving|pluralize }} not saved: for assessments given after the student left the school.</p>
     {% endif %}
+    {% if not_in_categories %}
+    <p class="text-sm text-warning mb-4">{{ not_in_categories }} mark{{ not_in_categories|pluralize }} not saved: for assessments in categories {{ class_obj.name }} no longer uses. An admin can move them into its categories first.</p>
+    {% endif %}
     <div class="stats stats-horizontal shadow mb-6">
         <div class="stat py-3 px-6">
             <div class="stat-title text-xs">New Scores</div>

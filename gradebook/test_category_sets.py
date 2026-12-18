@@ -16,7 +16,7 @@ from django.urls import reverse
 from academics.models import Class, ClassSubject, StudentSubjectEnrollment
 from students.models import Enrollment, Student
 
-from .categories import categories_for, describe_levels, set_for, set_for_level
+from .categories import categories_for, describe_levels, outside_set, set_for, set_for_level
 from .models import (
     AssessmentCategory, AssessmentCategorySet, Assignment, CategorySetLevel, Score, SubjectTermGrade,
 )
@@ -84,8 +84,9 @@ class WhichCategoriesTests(CategorySetTestCase):
         nursery = Class.objects.create(level_type='nursery', level_number=1, section='A', is_active=True)
         self.assertEqual(set_for(nursery, self.term), self.default_set)
 
-    def test_class_with_assessments_keeps_its_set_when_its_level_moves(self):
-        self._assessment(self.class_work)
+    def test_class_with_marks_keeps_its_set_when_its_level_moves(self):
+        work = self._assessment(self.class_work)
+        Score.objects.create(student=self.abena, assignment=work, points=5)
         CategorySetLevel.objects.filter(level_type='creche').delete()  # Creche 1 back to the default
         self.assertEqual(set_for_level('creche', 1), self.default_set)
         self.assertEqual(set_for(self.creche, self.term), self.early)  # this term: its assessments' set
@@ -94,6 +95,7 @@ class WhichCategoriesTests(CategorySetTestCase):
         self.assertEqual(set_for(empty, self.term), self.default_set)  # nothing yet: switches at once
 
     def test_earlier_term_keeps_its_categories_after_its_level_moves(self):
+        Score.objects.create(student=self.kofi, assignment=self.past_assignment, points=60)  # B4 last year
         CategorySetLevel.objects.create(category_set=self.early, level_type='basic', level_number=4)
         self.assertEqual(set_for(self.b4, self.past_term), self.default_set)
         self.assertEqual(categories_for(self.b4, self.past_term), [self.exam])
@@ -249,6 +251,7 @@ class CategorySettingsTests(CategorySetTestCase):
 
     def test_new_set_takes_ticked_levels_and_says_who_keeps_theirs(self):
         CategorySetLevel.objects.all().delete()  # Creche back on the default set
+        Score.objects.create(student=self.esi, assignment=self.maths_exam, points=70)  # B4 has marks
         response = self.client.post(reverse('gradebook:category_set_create'), {
             'name': 'Upper primary', 'levels': ['basic:4', 'basic:5'],
         }, HTTP_HX_REQUEST='true')
@@ -256,7 +259,7 @@ class CategorySettingsTests(CategorySetTestCase):
         upper = AssessmentCategorySet.objects.get(name='Upper primary')
         self.assertEqual(set_for_level('basic', 5), upper)
         self.assertEqual(set_for(self.b5, self.term), upper)   # no assessments yet: at once
-        self.assertEqual(set_for(self.b4, self.term), self.default_set)  # keeps its exams' set
+        self.assertEqual(set_for(self.b4, self.term), self.default_set)  # keeps its marked exams' set
         toast = json.loads(response['HX-Trigger'])['showToast']['message']
         self.assertIn('B4-A', toast)
         self.assertNotIn('B5-A', toast)
@@ -309,3 +312,139 @@ class CategorySettingsTests(CategorySetTestCase):
         self.assertEqual(categories_for(self.creche, self.term), [self.observation, self.class_work])
         self.exam.refresh_from_db()
         self.assertEqual(categories_for(self.b4, self.term), [self.exam])
+
+
+class OtherClassesAssessmentsTests(CategorySetTestCase):
+    """
+    A grade counts only the student's own assessments: their class's, and
+    any they have a mark in. Calculations fetch a subject's assessments
+    across the school, and another class's put an empty "-" column for its
+    category on this class's report cards (Project Work on Creche reports).
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.stream_b = Class.objects.create(level_type='creche', level_number=1, section='B', is_active=True)
+        self.work = self._assessment(self.class_work)
+        Score.objects.create(student=self.abena, assignment=self.work, points=10)
+        self._assessment(self.observation, klass=self.stream_b, name='Seen')  # Creche 1B's, not hers
+
+    def _columns(self):
+        grade = SubjectTermGrade.objects.get(student=self.abena, subject=self.maths, term=self.term)
+        return sorted(e['short_name'] for e in grade.category_scores.values())
+
+    def test_calculate_grades_leaves_out_another_class_category(self):
+        response = self.client.post(reverse('gradebook:calculate_class', args=[self.creche.pk]), HTTP_HX_REQUEST='true')
+        self.assertEqual(response.status_code, 204, response.content[:300])
+        self.assertEqual(self._columns(), ['CW'])
+
+    def test_recalculation_after_a_mark_leaves_it_out_too(self):
+        Score.objects.filter(student=self.abena).delete()
+        response = self.client.post(reverse('gradebook:score_save'), {
+            'student_id': self.abena.pk, 'assignment_id': self.work.pk, 'points': '8',
+        }, HTTP_HX_REQUEST='true')
+        self.assertNotIn('scoreError', response.get('HX-Trigger', ''))
+        self.assertEqual(self._columns(), ['CW'])
+        grade = SubjectTermGrade.objects.get(student=self.abena, subject=self.maths, term=self.term)
+        grade.calculate_scores()
+        self.assertEqual(sorted(e['short_name'] for e in grade.category_scores.values()), ['CW'])
+
+    def test_own_class_assessment_not_marked_for_her_still_shows_as_a_dash(self):
+        self._assessment(self.observation, name='Seen here')
+        self.client.post(reverse('gradebook:calculate_class', args=[self.creche.pk]), HTTP_HX_REQUEST='true')
+        self.assertEqual(self._columns(), ['CW', 'OB'])
+        grade = SubjectTermGrade.objects.get(student=self.abena, subject=self.maths, term=self.term)
+        self.assertIsNone(grade.category_scores[str(self.observation.pk)]['score'])
+
+    def test_marks_from_a_class_she_left_mid_term_still_count(self):
+        seen = Assignment.objects.get(class_assigned=self.stream_b)
+        Score.objects.create(student=self.abena, assignment=seen, points=5)
+        self.client.post(reverse('gradebook:calculate_class', args=[self.creche.pk]), HTTP_HX_REQUEST='true')
+        self.assertEqual(self._columns(), ['CW', 'OB'])
+        grade = SubjectTermGrade.objects.get(student=self.abena, subject=self.maths, term=self.term)
+        self.assertEqual(grade.total_score, Decimal('70.00'))  # 40 + 30
+
+
+class UnmarkedAssessmentsDontHoldAClassTests(CategorySetTestCase):
+    """
+    Only marks keep a class on a set when its level moves. A school that sets
+    up a level's categories after teachers have created the term's
+    assessments, but before marks, switches at once; the empty assessments
+    left in the old set are shown apart, take no marks and don't count,
+    until an admin moves them into the class's categories or deletes them.
+    """
+
+    def setUp(self):
+        super().setUp()
+        # Made in the old set before Creche 1 had its own: no marks yet
+        self.leftover = self._assessment(self.exam, name='Old exam')
+
+    def test_class_with_only_unmarked_assessments_switches_at_once(self):
+        self.assertEqual(set_for(self.creche, self.term), self.early)
+        self.assertTrue(outside_set(self.leftover))
+        self.assertEqual(categories_for(self.creche, self.term), [self.class_work, self.observation])
+
+    def test_toast_names_only_classes_with_marks(self):
+        CategorySetLevel.objects.all().delete()
+        response = self.client.post(reverse('gradebook:category_set_edit', args=[self.early.pk]), {
+            'name': 'Early years', 'levels': ['creche:1', 'basic:4'],
+        }, HTTP_HX_REQUEST='true')
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(set_for(self.b4, self.term), self.early)  # B4's exams have no marks
+        self.assertNotIn('showToast', json.loads(response['HX-Trigger']))
+
+    def test_score_sheet_shows_them_apart_without_mark_entry(self):
+        sheet = self.client.get(reverse('gradebook:score_entry_form', args=[self.creche.pk, self.maths.pk]))
+        self.assertContains(sheet, 'Old exam')
+        self.assertContains(sheet, "not this class's · move or delete")
+        groups = {g['category'].pk: g for g in sheet.context['sheet']['groups']}
+        self.assertTrue(groups[self.exam.pk]['other_set'])
+        self.assertFalse(groups[self.class_work.pk]['other_set'])
+        self.assertEqual(sheet.context['sheet']['missing'], 0)
+        self.assertEqual(sheet.context['sheet']['by_test'], [])
+
+    def test_marks_refused_until_moved(self):
+        response = self.client.post(reverse('gradebook:score_save'), {
+            'student_id': self.abena.pk, 'assignment_id': self.leftover.pk, 'points': '8',
+        }, HTTP_HX_REQUEST='true')
+        self.assertIn('no longer uses', response.get('HX-Trigger', ''))
+        self.assertFalse(Score.objects.filter(assignment=self.leftover).exists())
+
+        # An admin moves it into one of the class's categories: then it takes marks
+        response = self.client.post(reverse('gradebook:assignment_edit', args=[self.leftover.pk]), {
+            'category_id': self.observation.pk, 'inline': '1',
+        }, HTTP_HX_REQUEST='true')
+        self.leftover.refresh_from_db()
+        self.assertEqual(self.leftover.assessment_category, self.observation)
+        response = self.client.post(reverse('gradebook:score_save'), {
+            'student_id': self.abena.pk, 'assignment_id': self.leftover.pk, 'points': '8',
+        }, HTTP_HX_REQUEST='true')
+        self.assertNotIn('scoreError', response.get('HX-Trigger', ''))
+        self.assertTrue(Score.objects.filter(assignment=self.leftover, points=8).exists())
+
+    def test_move_form_offers_its_own_category_marked_as_not_this_class(self):
+        from .views.scores import _category_options
+        labels = [o['label'] for o in _category_options(self.creche, self.maths, self.term, moving=self.leftover)]
+        self.assertIn("Exam (1) - not this class's", labels)
+        self.assertEqual(labels[:2], ['Class Work', 'Observation'])
+
+    def test_they_dont_count_in_grades(self):
+        work = self._assessment(self.class_work)
+        Score.objects.create(student=self.abena, assignment=work, points=10)
+        self.client.post(reverse('gradebook:calculate_class', args=[self.creche.pk]), HTTP_HX_REQUEST='true')
+        grade = SubjectTermGrade.objects.get(student=self.abena, subject=self.maths, term=self.term)
+        self.assertEqual([e['short_name'] for e in grade.category_scores.values()], ['CW'])
+        self.assertEqual(grade.total_score, Decimal('40.00'))
+
+    def test_import_skips_them_and_says_so(self):
+        # B4's level moves to Early years before any marks: its exams are left over
+        CategorySetLevel.objects.create(category_set=self.early, level_type='basic', level_number=4)
+        self._login(self.teacher_user)
+        session = self.client.session
+        session[f'import_scores_{self.b4.pk}_{self.maths.pk}'] = json.dumps([
+            {'student_id': self.esi.pk, 'scores': [{'assignment_id': str(self.maths_exam.pk), 'value': 60}]},
+        ])
+        session.save()
+        response = self.client.post(reverse('core:import_scores_confirm', args=[self.b4.pk, self.maths.pk]))
+        self.assertContains(response, 'no longer uses')
+        self.assertFalse(Score.objects.filter(assignment=self.maths_exam).exists())

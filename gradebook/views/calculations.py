@@ -109,6 +109,7 @@ def _prefetch_grade_data(class_obj, scope):
     }
 
     return {
+        'class_id': class_obj.pk,
         'students': students,
         'student_ids': student_ids,
         'subjects': subjects,
@@ -183,6 +184,7 @@ def _calculate_subject_grades(data, current_term, grading_system, grade_scales):
                 categories=data['categories'],
                 assignments_by_subject_category=data['assignments_by_subject_category'],
                 scores_lookup=data['scores_lookup'],
+                class_id=data['class_id'],
             )
 
             grade.category_scores = calc_result['category_scores_json']

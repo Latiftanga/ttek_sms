@@ -714,8 +714,9 @@ def _category_set_form(request, category_set=None, error='', values=None):
 def _keep_this_term(levels, category_set):
     """
     Of ``levels`` moving to ``category_set``, the classes that already have
-    assessments this term in another set: they keep that set to the end
-    of the term (gradebook.categories.set_for).
+    marks this term in another set: they keep that set to the end of the
+    term (gradebook.categories.set_for). Assessments with no marks don't
+    hold a class back.
     """
     from academics.models import Class
 
@@ -727,6 +728,7 @@ def _keep_this_term(levels, category_set):
         level_filter |= models.Q(level_type=level_type, level_number=level_number)
     kept = Assignment.objects.filter(
         term=term, class_assigned__in=Class.objects.filter(level_filter, is_active=True),
+        scores__points__isnull=False,
     ).exclude(assessment_category__category_set=category_set).values('class_assigned')
     return list(Class.objects.filter(pk__in=kept).order_by('level_number', 'name'))
 
@@ -778,7 +780,7 @@ def _save_category_set(request, category_set=None):
     if kept:
         names = ', '.join(c.name for c in kept[:6]) + (f' and {len(kept) - 6} more' if len(kept) > 6 else '')
         triggers['showToast'] = {
-            'message': f'{names} already have assessments this term, so they keep their current '
+            'message': f'{names} already have marks this term, so they keep their current '
                        f'categories until the end of the term and change from next term.',
             'type': 'info',
         }

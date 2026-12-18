@@ -150,7 +150,8 @@ def calculate_category_scores(
     subject_id: int,
     categories: List[Any],
     assignments_by_subject_category: Dict[Tuple[int, int], List[Any]],
-    scores_lookup: Dict[Tuple[int, int], Any]
+    scores_lookup: Dict[Tuple[int, int], Any],
+    class_id: Any = None,
 ) -> Dict[str, Any]:
     """
     Calculate scores by category for a student in a subject.
@@ -177,6 +178,12 @@ def calculate_category_scores(
         categories: List of AssessmentCategory objects
         assignments_by_subject_category: Dict mapping (subject_id, category_id) to assignments
         scores_lookup: Dict mapping (student_id, assignment_id) to Score objects
+        class_id: The student's class that term, when the assignments are
+            the subject's across the school: only that class's assessments,
+            and others the student has a mark in (they changed class during
+            the term), are theirs. Without it, another class's assessment in
+            the subject put an empty "-" column for its category on this
+            student's report card.
 
     Returns:
         Dictionary containing:
@@ -201,6 +208,11 @@ def calculate_category_scores(
         cat_assignments = assignments_by_subject_category.get(
             (subject_id, category.id), []
         )
+        if class_id is not None:
+            cat_assignments = [
+                a for a in cat_assignments
+                if a.class_assigned_id == class_id or (student_id, a.id) in scores_lookup
+            ]
 
         if not cat_assignments:
             continue

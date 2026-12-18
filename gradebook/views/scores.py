@@ -13,7 +13,7 @@ from .base import (
     teacher_or_admin_required, htmx_render, is_school_admin,
     can_edit_scores, get_client_ip, admin_required, ratelimit
 )
-from ..categories import categories_for, set_for
+from ..categories import categories_for, outside_set_refusal, set_for
 from ..sheet import build_score_sheet
 from ..staleness import mark_changed
 from ..models import (
@@ -429,6 +429,17 @@ def score_save(request):
             hint="Clear the mark if it was entered by mistake"
         )
 
+    # Left in a category set the class no longer uses (clearing is allowed)
+    refusal = outside_set_refusal(assignment) if points else None
+    if refusal:
+        return _build_error_response(
+            message=refusal,
+            student_id=student_id,
+            assignment_id=assignment_id,
+            error_code='not_in_categories',
+            hint="Move the assessment into one of the class's categories first"
+        )
+
     refusal = scope.change_refusal(request.user)
     if refusal:
         return _build_error_response(
@@ -704,6 +715,7 @@ def _category_options(class_obj, subject, term, moving=None):
     # assessment's own category is always listed, even if it has since been
     # deactivated: otherwise the form would quietly post another one.
     own_id = moving.assessment_category_id if moving is not None else None
+    class_set = set_for(class_obj, term)
     for cat in categories_for(class_obj, term, include=[own_id] if own_id else ()):
         if not cat.is_active and cat.pk != own_id:
             continue  # retired, with tests still in it: not offered for new ones
@@ -716,6 +728,8 @@ def _category_options(class_obj, subject, term, moving=None):
             label = f"{cat.name} ({count})" if count else cat.name
         if not cat.is_active:
             label += ' - no longer used'
+        if cat.category_set_id != class_set.pk:
+            label += " - not this class's"
         attrs = {}
         if cat.default_max_marks is not None:
             attrs['data-default-marks'] = str(cat.default_max_marks)

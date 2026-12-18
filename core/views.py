@@ -3943,6 +3943,15 @@ def import_scores_confirm(request, class_id, subject_id):
     test_dates = dict(Assignment.objects.filter(pk__in=valid_assignments.values()).values_list('pk', 'date'))
     after_leaving = 0
 
+    # Assessments left in categories the class no longer uses take no marks
+    from gradebook.categories import outside_set, set_for
+    class_set = set_for(class_obj, current_term)
+    not_in_categories_ids = {
+        a.pk for a in Assignment.objects.filter(pk__in=valid_assignments.values()).select_related('assessment_category')
+        if outside_set(a, class_set)
+    }
+    not_in_categories = 0
+
     from django.db import transaction
     with transaction.atomic():
         for row in import_data:
@@ -3952,6 +3961,9 @@ def import_scores_confirm(request, class_id, subject_id):
             for score_data in row['scores']:
                 assignment_id = valid_assignments.get(str(score_data['assignment_id']))
                 if assignment_id is None:
+                    continue
+                if assignment_id in not_in_categories_ids:
+                    not_in_categories += 1
                     continue
                 if student_id in left and test_dates[assignment_id] > left[student_id]:
                     after_leaving += 1
@@ -3984,6 +3996,12 @@ def import_scores_confirm(request, class_id, subject_id):
         f'<p class="text-sm text-warning mb-4">{after_leaving} mark{"s" if after_leaving != 1 else ""} not saved: '
         f'for assessments given after the student left the school.</p>'
     ) if after_leaving else ''
+    if not_in_categories:
+        skipped_note += (
+            f'<p class="text-sm text-warning mb-4">{not_in_categories} mark{"s" if not_in_categories != 1 else ""} not saved: '
+            f'for assessments in categories {html.escape(class_obj.name)} no longer uses. '
+            f'An admin can move them into its categories first.</p>'
+        )
     result_html = f'''
     <div class="text-center py-8">
         <div class="w-16 h-16 mx-auto mb-4 rounded-full bg-success/20 flex items-center justify-center">

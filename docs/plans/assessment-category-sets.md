@@ -80,20 +80,34 @@ missing is the link between a class and its categories.
   in one default set ("All classes"). A school that never makes a second set
   sees the settings page as today, plus a "Use different categories for some
   classes" link.
-- **A class's categories for a term come from its assessments.** Once a class has
-  an assessment in a term, that term uses the set those assessments' categories belong
-  to, whatever its level uses now. Before its first assessment, it uses its
-  level's set. So:
+- **A class's categories for a term come from its marks.** Once a class has
+  a mark in a term, that term uses the set its marked assessments'
+  categories belong to, whatever its level uses now. Before its first mark,
+  it uses its level's set. So:
   - moving a level to another set mid-term changes nothing for its classes
-    that already have assessments this term; the new set applies to them from
-    next term, and at once to classes with no assessments yet;
+    that already have marks this term; the new set applies to them from
+    next term, and at once to classes with no marks yet;
+  - *changed after launch (Willi-Gif, Dec 2026):* this first went by
+    assessments, not marks. Schools set up their categories after teachers
+    have created the term's assessments, so a class with only empty
+    assessments was stuck on the old set and the only way out was deleting
+    them. Now empty assessments left in the old set are shown apart on the
+    score sheet ("not this class's · move or delete"), take no marks (score
+    entry and both imports refuse them) and don't count, until an admin
+    moves each into the class's categories or deletes it
+    (`gradebook.categories.outside_set`);
   - recalculating an earlier term (admin catch-up) uses that term's own
     categories, not today's;
   - no new table records which set a term used: the assessments already say.
 - **Assessments only in the class's categories.** Creating or moving an assessment is
-  refused if its category isn't in the class's set for that term, so one
-  class-term never mixes two sets (which is what makes the rule above
-  sound).
+  refused if its category isn't in the class's set for that term, and marks
+  can't go into one left in another set, so one class-term's marks never
+  mix two sets (which is what makes the rule above sound).
+- **A grade counts only the student's own assessments**: their class's
+  that term, and any they have a mark in (they changed class). Calculations
+  fetch a subject's assessments school-wide, and before this another
+  class's assessment put an empty "–" column for its category on report
+  cards (`class_id` in `gradebook.utils.calculate_category_scores`).
 - **Names unique within a set**, not school-wide.
 - **Grade scales stay as they are** (`GradingSystem`, Basic / SHS) for now.
 

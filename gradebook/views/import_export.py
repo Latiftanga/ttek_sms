@@ -431,11 +431,23 @@ def score_import_confirm(request, class_id, subject_id):
     }
     after_leaving = 0
 
+    # Assessments left in categories the class no longer uses take no marks
+    from ..categories import outside_set, set_for
+    class_set = set_for(class_obj, current_term)
+    not_in_categories_ids = {
+        str(a.pk) for a in Assignment.objects.filter(pk__in=valid_assignment_ids).select_related('assessment_category')
+        if outside_set(a, class_set)
+    }
+    not_in_categories = 0
+
     with signals_disabled(), transaction.atomic():
         for item in import_data:
             student_id = item['student_id']
             assignment_id = item['assignment_id']
             points = Decimal(item['points'])
+            if str(assignment_id) in not_in_categories_ids:
+                not_in_categories += 1
+                continue
             last_day = left.get(str(student_id))
             if last_day and test_dates.get(str(assignment_id)) and test_dates[str(assignment_id)] > last_day:
                 after_leaving += 1
@@ -505,6 +517,7 @@ def score_import_confirm(request, class_id, subject_id):
         'updated_count': updated_count,
         'total_count': created_count + updated_count,
         'after_leaving': after_leaving,
+        'not_in_categories': not_in_categories,
         'class_obj': class_obj,
         'subject': subject,
     })
